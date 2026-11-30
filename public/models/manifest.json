@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "units": "meters",
+  "upAxis": "+Y",
+  "forwardAxis": "+Z",
+  "origin": "bottom-center",
+  "totalBytes": 1218164,
+  "models": [
+    {
+      "id": "player",
+      "file": "player.glb",
+      "path": "/models/player.glb",
+      "source": "Poly Pizza HMnuH5geEG (Man by Quaternius)",
+      "license": "CC0 1.0",
+      "bytes": 113968,
+      "bounds": { "width": 0.51, "height": 1.75, "length": 0.3, "minY": 0.0 }
+    },
+    {
+      "id": "car_sport",
+      "file": "car_sport.glb",
+      "path": "/models/car_sport.glb",
+      "source": "Poly Pizza 1mkmFkAz5v (Sports Car by Quaternius)",
+      "license": "CC0 1.0",
+      "bytes": 179972,
+      "bounds": { "width": 2.0, "height": 1.29, "length": 4.2, "minY": 0.0 }
+    },
+    {
+      "id": "car_sedan",
+      "file": "car_sedan.glb",
+      "path": "/models/car_sedan.glb",
+      "source": "Poly Pizza Cz6yDaUcM9 (Car by Quaternius)",
+      "license": "CC0 1.0",
+      "bytes": 169520,
+      "bounds": { "width": 1.93, "height": 1.25, "length": 4.5, "minY": 0.0 }
+    },
+    {
+      "id": "car_suv",
+      "file": "car_suv.glb",
+      "path": "/models/car_suv.glb",
+      "source": "Poly Pizza xsMtZhBkxL (SUV by Quaternius)",
+      "license": "CC0 1.0",
+      "bytes": 187268,
+      "bounds": { "width": 2.31, "height": 1.67, "length": 4.6, "minY": 0.0 }
+    },
+    {
+      "id": "car_police",
+      "file": "car_police.glb",
+      "path": "/models/car_police.glb",
+      "source": "Poly Pizza BwwnUrWGmV (Police Car by Quaternius)",
+      "license": "CC0 1.0",
+      "bytes": 184068,
+      "bounds": { "width": 2.14, "height": 1.49, "length": 4.5, "minY": 0.0 }
+    },
+    {
+      "id": "bldg_house",
+      "file": "bldg_house.glb",
+      "path": "/models/bldg_house.glb",
+      "source": "Poly Pizza T3oyvK6VEU (Building by Kay Lousberg)",
+      "license": "CC0 1.0",
+      "bytes": 105104,
+      "bounds": { "width": 5.55, "height": 6.5, "length": 5.53, "minY": 0.0 }
+    },
+    {
+      "id": "bldg_shop",
+      "file": "bldg_shop.glb",
+      "path": "/models/bldg_shop.glb",
+      "source": "Poly Pizza qOhhGLftam (Building by Kay Lousberg)",
+      "license": "CC0 1.0",
+      "bytes": 106472,
+      "bounds": { "width": 7.26, "height": 8.5, "length": 7.23, "minY": 0.0 }
+    },
+    {
+      "id": "prop_palm",
+      "file": "prop_palm.glb",
+      "path": "/models/prop_palm.glb",
+      "source": "Poly Pizza DsrrAYmucG (Palm Tree by Quaternius)",
+      "license": "CC0 1.0",
+      "bytes": 115228,
+      "bounds": { "width": 4.37, "height": 6.0, "length": 4.21, "minY": 0.0 }
+    },
+    {
+      "id": "prop_hydrant",
+      "file": "prop_hydrant.glb",
+      "path": "/models/prop_hydrant.glb",
+      "source": "Poly Pizza DKkMQbEklp (Fire Hydrant by Quaternius)",
+      "license": "CC0 1.0",
+      "bytes": 44480,
+      "bounds": { "width": 0.6, "height": 0.9, "length": 0.47, "minY": 0.0 }
+    },
+    {
+      "id": "prop_crate",
+      "file": "prop_crate.glb",
+      "path": "/models/prop_crate.glb",
+      "source": "Poly Pizza NlXe0ZJGUd (Crate by Quaternius)",
+      "license": "CC0 1.0",
+      "bytes": 12084,
+      "bounds": { "width": 0.8, "height": 0.8, "length": 0.8, "minY": 0.0 }
+    }
+  ]
+}

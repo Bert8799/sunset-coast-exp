@@ -1,0 +1,9 @@
+# Large downloaded raw asset packs (keep out of git)
+raw_assets/_zips/
+raw_assets/_extracted/
+raw_assets/_polypizza/
+
+# Node / Vite build outputs
+node_modules/
+dist/
+.DS_Store

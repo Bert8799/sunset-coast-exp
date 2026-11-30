@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sunset Coast — Asset &amp; Lighting Viewer</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #4a4e69;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      #audio-panel {
+        position: fixed;
+        top: 14px;
+        left: 14px;
+        z-index: 10;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(24, 25, 36, 0.72);
+        backdrop-filter: blur(6px);
+      }
+      .audio-btn {
+        border: 1px solid rgba(255, 244, 230, 0.25);
+        background: rgba(58, 59, 71, 0.85);
+        color: #fff4e6;
+        padding: 6px 11px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.15s ease, border-color 0.15s ease;
+      }
+      .audio-btn:hover {
+        background: rgba(90, 92, 112, 0.95);
+      }
+      .audio-btn.active {
+        background: #ff2a5f;
+        border-color: #ffd166;
+        color: #ffffff;
+      }
+      #hint {
+        position: fixed;
+        bottom: 12px;
+        left: 14px;
+        z-index: 10;
+        padding: 6px 10px;
+        border-radius: 6px;
+        background: rgba(24, 25, 36, 0.65);
+        color: #fff4e6;
+        font-size: 12px;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="audio-panel">
+      <button class="audio-btn" data-audio="/audio/bgm_sunset.mp3" data-loop="true">
+        ▶ bgm_sunset.mp3
+      </button>
+      <button class="audio-btn" data-audio="/audio/sfx_engine.mp3" data-loop="true">
+        ▶ sfx_engine.mp3
+      </button>
+      <button class="audio-btn" data-audio="/audio/sfx_siren.mp3" data-loop="true">
+        ▶ sfx_siren.mp3
+      </button>
+      <button class="audio-btn" data-audio="/audio/sfx_crash.mp3" data-loop="false">
+        ▶ sfx_crash.mp3
+      </button>
+    </div>
+    <div id="hint">拖拽旋转 · 滚轮缩放 · 右键平移 · 地面红色箭头为 +Z 朝向 · 网格间距 1m</div>
+    <script type="module" src="/src/viewer.ts"></script>
+  </body>
+</html>
