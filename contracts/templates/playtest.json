@@ -1,0 +1,194 @@
+{
+  "version": 2,
+  "assets": [],
+  "milestones": {
+    "M1": {
+      "objective": "<milestone outcome>",
+      "requirements": {
+        "REQ-01": "<observable criterion from the brief>"
+      },
+      "steps": [
+        {
+          "view": "follow"
+        },
+        {
+          "shot": {
+            "name": "before",
+            "requirements": [
+              "REQ-01"
+            ]
+          }
+        },
+        {
+          "down": "<bound key>"
+        },
+        {
+          "advance": 1
+        },
+        {
+          "up": "<bound key>"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-01",
+            "path": "<snapshot field>",
+            "op": "eq",
+            "value": "<expected state>"
+          }
+        },
+        {
+          "view": "topdown"
+        },
+        {
+          "shot": {
+            "name": "after",
+            "requirements": [
+              "REQ-01"
+            ]
+          }
+        }
+      ]
+    },
+    "M2": {
+      "objective": "<milestone outcome>",
+      "requirements": {
+        "REQ-02": "<observable criterion from the brief>"
+      },
+      "steps": [
+        {
+          "view": "follow"
+        },
+        {
+          "shot": {
+            "name": "before",
+            "requirements": [
+              "REQ-02"
+            ]
+          }
+        },
+        {
+          "down": "<bound key>"
+        },
+        {
+          "advance": 1
+        },
+        {
+          "up": "<bound key>"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "<snapshot field>",
+            "op": "eq",
+            "value": "<expected state>"
+          }
+        },
+        {
+          "view": "topdown"
+        },
+        {
+          "shot": {
+            "name": "after",
+            "requirements": [
+              "REQ-02"
+            ]
+          }
+        }
+      ]
+    },
+    "M3": {
+      "objective": "<milestone outcome>",
+      "requirements": {
+        "REQ-03": "<observable criterion from the brief>"
+      },
+      "steps": [
+        {
+          "view": "follow"
+        },
+        {
+          "shot": {
+            "name": "before",
+            "requirements": [
+              "REQ-03"
+            ]
+          }
+        },
+        {
+          "down": "<bound key>"
+        },
+        {
+          "advance": 1
+        },
+        {
+          "up": "<bound key>"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "<snapshot field>",
+            "op": "eq",
+            "value": "<expected state>"
+          }
+        },
+        {
+          "view": "topdown"
+        },
+        {
+          "shot": {
+            "name": "after",
+            "requirements": [
+              "REQ-03"
+            ]
+          }
+        }
+      ]
+    },
+    "M4": {
+      "objective": "<milestone outcome>",
+      "requirements": {
+        "REQ-04": "<observable criterion from the brief>"
+      },
+      "steps": [
+        {
+          "view": "follow"
+        },
+        {
+          "shot": {
+            "name": "before",
+            "requirements": [
+              "REQ-04"
+            ]
+          }
+        },
+        {
+          "down": "<bound key>"
+        },
+        {
+          "advance": 1
+        },
+        {
+          "up": "<bound key>"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "<snapshot field>",
+            "op": "eq",
+            "value": "<expected state>"
+          }
+        },
+        {
+          "view": "topdown"
+        },
+        {
+          "shot": {
+            "name": "after",
+            "requirements": [
+              "REQ-04"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

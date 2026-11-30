@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:arch": "node scripts/check-arch.mjs",
+    "verify": "node scripts/verify.mjs"
   },
   "dependencies": {
     "three": "^0.174.0",
@@ -14,6 +16,7 @@
   },
   "devDependencies": {
     "@types/three": "^0.174.0",
+    "playwright": "^1.65.1",
     "typescript": "^5.8.0",
     "vite": "^6.2.0"
   }

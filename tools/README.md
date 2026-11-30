@@ -1,0 +1,64 @@
+# Operating GCA-Lite 3D
+
+The projector translates the brief into acceptance criteria before production. The builder owns the game code. A browser exercises the built game, then a fresh critic judges the evidence. Each role has its own CLI configuration.
+
+## What carries over from GCA
+
+| Paper and upstream implementation | Adaptation in this repository |
+| --- | --- |
+| A multimodal GDD ties mechanics to screen concepts, detections and crops. Scaffold derives interaction, layout, objective and test contracts. | The projector uses the brief, art specification and measured model manifest. Each milestone links requirement IDs to state assertions and named views. Asset bindings are checked against the manifest. |
+| Shared scene code has a serial writer. Independent asset batches write sidecars. A reducer joins the completed batches into one manifest before integration. | A workspace lock serializes production. The builder writes game source within directory ownership rules. The supplied manifest already serves as the asset inventory. |
+| The verify DAG binds browser tests, play, layout and visual evidence to a build. Full release adds recording and performance evidence. | Playwright drives a seeded, fixed-step simulation against the Vite production build. A report identifies the build by digest and links inputs, assertions and captures to the milestone. Multiple views expose footprint, clearance and occlusion. |
+| The internal critic scores visual quality, mechanics, completeness, polish and asset fitness. Its issue category and blocking issues join the gate findings for owner-routed repair. | Five 3D review axes cover requirement satisfaction, core mechanics, visual craft, spatial layout and UI clarity. Each blocker names a requirement, observable defect, source owner and retest goal. |
+| The orchestrator tracks iteration and visual comparison budgets. The MCP control plane owns leases, receipts, manifests and recovery. | An inexpensive deterministic failure returns directly to the builder. An independent budget pays for fixes requested by the critic. Local JSON, subprocesses and a run lock carry the handoffs. |
+
+The paper compares complete pipelines on 20 matched prompts. Automated mean requirement satisfaction was 0.786 for GCA and 0.656 for OpenGame. Those measurements establish a system-level difference. The paper gives an engineering rationale for serial scene writes and manifest reduction, and reports no component-level ablation for either. Its external rendered-interface evaluator is separate from its internal release critic. [Paper §§3–5 and Appendix C](https://arxiv.org/html/2610.16776)
+
+The adaptation omits sprite synthesis, matting, the remote MCP service and the full video verification DAG. Three-dimensional assets add pivot, footprint, viewing angle, depth and contact constraints. A state transition and a pair of composed views provide complementary evidence for those constraints. [Upstream dispatch and iteration rules](https://github.com/Tencent/Game-Creation-Agents/tree/ac0f18b9e3a362f4171e2b7d48c3337a0bdcf824/.claude/skills/game-pipeline) · [Scaffold schemas](https://github.com/Tencent/Game-Creation-Agents/tree/ac0f18b9e3a362f4171e2b7d48c3337a0bdcf824/.claude/skills/game-pipeline/references/scaffold/schemas) · [Critic specification](https://github.com/Tencent/Game-Creation-Agents/blob/ac0f18b9e3a362f4171e2b7d48c3337a0bdcf824/.claude/agents/critic-agent.md)
+
+## Run an experiment
+
+Use Node.js 22+, npm, Chromium and authenticated CLIs for the three roles. The default critic also needs Linux with working Bubblewrap user namespaces and /usr/bin/bwrap.
+
+```sh
+npm ci
+npx playwright install chromium
+npm run verify -- dryrun
+node tools/gca-runner.mjs --dry-run
+node tools/gca-runner.mjs project
+node tools/gca-runner.mjs run M1 &&
+node tools/gca-runner.mjs run M2 &&
+node tools/gca-runner.mjs run M3 &&
+node tools/gca-runner.mjs run M4
+```
+
+Browser dryrun takes a real screenshot of the starter. Runner dry-run expands all role commands, exercises both isolation paths on supported hosts and parses wrapped model output with local probes. Neither needs a model turn.
+
+Projection runs in a temporary directory containing the inputs and templates. Only the two validated contracts are published. Run project again to replace older version 1 plans. Check the frozen requirement register against the brief before spending model turns on implementation.
+
+Each run starts with a builder pass. The runner checks both frozen contracts after every builder invocation and restores them if a builder edited them. It then runs typecheck, build, check:arch and verify in order. A failed gate returns its command and output. After the gates pass, the critic receives the brief, report and current PNGs. The runner accepts a JSON object with an optional Markdown fence or surrounding prose and validates the complete rubric. A score below 0.7 on any axis prevents shipping. A rejected verdict routes all blockers by owner and reruns the gates. Invalid judgments and CLI errors terminate the run.
+
+## Configuration
+
+Set each role's command and args independently in gca.config.json. Use a capable reasoning model for projection, a less expensive coding model for implementation and a vision-capable model for review. The supplied commands use the installed Codex model default. Add the provider's model argument in the role you want to pin. An argument is passed as one string directly to the executable. Use stdin set to true or a single {prompt} argument. For attachments, {images} repeats the configured imageFlag and a relative PNG path for each image.
+
+| Harness | Role configuration example |
+| --- | --- |
+| Codex projector | Use the shipped projector object. Insert `"-m", "MODEL"` after `"exec"`. The staging directory needs `--skip-git-repo-check`. [CLI reference](https://developers.openai.com/codex/cli/reference/) |
+| Antigravity builder | `{"command":"agy","args":["--mode","accept-edits","--model","MODEL","-p","{prompt}"]}`. Choose a slug from `agy models`. For vision review select tmpdir and a model/tool that can open the supplied PNG paths. The short option -i starts an interactive prompt. [Headless mode](https://antigravity.google/docs/cli/headless/) |
+| OpenCode critic | `{"command":"opencode","args":["--standalone","run","-m","provider/model","{images}","{prompt}"],"imageFlag":"-f","isolation":"tmpdir"}`. Select a model that accepts images. [CLI documentation](https://opencode.ai/docs/cli/) |
+| DeepSeek Harness builder | `{"command":"dsh","args":["--profile","headless","--permission-mode","workspace-write","-"],"stdin":true}`. Configure the model in the provider profile. [Headless startup](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/src/startup.ts) |
+
+**Isolation.** The default bwrap mode mounts a read-only evidence tree, a CLI executable and system runtime files in a separate filesystem and PID namespace. Codex can read its auth file. Keep the repository outside the system runtime paths. Select tmpdir explicitly for home-installed runtimes or OAuth clients. It starts a new CLI process inside a fresh evidence-only working directory with the host environment. That process retains host filesystem access through absolute paths. A failed bwrap review stops the run.
+
+**Budgets.** maxGateRepairs defaults to 3 and accepts integers from 0 through 5. maxCriticRepairs defaults to 2 and accepts 0 through 3. Counters apply across the entire milestone invocation. The initial implementation is free. Zero permits the initial assessment and stops at the first failure of that class. Both budgets survive a failure of the other class.
+
+## Contracts and evidence
+
+- `AGENTS.md` defines builder ownership. `tools/prompts/` contains the three role instructions. `gca.config.json` selects their commands and budgets.
+- `contracts/templates/` supplies the design outline and version 2 playtest syntax. Project generates `contracts/DESIGN_CONTRACT.md` and `contracts/playtest.json`. Each asset binding copies id, path and the complete bounds object from its manifest entry. Use an empty assets array for a wholly procedural project.
+- `scripts/playtest.mjs` validates each milestone's ID-to-criterion map, evidence coverage, assertions and distinct capture views. Input steps use down, up and advance. An assertion identifies a requirement and a dotted snapshot path. eq checks a JSON value, gt and lt compare numbers, and changed compares against cold-start state. Each shot names its file and the requirements it illustrates.
+- `scripts/check-arch.mjs` inspects TypeScript imports and DOM access. `scripts/verify.mjs` serves the build, runs the replay and records observed state, named views, JS/WebGL errors and screenshots. To replay one milestone manually, run `npm run build && npm run verify -- M1`.
+- `tools/gca-runner.mjs` dispatches roles, gates and repairs. `tools/critic-sandbox.mjs` prepares the evidence directory. `tools/verdict.mjs` checks the critic response, including scores, owners and requirement IDs.
+- `qa_shots/Mx/report.json` and PNGs describe the latest verification. Each review preserves its input report and images under `round_R/` alongside `critic_round_R.json`. A new invocation archives the previous milestone directory with a timestamp.
+- `qa_shots/telemetry.json` appends one record per milestone loop with duration, gate failures, separate limits and consumed repairs, isolation mode, build digests, verdicts and final outcome. Existing historical rows retain their original fields. On interruption, confirm the process has stopped before clearing `qa_shots/.runner-lock`.

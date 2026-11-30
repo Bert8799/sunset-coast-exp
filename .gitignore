@@ -9,5 +9,8 @@ node_modules/
 dist/
 .DS_Store
 
-# CodeGraph Generated files
+# CodeGraph generated files
 .codegraph/
+
+# Generated workflow evidence
+qa_shots/
