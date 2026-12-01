@@ -18,9 +18,10 @@ The adaptation omits sprite synthesis, matting, the remote MCP service and the f
 
 ## Run an experiment
 
-Use Node.js 22+, npm, Chromium and authenticated CLIs for the three roles. The default critic also needs Linux with working Bubblewrap user namespaces and /usr/bin/bwrap.
+Use Node.js 22+, npm, Chromium and authenticated CLIs for the three roles. Critics using bwrap also need Linux with working Bubblewrap user namespaces and /usr/bin/bwrap.
 
 ```sh
+node tools/gca-runner.mjs init
 npm ci
 npx playwright install chromium
 npm run verify -- dryrun
@@ -32,24 +33,39 @@ node tools/gca-runner.mjs run M3 &&
 node tools/gca-runner.mjs run M4
 ```
 
+Setup lists available CLIs and asks for a harness and optional model per role, critic isolation and repair budgets. Press Enter at the model prompt to use the selected CLI’s default. The wizard prints the configuration and atomically saves it to the Git-ignored `gca.config.json`. Run init again to replace your selections. For unattended setup, use `configure` or copy and edit `gca.config.example.json`. Only runner dry-run can use the example directly.
+
 Browser dryrun takes a real screenshot of the starter. Runner dry-run expands all role commands, exercises both isolation paths on supported hosts and parses wrapped model output with local probes. Neither needs a model turn.
 
 Projection runs in a temporary directory containing the inputs and templates. Only the two validated contracts are published. Run project again to replace older version 1 plans. Check the frozen requirement register against the brief before spending model turns on implementation.
 
 Each run starts with a builder pass. The runner checks both frozen contracts after every builder invocation and restores them if a builder edited them. It then runs typecheck, build, check:arch and verify in order. A failed gate returns its command and output. After the gates pass, the critic receives the brief, report and current PNGs. The runner accepts a JSON object with an optional Markdown fence or surrounding prose and validates the complete rubric. A score below 0.7 on any axis prevents shipping. A rejected verdict routes all blockers by owner and reruns the gates. Invalid judgments and CLI errors terminate the run.
 
+## Run from chat or automation
+
+When asked to run the workflow in chat, the [orchestrator skill](../.agents/skills/gca-orchestrator/SKILL.md) collects role choices, presents projected requirements for approval, and reports milestone screenshots, critic scores and telemetry. The configured builder owns all game source edits.
+
+```sh
+node tools/gca-runner.mjs detect
+node tools/gca-runner.mjs configure --projector "$PROJECTOR" --builder "$BUILDER" --critic "$CRITIC"
+```
+
+`detect` emits one JSON object with a `clis` availability map and a `bwrap` boolean from a sandbox launch probe. Set the three shell variables to the chosen `harness:model` pairs, or use a bare harness name to select its CLI default. The presets are codex, agy, opencode and dsh. Model slugs may contain colons. Optional flags are `--critic-isolation bwrap|tmpdir`, `--max-gate-repairs N` and `--max-critic-repairs N`. Both subcommands run without reading stdin. With no config, unattended project and milestone runs exit with setup instructions.
+
 ## Configuration
 
-Set each role's command and args independently in gca.config.json. Use a capable reasoning model for projection, a less expensive coding model for implementation and a vision-capable model for review. The supplied commands use the installed Codex model default. Add the provider's model argument in the role you want to pin. An argument is passed as one string directly to the executable. Use stdin set to true or a single {prompt} argument. For attachments, {images} repeats the configured imageFlag and a relative PNG path for each image.
+Set each role's command and args independently in gca.config.json. Use a capable reasoning model for projection, a less expensive coding model for implementation and a vision-capable model for review. The example uses Codex for all three roles. Add the provider's model argument in the role you want to pin. An argument is passed as one string directly to the executable. Use stdin set to true or a single {prompt} argument. For attachments, {images} repeats the configured imageFlag and a relative PNG path for each image.
 
 | Harness | Role configuration example |
 | --- | --- |
-| Codex projector | Use the shipped projector object. Insert `"-m", "MODEL"` after `"exec"`. The staging directory needs `--skip-git-repo-check`. [CLI reference](https://developers.openai.com/codex/cli/reference/) |
+| Codex projector | See the example projector object. Insert `"-m", "MODEL"` after `"exec"`. The staging directory needs `--skip-git-repo-check`. [CLI reference](https://developers.openai.com/codex/cli/reference/) |
 | Antigravity builder | `{"command":"agy","args":["--mode","accept-edits","--model","MODEL","-p","{prompt}"]}`. Choose a slug from `agy models`. For vision review select tmpdir and a model/tool that can open the supplied PNG paths. The short option -i starts an interactive prompt. [Headless mode](https://antigravity.google/docs/cli/headless/) |
 | OpenCode critic | `{"command":"opencode","args":["--standalone","run","-m","provider/model","{images}","{prompt}"],"imageFlag":"-f","isolation":"tmpdir"}`. Select a model that accepts images. [CLI documentation](https://opencode.ai/docs/cli/) |
-| DeepSeek Harness builder | `{"command":"dsh","args":["--profile","headless","--permission-mode","workspace-write","-"],"stdin":true}`. Configure the model in the provider profile. [Headless startup](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/src/startup.ts) |
+| DeepSeek Harness builder | `{"command":"dsh","args":["--profile","headless","--permission-mode","workspace-write","-"],"stdin":true}`. With a model selection, init configures a temporary `--patch` overlay. Enter `provider/model` to select the route, or a bare slug for the deepseek-official provider. [Headless startup](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/src/startup.ts) |
 
-**Isolation.** The default bwrap mode mounts a read-only evidence tree, a CLI executable and system runtime files in a separate filesystem and PID namespace. Codex can read its auth file. Keep the repository outside the system runtime paths. Select tmpdir explicitly for home-installed runtimes or OAuth clients. It starts a new CLI process inside a fresh evidence-only working directory with the host environment. That process retains host filesystem access through absolute paths. A failed bwrap review stops the run.
+For a custom CLI, enter its executable and arguments as a JSON string array. If you set a model, include its flag and a separate `{model}` argument. Supply `{prompt}` to pass the prompt on the command line, or omit it to read from stdin.
+
+**Isolation.** The Codex preset defaults to bwrap. Other presets default to tmpdir. The bwrap mode mounts a read-only evidence tree, a CLI executable and system runtime files in a separate filesystem and PID namespace. Codex can read its auth file. Keep the repository outside the system runtime paths. Select tmpdir explicitly for home-installed runtimes or OAuth clients. It starts a new CLI process inside a fresh evidence-only working directory with the host environment. That process retains host filesystem access through absolute paths. A failed bwrap review stops the run.
 
 **Budgets.** maxGateRepairs defaults to 3 and accepts integers from 0 through 5. maxCriticRepairs defaults to 2 and accepts 0 through 3. Counters apply across the entire milestone invocation. The initial implementation is free. Zero permits the initial assessment and stops at the first failure of that class. Both budgets survive a failure of the other class.
 

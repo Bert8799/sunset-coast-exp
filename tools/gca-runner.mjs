@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { milestones, validateProjection } from '../scripts/playtest.mjs'
+import { budgets, configure, detect, initConfig, setupHint } from './init-config.mjs'
 import { axes, verdict } from './verdict.mjs'
 import { isolated, withEvidence } from './critic-sandbox.mjs'
 
@@ -17,12 +18,25 @@ const save = async (name, value) => {
   await fs.writeFile(tmp, JSON.stringify(value, null, 2) + '\n')
   await fs.rename(tmp, name)
 }
-const cfg = await json('gca.config.json')
-const { maxGateRepairs = 3, maxCriticRepairs = 2 } = cfg
-const isolation = cfg.critic?.isolation ?? 'bwrap'
-assert(['bwrap', 'tmpdir'].includes(isolation), 'critic.isolation must be bwrap or tmpdir')
-for (const [value, limit, name] of [[maxGateRepairs, 5, 'maxGateRepairs'], [maxCriticRepairs, 3, 'maxCriticRepairs']]) {
-  assert(Number.isInteger(value) && value >= 0 && value <= limit, name + ' must be 0..' + limit)
+let cfg
+async function loadConfig(action) {
+  let config
+  try { config = await json('gca.config.json') } catch (e) {
+    if (e.code !== 'ENOENT') throw e
+    if (action === '--dry-run') {
+      console.log('Using gca.config.example.json for dry-run.')
+      config = await json('gca.config.example.json')
+    } else if (process.stdin.isTTY) config = await initConfig({offer: true})
+    else throw Error(setupHint)
+  }
+  config.critic.isolation ??= 'bwrap'
+  assert(['bwrap', 'tmpdir'].includes(config.critic.isolation), 'critic.isolation must be bwrap or tmpdir')
+  for (const [name, , initial, limit] of budgets) {
+    if (config[name] === undefined) config[name] = initial
+    const value = config[name]
+    assert(Number.isInteger(value) && value >= 0 && value <= limit, name + ' must be 0..' + limit)
+  }
+  return config
 }
 function invocation(role, prompt, images = []) {
   const spec = cfg[role]
@@ -51,6 +65,25 @@ function execute({cmd, args, cwd = root, env = process.env, input}) {
     child.on('close', (code, signal) => code === 0 ? resolve(stdout) : reject(Error(cmd + ' exited ' + (code ?? signal) + '\n' + log)))
   })
 }
+async function executeRole(role, text, cwd = root, images = []) {
+  const cli = invocation(role, text, images)
+  let temporary, patch
+  try {
+    if (cfg[role].dshModel) {
+      const slug = cfg[role].dshModel
+      const split = slug.indexOf('/')
+      const provider = split < 0 ? 'deepseek-official' : slug.slice(0, split)
+      const model = slug.slice(split + 1)
+      assert(provider && model, 'Expected a dsh model slug or provider/model')
+      temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'gca-dsh-'))
+      patch = path.join(temporary, 'model.yml')
+      await fs.writeFile(patch, JSON.stringify([{id: 'agent-default-model', config: {provider, model}}]))
+      cli.args = cli.args.map(arg => arg === '{modelPatch}' ? patch : arg)
+    }
+    const launch = role === 'critic' ? await isolated(cli.cmd, cli.args, cwd, cfg.critic.isolation, patch) : {cwd}
+    return await execute({...cli, ...launch})
+  } finally { if (temporary) await fs.rm(temporary, {recursive: true, force: true}) }
+}
 const prompt = role => read('tools/prompts/' + role + '.md')
 const contracts = ['contracts/DESIGN_CONTRACT.md', 'contracts/playtest.json']
 async function checkContracts(base = root) {
@@ -64,7 +97,7 @@ async function project() {
       try { await fs.cp(file, path.join(staging, file), {recursive: true}) }
       catch (e) { if (e.code !== 'ENOENT' || file !== 'docs/ART_AND_ASSET_SPEC.md') throw e }
     }
-    await execute({...invocation('projector', await prompt('projector')), cwd: staging})
+    await executeRole('projector', await prompt('projector'), staging)
     await checkContracts(staging)
     const previous = new Map()
     try {
@@ -88,7 +121,7 @@ async function project() {
 }
 async function buildMilestone(instructions, frozen) {
   try {
-    await execute(invocation('builder', instructions))
+    await executeRole('builder', instructions)
   } finally {
     const changed = []
     for (const [name, original] of frozen) {
@@ -110,11 +143,11 @@ async function review(id, requirements, round) {
     assert.deepEqual(report.requirements, requirements, 'Verification requirements differ from the frozen contract')
     await fs.cp(path.join(dir, relative), path.join(root, relative, 'round_' + round), {recursive: true})
     const p = await prompt('critic') + '\n' + id + '\n' + images.join('\n')
-    const cli = invocation('critic', p, images)
-    return verdict(await execute({...cli, ...await isolated(cli.cmd, cli.args, dir, isolation)}), requirements)
+    return verdict(await executeRole('critic', p, dir, images), requirements)
   })
 }
 async function run(id) {
+  const { maxGateRepairs, maxCriticRepairs, critic: {isolation} } = cfg
   const plan = await checkContracts()
   const frozen = new Map(await Promise.all(contracts.map(async name => [name, await read(name)])))
   const dir = 'qa_shots/' + id
@@ -174,7 +207,6 @@ async function dryRun() {
         assert((await prompt(role)).trim())
         const cli = invocation(role, '<prompt>', images)
         console.log(role, JSON.stringify([cli.cmd, ...cli.args]), cli.input ? '(stdin)' : '')
-        if (role === 'critic') await isolated(cli.cmd, cli.args, cwd, isolation)
       }
       const sample = {ship: true, summary: 'Evidence checked', scores: Object.fromEntries(axes.map(axis => [axis, 1])), blockers: []}
       const output = 'Review complete\n```json\n' + JSON.stringify(sample) + '\n```\n'
@@ -186,7 +218,7 @@ async function dryRun() {
         try { raw = await execute({...probe, input: output}) }
         catch (e) {
           const unavailable = e.code === 'ENOENT' || /bwrap: .*?(?:namespace|[Pp]ermission|[Oo]peration not permitted)/.test(e.message)
-          if (isolation !== 'tmpdir' || mode !== 'bwrap' || !unavailable) throw e
+          if (cfg.critic.isolation !== 'tmpdir' || mode !== 'bwrap' || !unavailable) throw e
           console.log('bwrap probe unavailable on this host: ' + e.message)
           continue
         }
@@ -200,15 +232,21 @@ async function dryRun() {
   console.log('Dry run OK')
 }
 
-const [action, id, ...extra] = process.argv.slice(2)
-try {
-  if (action === '--dry-run' && !id) await dryRun()
-  else {
-    assert(!extra.length && ((action === 'project' && !id) || (action === 'run' && milestones.includes(id))), 'Usage: project | run M1..M4 | --dry-run')
-    await fs.mkdir('qa_shots', {recursive: true})
-    const lock = 'qa_shots/.runner-lock'
-    await fs.mkdir(lock)
-    try { if (action === 'project') await project(); else await run(id) }
-    finally { await fs.rmdir(lock) }
-  }
-} catch (e) { console.error(e.message); process.exitCode = 1 }
+async function main() {
+  const [action, id, ...extra] = process.argv.slice(2)
+  if (action === 'detect' && id === undefined) return console.log(JSON.stringify(await detect()))
+  if (action === 'configure') return configure(process.argv.slice(3))
+  if (action === 'init' && id === undefined) return initConfig()
+  const dry = action === '--dry-run' && id === undefined
+  assert(!extra.length && (dry || (action === 'project' && id === undefined) || (action === 'run' && milestones.includes(id))),
+    'Usage: detect | configure --projector H[:M] --builder H[:M] --critic H[:M] | init | project | run M1..M4 | --dry-run')
+  cfg = await loadConfig(action)
+  if (dry) return dryRun()
+  await fs.mkdir('qa_shots', {recursive: true})
+  const lock = 'qa_shots/.runner-lock'
+  await fs.mkdir(lock)
+  try { if (action === 'project') await project(); else await run(id) }
+  finally { await fs.rmdir(lock) }
+}
+
+try { await main() } catch (e) { console.error(e.message); process.exitCode = 1 }

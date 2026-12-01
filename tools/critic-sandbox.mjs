@@ -28,7 +28,7 @@ export async function withEvidence(root, milestone, review) {
 }
 
 // Build an allowlisted mount namespace. A changed cwd alone permits absolute-path reads.
-export async function isolated(command, args, dir, mode = 'bwrap') {
+export async function isolated(command, args, dir, mode = 'bwrap', modelPatch) {
   if (mode === 'tmpdir') return { cmd: command, args, cwd: dir, env: { ...process.env, PWD: dir } }
   if (mode !== 'bwrap') throw Error('Unknown critic isolation: ' + mode)
   let executable
@@ -59,5 +59,6 @@ export async function isolated(command, args, dir, mode = 'bwrap') {
   return { cmd: '/usr/bin/bwrap', args: ['--die-with-parent', '--new-session', '--unshare-pid',
     '--unshare-ipc', '--unshare-uts', '--tmpfs', '/', '--dir', env.HOME, ...mounts,
     '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--ro-bind', executable, binary,
+    ...(modelPatch ? ['--ro-bind', modelPatch, modelPatch] : []),
     '--ro-bind', dir, '/evidence', '--chdir', '/evidence', '--', binary, ...args], env, cwd: dir }
 }
