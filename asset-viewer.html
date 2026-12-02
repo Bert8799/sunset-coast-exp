@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sunset Coast — Asset &amp; Lighting Viewer</title>
+    <title>Sunset Coast — High-Craft Asset &amp; Lighting Viewer (v2)</title>
     <style>
       html,
       body {
@@ -28,7 +28,8 @@
         background: rgba(24, 25, 36, 0.72);
         backdrop-filter: blur(6px);
       }
-      .audio-btn {
+      .audio-btn,
+      .anim-btn {
         border: 1px solid rgba(255, 244, 230, 0.25);
         background: rgba(58, 59, 71, 0.85);
         color: #fff4e6;
@@ -39,13 +40,27 @@
         cursor: pointer;
         transition: background 0.15s ease, border-color 0.15s ease;
       }
-      .audio-btn:hover {
+      .audio-btn:hover,
+      .anim-btn:hover {
         background: rgba(90, 92, 112, 0.95);
       }
-      .audio-btn.active {
+      .audio-btn.active,
+      .anim-btn.active {
         background: #ff2a5f;
         border-color: #ffd166;
         color: #ffffff;
+      }
+      #anim-panel {
+        position: fixed;
+        top: 14px;
+        right: 14px;
+        z-index: 10;
+        display: flex;
+        gap: 6px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(24, 25, 36, 0.72);
+        backdrop-filter: blur(6px);
       }
       #hint {
         position: fixed;
@@ -76,7 +91,12 @@
         ▶ sfx_crash.mp3
       </button>
     </div>
-    <div id="hint">拖拽旋转 · 滚轮缩放 · 右键平移 · 地面红色箭头为 +Z 朝向 · 网格间距 1m</div>
+    <div id="anim-panel">
+      <button class="anim-btn" data-clip="Idle">Idle</button>
+      <button class="anim-btn active" data-clip="Walk">Walk</button>
+      <button class="anim-btn" data-clip="Run">Run</button>
+    </div>
+    <div id="hint">拖拽旋转 · 滚轮缩放 · IBL 天光反射 + Selective Bloom + 程序化路面/砖地/动画海面 + 骨骼动画</div>
     <script type="module" src="/src/viewer.ts"></script>
   </body>
 </html>

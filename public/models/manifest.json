@@ -1,10 +1,10 @@
 {
-  "version": 1,
+  "version": 2,
   "units": "meters",
   "upAxis": "+Y",
   "forwardAxis": "+Z",
   "origin": "bottom-center",
-  "totalBytes": 1218164,
+  "totalBytes": 1879596,
   "models": [
     {
       "id": "player",
@@ -12,8 +12,18 @@
       "path": "/models/player.glb",
       "source": "Poly Pizza HMnuH5geEG (Man by Quaternius)",
       "license": "CC0 1.0",
-      "bytes": 113968,
-      "bounds": { "width": 0.51, "height": 1.75, "length": 0.3, "minY": 0.0 }
+      "bytes": 298232,
+      "bounds": {
+        "width": 0.502,
+        "height": 1.744,
+        "length": 0.34,
+        "minY": 0.0004
+      },
+      "animations": [
+        "Idle",
+        "Run",
+        "Walk"
+      ]
     },
     {
       "id": "car_sport",
@@ -21,8 +31,13 @@
       "path": "/models/car_sport.glb",
       "source": "Poly Pizza 1mkmFkAz5v (Sports Car by Quaternius)",
       "license": "CC0 1.0",
-      "bytes": 179972,
-      "bounds": { "width": 2.0, "height": 1.29, "length": 4.2, "minY": 0.0 }
+      "bytes": 180416,
+      "bounds": {
+        "width": 2.002,
+        "height": 1.287,
+        "length": 4.2,
+        "minY": 0.0
+      }
     },
     {
       "id": "car_sedan",
@@ -30,8 +45,13 @@
       "path": "/models/car_sedan.glb",
       "source": "Poly Pizza Cz6yDaUcM9 (Car by Quaternius)",
       "license": "CC0 1.0",
-      "bytes": 169520,
-      "bounds": { "width": 1.93, "height": 1.25, "length": 4.5, "minY": 0.0 }
+      "bytes": 169960,
+      "bounds": {
+        "width": 1.927,
+        "height": 1.254,
+        "length": 4.5,
+        "minY": 0.0
+      }
     },
     {
       "id": "car_suv",
@@ -39,8 +59,13 @@
       "path": "/models/car_suv.glb",
       "source": "Poly Pizza xsMtZhBkxL (SUV by Quaternius)",
       "license": "CC0 1.0",
-      "bytes": 187268,
-      "bounds": { "width": 2.31, "height": 1.67, "length": 4.6, "minY": 0.0 }
+      "bytes": 187708,
+      "bounds": {
+        "width": 2.307,
+        "height": 1.67,
+        "length": 4.6,
+        "minY": 0.0
+      }
     },
     {
       "id": "car_police",
@@ -48,26 +73,69 @@
       "path": "/models/car_police.glb",
       "source": "Poly Pizza BwwnUrWGmV (Police Car by Quaternius)",
       "license": "CC0 1.0",
-      "bytes": 184068,
-      "bounds": { "width": 2.14, "height": 1.49, "length": 4.5, "minY": 0.0 }
+      "bytes": 185052,
+      "bounds": {
+        "width": 2.144,
+        "height": 1.494,
+        "length": 4.5,
+        "minY": 0.0
+      }
     },
     {
-      "id": "bldg_house",
-      "file": "bldg_house.glb",
-      "path": "/models/bldg_house.glb",
-      "source": "Poly Pizza T3oyvK6VEU (Building by Kay Lousberg)",
+      "id": "bldg_hotel",
+      "file": "bldg_hotel.glb",
+      "path": "/models/bldg_hotel.glb",
+      "source": "Poly Pizza obYD8hWLTZ (Skyscraper by Kenney)",
       "license": "CC0 1.0",
-      "bytes": 105104,
-      "bounds": { "width": 5.55, "height": 6.5, "length": 5.53, "minY": 0.0 }
+      "bytes": 92576,
+      "bounds": {
+        "width": 5.905,
+        "height": 15.0,
+        "length": 5.905,
+        "minY": 0.0
+      }
+    },
+    {
+      "id": "bldg_apt",
+      "file": "bldg_apt.glb",
+      "path": "/models/bldg_apt.glb",
+      "source": "Kenney City Kit Commercial (building-j)",
+      "license": "CC0 1.0",
+      "bytes": 320408,
+      "bounds": {
+        "width": 12.307,
+        "height": 10.0,
+        "length": 7.915,
+        "minY": 0.0
+      }
     },
     {
       "id": "bldg_shop",
       "file": "bldg_shop.glb",
       "path": "/models/bldg_shop.glb",
-      "source": "Poly Pizza qOhhGLftam (Building by Kay Lousberg)",
+      "source": "Kenney City Kit Commercial (building-k)",
       "license": "CC0 1.0",
-      "bytes": 106472,
-      "bounds": { "width": 7.26, "height": 8.5, "length": 7.23, "minY": 0.0 }
+      "bytes": 186560,
+      "bounds": {
+        "width": 9.213,
+        "height": 6.5,
+        "length": 4.165,
+        "minY": 0.0
+      }
+    },
+    {
+      "id": "bldg_villa",
+      "file": "bldg_villa.glb",
+      "path": "/models/bldg_villa.glb",
+      "source": "Poly Pizza htvFgnVP4d (Two story house by Kenney)",
+      "license": "CC0 1.0",
+      "bytes": 46880,
+      "bounds": {
+        "width": 7.958,
+        "height": 5.5,
+        "length": 4.61,
+        "minY": 0.0
+      }
     },
     {
       "id": "prop_palm",
@@ -76,7 +144,12 @@
       "source": "Poly Pizza DsrrAYmucG (Palm Tree by Quaternius)",
       "license": "CC0 1.0",
       "bytes": 115228,
-      "bounds": { "width": 4.37, "height": 6.0, "length": 4.21, "minY": 0.0 }
+      "bounds": {
+        "width": 4.365,
+        "height": 6.0,
+        "length": 4.212,
+        "minY": 0.0
+      }
     },
     {
       "id": "prop_hydrant",
@@ -85,7 +158,12 @@
       "source": "Poly Pizza DKkMQbEklp (Fire Hydrant by Quaternius)",
       "license": "CC0 1.0",
       "bytes": 44480,
-      "bounds": { "width": 0.6, "height": 0.9, "length": 0.47, "minY": 0.0 }
+      "bounds": {
+        "width": 0.6,
+        "height": 0.9,
+        "length": 0.465,
+        "minY": 0.0
+      }
     },
     {
       "id": "prop_crate",
@@ -94,7 +172,40 @@
       "source": "Poly Pizza NlXe0ZJGUd (Crate by Quaternius)",
       "license": "CC0 1.0",
       "bytes": 12084,
-      "bounds": { "width": 0.8, "height": 0.8, "length": 0.8, "minY": 0.0 }
+      "bounds": {
+        "width": 0.8,
+        "height": 0.8,
+        "length": 0.8,
+        "minY": 0.0
+      }
+    },
+    {
+      "id": "prop_umbrella",
+      "file": "prop_umbrella.glb",
+      "path": "/models/prop_umbrella.glb",
+      "source": "Kenney City Kit Commercial (detail-parasol-a)",
+      "license": "CC0 1.0",
+      "bytes": 18440,
+      "bounds": {
+        "width": 1.848,
+        "height": 2.4,
+        "length": 2.133,
+        "minY": 0.0
+      }
+    },
+    {
+      "id": "prop_bench",
+      "file": "prop_bench.glb",
+      "path": "/models/prop_bench.glb",
+      "source": "Poly Pizza jLxjFxFRpw (Bench by Quaternius)",
+      "license": "CC0 1.0",
+      "bytes": 21572,
+      "bounds": {
+        "width": 1.895,
+        "height": 0.9,
+        "length": 0.691,
+        "minY": 0.0
+      }
     }
   ]
 }

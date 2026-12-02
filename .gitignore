@@ -7,3 +7,6 @@ raw_assets/_polypizza/
 node_modules/
 dist/
 .DS_Store
+
+# CodeGraph Generated files
+.codegraph/
