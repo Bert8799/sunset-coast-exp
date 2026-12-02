@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
 
 export const milestones = ['M1', 'M2', 'M3', 'M4']
 const nonempty = value => typeof value === 'string' && value.trim().length > 0
@@ -78,4 +80,15 @@ export function validateProjection(design, plan, manifest) {
     if (design.includes(entry.path)) assert(bound.has(entry.id), 'Design asset has no measured binding: ' + entry.id)
   }
   return plan
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    assert(process.argv.length === 3, 'Usage: node scripts/playtest.mjs <path-to-playtest.json>')
+    validatePlan(JSON.parse(await readFile(process.argv[2], 'utf8')))
+    console.log('Playtest valid')
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
 }

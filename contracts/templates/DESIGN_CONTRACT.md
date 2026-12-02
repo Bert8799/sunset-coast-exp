@@ -1,5 +1,7 @@
 # Design contract
 
+Target at most 15 KB (roughly 200–300 lines). Group related obligations into 12–20 requirements. Keep one canonical criterion per ID and copy it verbatim into each milestone that uses it.
+
 ## Requirement register
 
 | ID | Brief or art reference | Observable acceptance criterion | First milestone | Owning module | Assertion or capture |

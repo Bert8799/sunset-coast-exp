@@ -36,6 +36,9 @@ async function loadConfig(action) {
     const value = config[name]
     assert(Number.isInteger(value) && value >= 0 && value <= limit, name + ' must be 0..' + limit)
   }
+  if (config.maxProjectRepairs === undefined) config.maxProjectRepairs = 2
+  assert(Number.isInteger(config.maxProjectRepairs) && config.maxProjectRepairs >= 0 && config.maxProjectRepairs <= 3,
+    'maxProjectRepairs must be 0..3')
   return config
 }
 function invocation(role, prompt, images = []) {
@@ -92,13 +95,25 @@ async function checkContracts(base = root) {
 
 async function project() {
   const staging = await fs.mkdtemp(path.join(os.tmpdir(), 'gca-project-'))
+  let removeStaging = true
   try {
-    for (const file of ['docs/GAME_BRIEF.md', 'docs/ART_AND_ASSET_SPEC.md', 'public/models/manifest.json', 'contracts/templates']) {
+    for (const file of ['scripts/playtest.mjs', 'docs/GAME_BRIEF.md', 'docs/ART_AND_ASSET_SPEC.md', 'public/models/manifest.json', 'contracts/templates']) {
       try { await fs.cp(file, path.join(staging, file), {recursive: true}) }
       catch (e) { if (e.code !== 'ENOENT' || file !== 'docs/ART_AND_ASSET_SPEC.md') throw e }
     }
-    await executeRole('projector', await prompt('projector'), staging)
-    await checkContracts(staging)
+    const instructions = await prompt('projector')
+    let feedback = ''
+    for (let round = 0; ; round++) {
+      await executeRole('projector', instructions + feedback, staging)
+      try {
+        await checkContracts(staging)
+        break
+      } catch (e) {
+        if (round >= cfg.maxProjectRepairs) throw e
+        feedback = '\nPatch the existing drafts in place to resolve this validation error:\n' + e.message
+        console.error('Projection repair ' + (round + 1) + '/' + cfg.maxProjectRepairs + ': ' + e.message)
+      }
+    }
     const previous = new Map()
     try {
       for (const file of contracts) {
@@ -117,7 +132,20 @@ async function project() {
       }
       throw e
     }
-  } finally { await fs.rm(staging, {recursive: true, force: true}) }
+  } catch (error) {
+    try {
+      const archive = await fs.mkdtemp('qa_shots/project-failed-' + Date.now() + '-')
+      await fs.cp(staging, archive, {recursive: true})
+      await fs.writeFile(path.join(archive, 'error.txt'), error.message + '\n')
+      console.error('Projection drafts saved to ' + archive)
+    } catch (archiveError) {
+      removeStaging = false
+      console.error('Archive failed. Staging retained at ' + staging + ': ' + archiveError.message)
+    }
+    throw error
+  } finally {
+    if (removeStaging) await fs.rm(staging, {recursive: true, force: true})
+  }
 }
 async function buildMilestone(instructions, frozen) {
   try {

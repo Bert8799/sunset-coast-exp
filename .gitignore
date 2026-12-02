@@ -18,3 +18,6 @@ qa_shots/
 # Local harness and model selections
 /gca.config.json
 /.gca.config-*.tmp
+
+# CodeGraph generated files
+.codegraph/
