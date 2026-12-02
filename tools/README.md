@@ -41,7 +41,7 @@ Projection runs in a temporary directory containing the inputs and templates. On
 
 Run `node scripts/playtest.mjs <file>` to check a playtest's schema, evidence coverage, and verbatim cross-milestone criteria. Projection stages the same command and also checks the plan against the design and asset manifest before publication. Set `maxProjectRepairs` in gca.config.json to allow 0–3 validation repairs after the initial draft (default 2). Each repair receives the validator’s error in the same workspace. On terminal failure, find the staged drafts under `qa_shots/project-failed-<timestamp>-<suffix>/contracts/` and the diagnostic in the archive’s `error.txt`.
 
-Each run starts with a builder pass. The runner checks both frozen contracts after every builder invocation and restores them if a builder edited them. It then runs typecheck, build, check:arch and verify in order. A failed gate returns its command and output. After the gates pass, the critic receives the brief, report and current PNGs. The runner accepts a JSON object with an optional Markdown fence or surrounding prose and validates the complete rubric. A score below 0.7 on any axis prevents shipping. A rejected verdict routes all blockers by owner and reruns the gates. Invalid judgments and CLI errors terminate the run.
+Each run starts with a builder pass (unless `--from-gates` skips Round 0 to verify existing `src/` directly). The runner checks both frozen contracts after every builder invocation and restores them if a builder edited them. It then runs typecheck, build, check:arch and verify in order. A failed gate returns its command and output. After the gates pass, the critic receives the brief, optional art specification, report, all listed PNGs and a compact review index. The runner accepts a JSON object with an optional Markdown fence or surrounding prose and validates the complete rubric. A score below 0.7 on any axis prevents shipping. A rejected verdict routes all blockers by owner and reruns the gates. Invalid judgments and CLI errors terminate the run.
 
 ## Run from chat or automation
 
@@ -52,7 +52,13 @@ node tools/gca-runner.mjs detect
 node tools/gca-runner.mjs configure --projector "$PROJECTOR" --builder "$BUILDER" --critic "$CRITIC"
 ```
 
-`detect` emits one JSON object with a `clis` availability map and a `bwrap` boolean from a sandbox launch probe. Set the three shell variables to the chosen `harness:model` pairs, or use a bare harness name to select its CLI default. The presets are codex, agy, opencode and dsh. Model slugs may contain colons. Optional flags are `--critic-isolation bwrap|tmpdir`, `--max-gate-repairs N` and `--max-critic-repairs N`. Both subcommands run without reading stdin. With no config, unattended project and milestone runs exit with setup instructions.
+`detect` emits one JSON object with a `clis` availability map and a `bwrap` boolean from a sandbox launch probe. Set the three shell variables to the chosen `harness:model` pairs, or use a bare harness name to select its CLI default. The presets are codex, agy, opencode and dsh. Model slugs may contain colons. Optional flags are `--critic-isolation bwrap|tmpdir`, `--max-gate-repairs N`, `--max-critic-repairs N`, and `--idle-timeout-ms MS`. Both subcommands run without reading stdin. With no config, unattended project and milestone runs exit with setup instructions.
+
+Run `node tools/gca-runner.mjs doctor critic` to exercise the configured critic, model and isolation with independent text and image markers. Each attempt prints four stage checks (`process_start`, `text_read`, `image_recognition`, `json_parse`).
+
+Run `node tools/gca-runner.mjs review M1` (or M2–M4) to review the current evidence again. This command checks the report and PNGs against the last gate archive, reuses its frozen documents when available, and writes a fresh numbered round. Older archives use the current documents. It exits nonzero on a blocked verdict or an execution error. Only the production run can schedule builder repairs.
+
+All roles (`projector`, `builder`, and `critic`) stream compact progress lines and periodic heartbeats to stderr and retain only a bounded in-memory tail for failure diagnostics. A single `idleTimeoutMs` inactivity timeout (default `600000` ms, or `0` to disable) resets on every stdout/stderr chunk across all roles and terminates hung process groups cleanly. Codex uses a per-review JSON schema with the active requirement IDs. The same verdict validator runs for all harnesses.
 
 ## Configuration
 
@@ -69,7 +75,7 @@ For a custom CLI, enter its executable and arguments as a JSON string array. If 
 
 **Isolation.** The Codex preset defaults to bwrap. Other presets default to tmpdir. The bwrap mode mounts a read-only evidence tree, a CLI executable and system runtime files in a separate filesystem and PID namespace. Codex can read its auth file. Keep the repository outside the system runtime paths. Select tmpdir explicitly for home-installed runtimes or OAuth clients. It starts a new CLI process inside a fresh evidence-only working directory with the host environment. That process retains host filesystem access through absolute paths. A failed bwrap review stops the run.
 
-**Budgets.** maxGateRepairs defaults to 3 and accepts integers from 0 through 5. maxCriticRepairs defaults to 2 and accepts 0 through 3. Counters apply across the entire milestone invocation. The initial implementation is free. Zero permits the initial assessment and stops at the first failure of that class. Both budgets survive a failure of the other class.
+**Budgets & Timeouts.** `maxGateRepairs` defaults to 2 and accepts integers from 0 through 5. `maxCriticRepairs` defaults to 1 and accepts 0 through 3. Each `run` is also capped at `maxTotalRounds = maxGateRepairs + maxCriticRepairs + 1` rounds. Counters apply across the entire milestone invocation. The initial implementation is free. Zero permits the initial assessment and stops at the first failure of that class. Both budgets survive a failure of the other class. `idleTimeoutMs` defaults to `600000` (10 minutes) and accepts any non-negative integer (`0` disables the inactivity timeout).
 
 ## Contracts and evidence
 

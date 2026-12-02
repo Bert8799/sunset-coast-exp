@@ -10,7 +10,8 @@ import { createInterface } from 'node:readline/promises'
 
 const presets = ['codex', 'agy', 'opencode', 'dsh']
 const roles = ['projector', 'builder', 'critic']
-export const budgets = [['maxGateRepairs', 'max-gate-repairs', 3, 5], ['maxCriticRepairs', 'max-critic-repairs', 2, 3]]
+export const budgets = [['maxGateRepairs', 'max-gate-repairs', 2, 5], ['maxCriticRepairs', 'max-critic-repairs', 1, 3]]
+export const defaultIdleTimeoutMs = 600_000
 export const setupHint = 'Run "node tools/gca-runner.mjs configure" with --projector, --builder and --critic, or run "node tools/gca-runner.mjs init".'
 
 async function onPath(command) {
@@ -45,6 +46,7 @@ export async function detect() {
 
 const defaultIsolation = command => command === 'codex' ? 'bwrap' : 'tmpdir'
 const validBudget = (text, limit) => /^\d+$/.test(text) && Number(text) <= limit
+const validNonNegativeInt = text => /^\d+$/.test(text)
 
 function preset(command, role, model) {
   const critic = role === 'critic'
@@ -98,7 +100,7 @@ async function saveConfig(config) {
 }
 
 export async function configure(args) {
-  const names = [...roles, 'critic-isolation', ...budgets.map(([, option]) => option)]
+  const names = [...roles, 'critic-isolation', 'idle-timeout-ms', ...budgets.map(([, option]) => option)]
   const options = Object.fromEntries(names.map(name => [name, {type: 'string'}]))
   const {values} = parseArgs({args, options, strict: true, allowPositionals: false})
   const config = {}
@@ -117,6 +119,9 @@ export async function configure(args) {
     if (!validBudget(value, limit)) throw Error('--' + option + ' must be an integer from 0 to ' + limit)
     config[key] = Number(value)
   }
+  const idleRaw = values['idle-timeout-ms'] ?? String(defaultIdleTimeoutMs)
+  if (!validNonNegativeInt(idleRaw)) throw Error('--idle-timeout-ms must be a non-negative integer')
+  config.idleTimeoutMs = Number(idleRaw)
   return saveConfig(config)
 }
 
@@ -158,6 +163,7 @@ export async function initConfig({offer = false} = {}) {
     for (const [key, , initial, max] of budgets) {
       config[key] = Number(await ask(key + ' (0..' + max + ')', String(initial), s => validBudget(s, max)))
     }
+    config.idleTimeoutMs = Number(await ask('idleTimeoutMs (ms, 0 disables)', String(defaultIdleTimeoutMs), validNonNegativeInt))
     return await saveConfig(config)
   } finally { rl.close() }
 }

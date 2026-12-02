@@ -3,17 +3,21 @@ import { constants } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-export async function withEvidence(root, milestone, review) {
+export async function withEvidence(root, milestone, review, docsRoot = root) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gca-evidence-'))
   try {
     const relative = 'qa_shots/' + milestone
-    async function copy(name) {
-      const source = path.join(root, name)
+    const files = []
+    async function copy(name, base = root) {
+      const source = path.join(base, name)
       if (await fs.realpath(source) !== source || !(await fs.stat(source)).isFile()) throw Error('Invalid evidence: ' + name)
       await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true })
       await fs.copyFile(source, path.join(dir, name))
+      files.push(name)
     }
-    await copy('docs/GAME_BRIEF.md')
+    await copy('docs/GAME_BRIEF.md', docsRoot)
+    try { await copy('docs/ART_AND_ASSET_SPEC.md', docsRoot) }
+    catch (e) { if (e.code !== 'ENOENT') throw e }
     await copy(relative + '/report.json')
     const report = JSON.parse(await fs.readFile(path.join(dir, relative, 'report.json')))
     if (report.milestone !== milestone || report.passed !== true || !report.shots?.length) throw Error('Missing passing evidence')
@@ -23,7 +27,27 @@ export async function withEvidence(root, milestone, review) {
       images.push(relative + '/' + name)
       await copy(images.at(-1))
     }
-    return await review(dir, images)
+    const indexFile = relative + '/review_index.json'
+    files.push(indexFile)
+    const requirements = Object.fromEntries(Object.entries(report.requirements).map(([id, criterion]) =>
+      [id, {criterion, assertions: [], shots: []}]))
+    const initial = report.snapshots.find(snapshot => snapshot.initial)?.initial
+    for (const {step, assertion, state} of report.snapshots) {
+      if (!assertion) continue
+      const {requirement_id, path: field, op, value} = assertion
+      const extract = snapshot => field.split('.').reduce((obj, key) => obj?.[key], snapshot)
+      const compact = value => {
+        const encoded = JSON.stringify(value)
+        return encoded?.length > 256 ? {details: 'See report.json at this step and path'} : value
+      }
+      requirements[requirement_id].assertions.push({step, path: field, op, expected: compact(value),
+        initial: op === 'changed' ? compact(extract(initial)) : undefined, actual: compact(extract(state)), passed: true})
+    }
+    for (const capture of report.captures) {
+      for (const id of capture.requirements) requirements[id].shots.push(capture.file)
+    }
+    await fs.writeFile(path.join(dir, indexFile), JSON.stringify({milestone, files, requirements}) + '\n')
+    return await review(dir, images, indexFile)
   } finally { await fs.rm(dir, { recursive: true, force: true }) }
 }
 
@@ -51,6 +75,11 @@ export async function isolated(command, args, dir, mode = 'bwrap', modelPatch) {
     if (process.env[key]) env[key] = process.env[key]
   }
   if (path.basename(command) === 'codex') {
+    for (const helper of ['codex-code-mode-host', 'codex-exec-server']) {
+      const file = path.join(path.dirname(executable), helper)
+      try { await fs.access(file, constants.X_OK); mounts.push('--ro-bind', file, '/cli/' + helper) }
+      catch (e) { if (e.code !== 'ENOENT') throw e }
+    }
     const auth = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json')
     try { await fs.access(auth); mounts.push('--ro-bind', auth, env.HOME + '/.codex/auth.json') }
     catch (e) { if (e.code !== 'ENOENT') throw e }

@@ -9,13 +9,17 @@ function exactFields(value, expected) {
   assert.deepEqual(Object.keys(value).sort(), [...expected].sort(), 'Unexpected critic fields')
 }
 
-export function verdict(raw, requirements) {
+export function parseResponse(raw) {
   const fenced = raw.match(/^`{3}(?:json)?[ \t]*\r?\n([\s\S]*?)^`{3}[ \t]*$/im)
   const body = fenced?.[1] ?? raw
   const start = body.indexOf('{')
   const end = body.lastIndexOf('}')
   assert(start >= 0 && end > start, 'Critic returned no JSON object')
-  const obj = JSON.parse(body.slice(start, end + 1))
+  return JSON.parse(body.slice(start, end + 1))
+}
+
+export function verdict(raw, requirements) {
+  const obj = parseResponse(raw)
   exactFields(obj, ['ship', 'summary', 'scores', 'blockers'])
   assert(typeof obj.ship === 'boolean' && hasText(obj.summary) && Array.isArray(obj.blockers), 'Invalid critic verdict')
   exactFields(obj.scores, axes)
@@ -31,4 +35,21 @@ export function verdict(raw, requirements) {
     assert(Object.hasOwn(requirements, b.requirement_id), 'Blocker refers to an unknown requirement: ' + b.requirement_id)
   }
   return obj
+}
+
+export function objectSchema(properties) {
+  return {type: 'object', properties, required: Object.keys(properties), additionalProperties: false}
+}
+
+export function verdictSchema(requirements) {
+  const string = {type: 'string'}
+  return objectSchema({
+    ship: {type: 'boolean'}, summary: string,
+    scores: objectSchema(Object.fromEntries(axes.map(axis => [axis, {type: 'number'}]))),
+    blockers: {type: 'array', items: objectSchema({
+      dimension: {type: 'string', enum: axes}, issue_category: string,
+      requirement_id: {type: 'string', enum: Object.keys(requirements)}, symptom: string,
+      owner_dir: {type: 'string', enum: owners}, fix_goal: string
+    })}
+  })
 }

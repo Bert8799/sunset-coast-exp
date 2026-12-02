@@ -3,6 +3,7 @@
   "builder": { "command": "codex", "args": ["exec", "-s", "workspace-write", "-"], "stdin": true },
   "critic": { "command": "codex", "args": ["exec", "--ephemeral", "--skip-git-repo-check", "{images}", "-"], "imageFlag": "-i", "stdin": true, "isolation": "bwrap" },
   "maxProjectRepairs": 2,
-  "maxGateRepairs": 3,
-  "maxCriticRepairs": 2
+  "maxGateRepairs": 2,
+  "maxCriticRepairs": 1,
+  "idleTimeoutMs": 600000
 }
