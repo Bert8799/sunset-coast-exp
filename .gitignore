@@ -2,6 +2,7 @@
 raw_assets/_zips/
 raw_assets/_extracted/
 raw_assets/_polypizza/
+raw_assets/_v3/
 
 # Node / Vite build outputs
 node_modules/

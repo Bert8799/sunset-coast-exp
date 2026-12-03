@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sunset Coast — High-Craft Asset &amp; Lighting Viewer (v2)</title>
+    <link rel="icon" href="data:," />
+    <title>Sunset Coast — Starter Kit v3 Asset &amp; Audio Showroom</title>
     <style>
       html,
       body {
@@ -12,55 +13,55 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #4a4e69;
+        background: #2f3547;
         font-family: system-ui, -apple-system, sans-serif;
       }
-      #audio-panel {
+      .hud-panel {
         position: fixed;
-        top: 14px;
-        left: 14px;
         z-index: 10;
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
-        padding: 10px 12px;
+        gap: 6px;
+        padding: 9px 11px;
         border-radius: 10px;
-        background: rgba(24, 25, 36, 0.72);
-        backdrop-filter: blur(6px);
+        background: rgba(18, 22, 32, 0.76);
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 240, 218, 0.14);
       }
-      .audio-btn,
-      .anim-btn {
-        border: 1px solid rgba(255, 244, 230, 0.25);
-        background: rgba(58, 59, 71, 0.85);
+      #audio-panel {
+        top: 14px;
+        left: 14px;
+      }
+      #right-controls {
+        top: 14px;
+        right: 14px;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+        position: fixed;
+        z-index: 10;
+      }
+      #right-controls .hud-panel {
+        position: static;
+      }
+      .btn {
+        border: 1px solid rgba(255, 244, 230, 0.24);
+        background: rgba(52, 58, 76, 0.85);
         color: #fff4e6;
-        padding: 6px 11px;
+        padding: 6px 10px;
         border-radius: 6px;
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
         transition: background 0.15s ease, border-color 0.15s ease;
       }
-      .audio-btn:hover,
-      .anim-btn:hover {
-        background: rgba(90, 92, 112, 0.95);
+      .btn:hover {
+        background: rgba(84, 92, 118, 0.95);
       }
-      .audio-btn.active,
-      .anim-btn.active {
+      .btn.active {
         background: #ff2a5f;
         border-color: #ffd166;
         color: #ffffff;
-      }
-      #anim-panel {
-        position: fixed;
-        top: 14px;
-        right: 14px;
-        z-index: 10;
-        display: flex;
-        gap: 6px;
-        padding: 10px 12px;
-        border-radius: 10px;
-        background: rgba(24, 25, 36, 0.72);
-        backdrop-filter: blur(6px);
       }
       #hint {
         position: fixed;
@@ -69,7 +70,7 @@
         z-index: 10;
         padding: 6px 10px;
         border-radius: 6px;
-        background: rgba(24, 25, 36, 0.65);
+        background: rgba(18, 22, 32, 0.72);
         color: #fff4e6;
         font-size: 12px;
         pointer-events: none;
@@ -77,26 +78,39 @@
     </style>
   </head>
   <body>
-    <div id="audio-panel">
-      <button class="audio-btn" data-audio="/audio/bgm_sunset.mp3" data-loop="true">
+    <div id="audio-panel" class="hud-panel">
+      <button class="btn audio-btn" data-audio="/audio/bgm_sunset.mp3" data-loop="true">
         ▶ bgm_sunset.mp3
       </button>
-      <button class="audio-btn" data-audio="/audio/sfx_engine.mp3" data-loop="true">
+      <button class="btn audio-btn" data-audio="/audio/sfx_engine.mp3" data-loop="true">
         ▶ sfx_engine.mp3
       </button>
-      <button class="audio-btn" data-audio="/audio/sfx_siren.mp3" data-loop="true">
+      <button class="btn audio-btn" data-audio="/audio/sfx_siren.mp3" data-loop="true">
         ▶ sfx_siren.mp3
       </button>
-      <button class="audio-btn" data-audio="/audio/sfx_crash.mp3" data-loop="false">
+      <button class="btn audio-btn" data-audio="/audio/sfx_crash.mp3" data-loop="false">
         ▶ sfx_crash.mp3
       </button>
     </div>
-    <div id="anim-panel">
-      <button class="anim-btn" data-clip="Idle">Idle</button>
-      <button class="anim-btn active" data-clip="Walk">Walk</button>
-      <button class="anim-btn" data-clip="Run">Run</button>
+
+    <div id="right-controls">
+      <div id="camera-panel" class="hud-panel">
+        <button class="btn cam-btn active" data-preset="showroom">Showroom</button>
+        <button class="btn cam-btn" data-preset="vehicles">Vehicles</button>
+        <button class="btn cam-btn" data-preset="character">Character</button>
+      </div>
+      <div id="anim-panel" class="hud-panel">
+        <button class="btn anim-btn" data-clip="Idle">Idle</button>
+        <button class="btn anim-btn active" data-clip="Walk">Walk</button>
+        <button class="btn anim-btn" data-clip="Run">Run</button>
+        <button class="btn wheel-btn active" id="btn-spin">Wheels: Spin</button>
+        <button class="btn wheel-btn" id="btn-steer">Steer: Straight</button>
+      </div>
     </div>
-    <div id="hint">拖拽旋转 · 滚轮缩放 · IBL 天光反射 + Selective Bloom + 程序化路面/砖地/动画海面 + 骨骼动画</div>
+
+    <div id="hint">
+      Orbit: Drag · Zoom: Wheel · Poly Haven sunset.hdr IBL + PBR Asphalt/Cobblestone Runway + Centered Wheels
+    </div>
     <script type="module" src="/src/viewer.ts"></script>
   </body>
 </html>

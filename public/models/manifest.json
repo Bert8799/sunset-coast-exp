@@ -1,154 +1,257 @@
 {
-  "version": 2,
+  "version": 3,
   "units": "meters",
   "upAxis": "+Y",
   "forwardAxis": "+Z",
   "origin": "bottom-center",
-  "totalBytes": 1879596,
+  "totalBytes": 3443088,
   "models": [
     {
       "id": "player",
       "file": "player.glb",
       "path": "/models/player.glb",
-      "source": "Poly Pizza HMnuH5geEG (Man by Quaternius)",
-      "license": "CC0 1.0",
-      "bytes": 298232,
+      "source": "StarKnightt/ocean-drive Mixamo Bryce + clips (MIT / Mixamo runtime)",
+      "license": "MIT + Mixamo royalty-free runtime",
+      "bytes": 1017108,
       "bounds": {
-        "width": 0.502,
-        "height": 1.744,
-        "length": 0.34,
-        "minY": 0.0004
+        "width": 1.733,
+        "height": 1.75,
+        "length": 0.315,
+        "minY": -0.0
       },
       "animations": [
         "Idle",
-        "Run",
-        "Walk"
-      ]
+        "Walk",
+        "Run"
+      ],
+      "tintableMaterial": "Shirt"
     },
     {
       "id": "car_sport",
       "file": "car_sport.glb",
       "path": "/models/car_sport.glb",
-      "source": "Poly Pizza 1mkmFkAz5v (Sports Car by Quaternius)",
-      "license": "CC0 1.0",
-      "bytes": 180416,
+      "source": "Khronos glTF Sample Assets CarConcept (CC0 origin, optimized/Draco)",
+      "license": "CC0 / Khronos Sample Asset",
+      "bytes": 1839088,
       "bounds": {
-        "width": 2.002,
-        "height": 1.287,
-        "length": 4.2,
+        "width": 2.509,
+        "height": 1.134,
+        "length": 4.3,
         "minY": 0.0
+      },
+      "wheels": {
+        "nodes": [
+          "wheel_fl",
+          "wheel_fr",
+          "wheel_rl",
+          "wheel_rr"
+        ],
+        "radius": 0.381,
+        "positions": {
+          "wheel_fl": {
+            "center": [
+              0.963,
+              0.379,
+              1.231
+            ],
+            "radius": 0.385
+          },
+          "wheel_fr": {
+            "center": [
+              -0.964,
+              0.379,
+              1.229
+            ],
+            "radius": 0.384
+          },
+          "wheel_rl": {
+            "center": [
+              0.973,
+              0.379,
+              -1.532
+            ],
+            "radius": 0.379
+          },
+          "wheel_rr": {
+            "center": [
+              -0.972,
+              0.379,
+              -1.532
+            ],
+            "radius": 0.378
+          }
+        }
       }
     },
     {
       "id": "car_sedan",
       "file": "car_sedan.glb",
       "path": "/models/car_sedan.glb",
-      "source": "Poly Pizza Cz6yDaUcM9 (Car by Quaternius)",
-      "license": "CC0 1.0",
-      "bytes": 169960,
+      "source": "StarKnightt/ocean-drive (sedan, MIT)",
+      "license": "MIT",
+      "bytes": 187312,
       "bounds": {
-        "width": 1.927,
-        "height": 1.254,
+        "width": 1.959,
+        "height": 1.411,
         "length": 4.5,
         "minY": 0.0
+      },
+      "wheels": {
+        "nodes": [
+          "wheel_fl",
+          "wheel_fr",
+          "wheel_rl",
+          "wheel_rr"
+        ],
+        "radius": 0.312,
+        "positions": {
+          "wheel_fl": {
+            "center": [
+              0.75,
+              0.317,
+              1.338
+            ],
+            "radius": 0.312
+          },
+          "wheel_fr": {
+            "center": [
+              -0.75,
+              0.317,
+              1.338
+            ],
+            "radius": 0.312
+          },
+          "wheel_rl": {
+            "center": [
+              0.75,
+              0.317,
+              -1.326
+            ],
+            "radius": 0.312
+          },
+          "wheel_rr": {
+            "center": [
+              -0.75,
+              0.317,
+              -1.326
+            ],
+            "radius": 0.312
+          }
+        }
       }
     },
     {
       "id": "car_suv",
       "file": "car_suv.glb",
       "path": "/models/car_suv.glb",
-      "source": "Poly Pizza xsMtZhBkxL (SUV by Quaternius)",
-      "license": "CC0 1.0",
-      "bytes": 187708,
+      "source": "StarKnightt/ocean-drive (suv, MIT)",
+      "license": "MIT",
+      "bytes": 186968,
       "bounds": {
-        "width": 2.307,
-        "height": 1.67,
+        "width": 2.118,
+        "height": 1.785,
         "length": 4.6,
         "minY": 0.0
+      },
+      "wheels": {
+        "nodes": [
+          "wheel_fl",
+          "wheel_fr",
+          "wheel_rl",
+          "wheel_rr"
+        ],
+        "radius": 0.357,
+        "positions": {
+          "wheel_fl": {
+            "center": [
+              0.806,
+              0.362,
+              1.368
+            ],
+            "radius": 0.357
+          },
+          "wheel_fr": {
+            "center": [
+              -0.806,
+              0.362,
+              1.368
+            ],
+            "radius": 0.357
+          },
+          "wheel_rl": {
+            "center": [
+              0.806,
+              0.362,
+              -1.372
+            ],
+            "radius": 0.357
+          },
+          "wheel_rr": {
+            "center": [
+              -0.806,
+              0.362,
+              -1.372
+            ],
+            "radius": 0.357
+          }
+        }
       }
     },
     {
       "id": "car_police",
       "file": "car_police.glb",
       "path": "/models/car_police.glb",
-      "source": "Poly Pizza BwwnUrWGmV (Police Car by Quaternius)",
-      "license": "CC0 1.0",
-      "bytes": 185052,
+      "source": "StarKnightt/ocean-drive (crossover, MIT)",
+      "license": "MIT",
+      "bytes": 195520,
       "bounds": {
-        "width": 2.144,
-        "height": 1.494,
-        "length": 4.5,
+        "width": 2.166,
+        "height": 1.832,
+        "length": 4.55,
         "minY": 0.0
-      }
-    },
-    {
-      "id": "bldg_hotel",
-      "file": "bldg_hotel.glb",
-      "path": "/models/bldg_hotel.glb",
-      "source": "Poly Pizza obYD8hWLTZ (Skyscraper by Kenney)",
-      "license": "CC0 1.0",
-      "bytes": 92576,
-      "bounds": {
-        "width": 5.905,
-        "height": 15.0,
-        "length": 5.905,
-        "minY": 0.0
-      }
-    },
-    {
-      "id": "bldg_apt",
-      "file": "bldg_apt.glb",
-      "path": "/models/bldg_apt.glb",
-      "source": "Kenney City Kit Commercial (building-j)",
-      "license": "CC0 1.0",
-      "bytes": 320408,
-      "bounds": {
-        "width": 12.307,
-        "height": 10.0,
-        "length": 7.915,
-        "minY": 0.0
-      }
-    },
-    {
-      "id": "bldg_shop",
-      "file": "bldg_shop.glb",
-      "path": "/models/bldg_shop.glb",
-      "source": "Kenney City Kit Commercial (building-k)",
-      "license": "CC0 1.0",
-      "bytes": 186560,
-      "bounds": {
-        "width": 9.213,
-        "height": 6.5,
-        "length": 4.165,
-        "minY": 0.0
-      }
-    },
-    {
-      "id": "bldg_villa",
-      "file": "bldg_villa.glb",
-      "path": "/models/bldg_villa.glb",
-      "source": "Poly Pizza htvFgnVP4d (Two story house by Kenney)",
-      "license": "CC0 1.0",
-      "bytes": 46880,
-      "bounds": {
-        "width": 7.958,
-        "height": 5.5,
-        "length": 4.61,
-        "minY": 0.0
-      }
-    },
-    {
-      "id": "prop_palm",
-      "file": "prop_palm.glb",
-      "path": "/models/prop_palm.glb",
-      "source": "Poly Pizza DsrrAYmucG (Palm Tree by Quaternius)",
-      "license": "CC0 1.0",
-      "bytes": 115228,
-      "bounds": {
-        "width": 4.365,
-        "height": 6.0,
-        "length": 4.212,
-        "minY": 0.0
+      },
+      "wheels": {
+        "nodes": [
+          "wheel_fl",
+          "wheel_fr",
+          "wheel_rl",
+          "wheel_rr"
+        ],
+        "radius": 0.36,
+        "positions": {
+          "wheel_fl": {
+            "center": [
+              0.826,
+              0.365,
+              1.385
+            ],
+            "radius": 0.36
+          },
+          "wheel_fr": {
+            "center": [
+              -0.826,
+              0.365,
+              1.385
+            ],
+            "radius": 0.36
+          },
+          "wheel_rl": {
+            "center": [
+              0.826,
+              0.365,
+              -1.388
+            ],
+            "radius": 0.36
+          },
+          "wheel_rr": {
+            "center": [
+              -0.826,
+              0.365,
+              -1.388
+            ],
+            "radius": 0.36
+          }
+        }
       }
     },
     {
@@ -157,7 +260,7 @@
       "path": "/models/prop_hydrant.glb",
       "source": "Poly Pizza DKkMQbEklp (Fire Hydrant by Quaternius)",
       "license": "CC0 1.0",
-      "bytes": 44480,
+      "bytes": 13404,
       "bounds": {
         "width": 0.6,
         "height": 0.9,
@@ -171,39 +274,11 @@
       "path": "/models/prop_crate.glb",
       "source": "Poly Pizza NlXe0ZJGUd (Crate by Quaternius)",
       "license": "CC0 1.0",
-      "bytes": 12084,
+      "bytes": 3688,
       "bounds": {
         "width": 0.8,
         "height": 0.8,
         "length": 0.8,
-        "minY": 0.0
-      }
-    },
-    {
-      "id": "prop_umbrella",
-      "file": "prop_umbrella.glb",
-      "path": "/models/prop_umbrella.glb",
-      "source": "Kenney City Kit Commercial (detail-parasol-a)",
-      "license": "CC0 1.0",
-      "bytes": 18440,
-      "bounds": {
-        "width": 1.848,
-        "height": 2.4,
-        "length": 2.133,
-        "minY": 0.0
-      }
-    },
-    {
-      "id": "prop_bench",
-      "file": "prop_bench.glb",
-      "path": "/models/prop_bench.glb",
-      "source": "Poly Pizza jLxjFxFRpw (Bench by Quaternius)",
-      "license": "CC0 1.0",
-      "bytes": 21572,
-      "bounds": {
-        "width": 1.895,
-        "height": 0.9,
-        "length": 0.691,
         "minY": 0.0
       }
     }

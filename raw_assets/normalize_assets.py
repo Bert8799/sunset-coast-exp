@@ -1,260 +1,164 @@
-"""Normalize raw CC0 GLB models into standardized metric assets for Sunset Coast (v2).
+"""Normalize starter-kit-v3 vehicles, rigged character, and destructible props.
 
 Usage:
     blender --background --python raw_assets/normalize_assets.py
-    blender --background --python raw_assets/normalize_assets.py -- --verify-image /tmp/verify_v2.png
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import math
-import sys
+import struct
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+import bmesh
 import bpy
-from mathutils import Euler, Vector
+from mathutils import Matrix, Vector
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-RAW_MODELS_DIR = ROOT_DIR / "raw_assets" / "models"
-PUBLIC_MODELS_DIR = ROOT_DIR / "public" / "models"
-MANIFEST_PATH = PUBLIC_MODELS_DIR / "manifest.json"
+RAW_DIR = ROOT_DIR / "raw_assets"
+RAW_V3 = RAW_DIR / "_v3"
+OCEAN_CARS_BLEND = RAW_V3 / "cars.blend" if (RAW_V3 / "cars.blend").exists() else Path("/tmp/ocean-drive-ref/blender/cars.blend")
+PUBLIC_MODELS = ROOT_DIR / "public" / "models"
+MANIFEST_PATH = PUBLIC_MODELS / "manifest.json"
 
-VEHICLE_PBR = {
-    "Windows": {"roughness": 0.08, "metalness": 0.65},
-    "Headlights": {
-        "roughness": 0.15,
-        "metalness": 0.1,
-        "emission": (1.0, 0.86, 0.52),
-        "emission_strength": 1.6,
-    },
-    "TailLights": {
-        "roughness": 0.2,
-        "metalness": 0.1,
-        "emission": (1.0, 0.12, 0.08),
-        "emission_strength": 1.35,
-    },
-    "Black": {"roughness": 0.85, "metalness": 0.0},
-    "Grey": {"roughness": 0.45, "metalness": 0.45},
-}
-
-WINDOW_LIT_CFG = {
-    "base_color": (0.98, 0.82, 0.50),
-    "roughness": 0.14,
-    "metalness": 0.12,
-    "emission": (1.0, 0.76, 0.38),
-    "emission_strength": 1.05,
-}
-
-WINDOW_DARK_CFG = {
-    "base_color": (0.14, 0.21, 0.30),
-    "roughness": 0.08,
-    "metalness": 0.68,
-    "emission": (0.0, 0.0, 0.0),
-    "emission_strength": 0.0,
-}
-
-STUCCO_CREAM_CFG = {
-    "base_color": (0.96, 0.92, 0.86),
-    "roughness": 0.84,
-    "metalness": 0.0,
-}
-
-ASSET_SPECS: Dict[str, dict] = {
-    "player.glb": {
-        "id": "player",
-        "source": "Poly Pizza HMnuH5geEG (Man by Quaternius)",
-        "target_axis": "height",
-        "target_size": 1.75,
-        "yaw_deg": 0.0,
-        "keep_armature_actions": {
-            "HumanArmature|Man_Idle": "Idle",
-            "HumanArmature|Man_Walk": "Walk",
-            "HumanArmature|Man_Run": "Run",
-        },
-        "remove_meshes": ["Icosphere"],
-        "recolor": {"Shirt": "#FF2A5F"},
-    },
-    "car_sport.glb": {
-        "id": "car_sport",
-        "source": "Poly Pizza 1mkmFkAz5v (Sports Car by Quaternius)",
-        "target_axis": "length",
-        "target_size": 4.2,
-        "yaw_deg": 0.0,
-        "recolor": {"White": "#00C2B8"},
-        "pbr": {**VEHICLE_PBR, "White": {"roughness": 0.22, "metalness": 0.35}},
-    },
-    "car_sedan.glb": {
-        "id": "car_sedan",
-        "source": "Poly Pizza Cz6yDaUcM9 (Car by Quaternius)",
-        "target_axis": "length",
-        "target_size": 4.5,
-        "yaw_deg": 0.0,
-        "recolor": {"Blue": "#E8BD55"},
-        "pbr": {**VEHICLE_PBR, "Blue": {"roughness": 0.22, "metalness": 0.35}},
-    },
-    "car_suv.glb": {
-        "id": "car_suv",
-        "source": "Poly Pizza xsMtZhBkxL (SUV by Quaternius)",
-        "target_axis": "length",
-        "target_size": 4.6,
-        "yaw_deg": 0.0,
-        "recolor": {"White": "#3B82F6"},
-        "pbr": {**VEHICLE_PBR, "White": {"roughness": 0.22, "metalness": 0.35}},
-    },
-    "car_police.glb": {
-        "id": "car_police",
-        "source": "Poly Pizza BwwnUrWGmV (Police Car by Quaternius)",
-        "target_axis": "length",
-        "target_size": 4.5,
-        "yaw_deg": 0.0,
-        "split_body_black": "Cop_Cube.001",
-        "pbr": {
-            **VEHICLE_PBR,
-            "White": {"roughness": 0.22, "metalness": 0.35},
-            "Cop_BodyBlack": {"roughness": 0.22, "metalness": 0.35},
-            "BlueLights": {
-                "roughness": 0.15,
-                "metalness": 0.1,
-                "emission": (0.15, 0.48, 1.0),
-                "emission_strength": 1.6,
-            },
-            "WhiteLights": {
-                "roughness": 0.15,
-                "metalness": 0.1,
-                "emission": (1.0, 0.95, 0.85),
-                "emission_strength": 1.4,
-            },
-        },
-    },
-    "bldg_hotel.glb": {
-        "id": "bldg_hotel",
-        "source": "Poly Pizza obYD8hWLTZ (Skyscraper by Kenney)",
-        "target_axis": "height",
-        "target_size": 15.0,
-        "yaw_deg": 0.0,
-        "split_window_mat": "window",
-        "lit_ratio": 0.38,
-        "pbr": {
-            "_defaultMat": STUCCO_CREAM_CFG,
-            "border": {"base_color": (0.45, 0.48, 0.54), "roughness": 0.78},
-            "trim": {"base_color": (0.72, 0.82, 0.90), "roughness": 0.65},
-            "roof": {"base_color": (0.36, 0.78, 0.66), "roughness": 0.72},
-        },
-    },
-    "bldg_apt.glb": {
-        "id": "bldg_apt",
-        "source": "Kenney City Kit Commercial (building-j)",
-        "target_axis": "height",
-        "target_size": 10.0,
-        "yaw_deg": 0.0,
-        "window_uv_cell": (5, 2),
-        "stucco_uv_cell": (3, 1),
-        "lit_ratio": 0.38,
-    },
-    "bldg_shop.glb": {
-        "id": "bldg_shop",
-        "source": "Kenney City Kit Commercial (building-k)",
-        "target_axis": "height",
-        "target_size": 6.5,
-        "yaw_deg": 180.0,
-        "window_uv_cell": (5, 2),
-        "stucco_uv_cell": (3, 1),
-        "lit_ratio": 0.40,
-    },
-    "bldg_villa.glb": {
-        "id": "bldg_villa",
-        "source": "Poly Pizza htvFgnVP4d (Two story house by Kenney)",
-        "target_axis": "height",
-        "target_size": 5.5,
-        "yaw_deg": 0.0,
-        "split_window_mat": "window",
-        "lit_ratio": 0.38,
-        "pbr": {
-            "_defaultMat": {"base_color": (0.98, 0.68, 0.58), "roughness": 0.82},
-            "border": {"base_color": (0.96, 0.94, 0.90), "roughness": 0.78},
-            "roof": {"base_color": (0.42, 0.80, 0.68), "roughness": 0.72},
-        },
-    },
-    "prop_palm.glb": {
-        "id": "prop_palm",
-        "source": "Poly Pizza DsrrAYmucG (Palm Tree by Quaternius)",
-        "target_axis": "height",
-        "target_size": 6.0,
-        "yaw_deg": 0.0,
-    },
-    "prop_hydrant.glb": {
-        "id": "prop_hydrant",
-        "source": "Poly Pizza DKkMQbEklp (Fire Hydrant by Quaternius)",
-        "target_axis": "height",
-        "target_size": 0.9,
-        "yaw_deg": 0.0,
-    },
-    "prop_crate.glb": {
-        "id": "prop_crate",
-        "source": "Poly Pizza NlXe0ZJGUd (Crate by Quaternius)",
-        "target_axis": "height",
-        "target_size": 0.8,
-        "yaw_deg": 0.0,
-    },
-    "prop_umbrella.glb": {
-        "id": "prop_umbrella",
-        "source": "Kenney City Kit Commercial (detail-parasol-a)",
-        "target_axis": "height",
-        "target_size": 2.4,
-        "yaw_deg": 0.0,
-    },
-    "prop_bench.glb": {
-        "id": "prop_bench",
-        "source": "Poly Pizza jLxjFxFRpw (Bench by Quaternius)",
-        "target_axis": "height",
-        "target_size": 0.9,
-        "yaw_deg": 180.0,
-    },
-}
+OBSOLETE_GLBS = [
+    "bldg_apt.glb",
+    "bldg_hotel.glb",
+    "bldg_shop.glb",
+    "bldg_villa.glb",
+    "prop_bench.glb",
+    "prop_palm.glb",
+    "prop_umbrella.glb",
+]
 
 
 def srgb_to_linear(c: float) -> float:
-    """Convert an sRGB channel [0, 1] to linear space."""
     if c <= 0.04045:
         return c / 12.92
     return ((c + 0.055) / 1.055) ** 2.4
 
 
 def hex_to_linear_rgba(hex_color: str) -> Tuple[float, float, float, float]:
-    """Convert #RRGGBB hex string to linear RGBA tuple for Blender Principled BSDF."""
     h = hex_color.lstrip("#")
     r, g, b = (int(h[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
     return (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), 1.0)
 
 
 def reset_scene() -> None:
-    """Clear current Blender scene completely."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def compute_world_bounds(mesh_objs: List[bpy.types.Object]) -> Tuple[Vector, Vector]:
-    """Return (min_corner, max_corner) in Blender world coordinates across evaluated meshes."""
+def set_bsdf_input(bsdf: bpy.types.Node, name: str, value) -> None:
+    inp = bsdf.inputs.get(name)
+    if inp is not None:
+        for link in list(inp.links):
+            bsdf.id_data.links.remove(link)
+        inp.default_value = value
+
+
+def make_pbr_mat(
+    name: str,
+    color_hex: str | Tuple[float, float, float],
+    roughness: float = 0.5,
+    metallic: float = 0.0,
+    coat_weight: float = 0.0,
+    coat_roughness: float = 0.1,
+    emission_rgb: Tuple[float, float, float] | None = None,
+    emission_strength: float = 0.0,
+) -> bpy.types.Material:
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    if bsdf is None:
+        return mat
+    rgba = (
+        hex_to_linear_rgba(color_hex)
+        if isinstance(color_hex, str)
+        else (
+            srgb_to_linear(color_hex[0]),
+            srgb_to_linear(color_hex[1]),
+            srgb_to_linear(color_hex[2]),
+            1.0,
+        )
+    )
+    set_bsdf_input(bsdf, "Base Color", rgba)
+    set_bsdf_input(bsdf, "Roughness", roughness)
+    set_bsdf_input(bsdf, "Metallic", metallic)
+    set_bsdf_input(bsdf, "Coat Weight", coat_weight)
+    set_bsdf_input(bsdf, "Coat Roughness", coat_roughness)
+    set_bsdf_input(bsdf, "Transmission Weight", 0.0)
+    if emission_rgb is not None:
+        set_bsdf_input(
+            bsdf,
+            "Emission Color",
+            (
+                srgb_to_linear(emission_rgb[0]),
+                srgb_to_linear(emission_rgb[1]),
+                srgb_to_linear(emission_rgb[2]),
+                1.0,
+            ),
+        )
+        set_bsdf_input(bsdf, "Emission Strength", emission_strength)
+    return mat
+
+
+def compute_bounds(objs: List[bpy.types.Object]) -> Tuple[Vector, Vector]:
     depsgraph = bpy.context.evaluated_depsgraph_get()
     pts: List[Vector] = []
-    for obj in mesh_objs:
+    for obj in objs:
+        if obj.type != "MESH":
+            continue
         eval_obj = obj.evaluated_get(depsgraph)
-        mesh = eval_obj.to_mesh()
-        for v in mesh.vertices:
+        me = eval_obj.to_mesh()
+        for v in me.vertices:
             pts.append(obj.matrix_world @ v.co)
         eval_obj.to_mesh_clear()
     if not pts:
-        return Vector((0.0, 0.0, 0.0)), Vector((0.0, 0.0, 0.0))
-    xs = [p.x for p in pts]
-    ys = [p.y for p in pts]
-    zs = [p.z for p in pts]
-    return Vector((min(xs), min(ys), min(zs))), Vector((max(xs), max(ys), max(zs)))
+        return Vector((0, 0, 0)), Vector((0, 0, 0))
+    return (
+        Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts))),
+        Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts))),
+    )
 
 
-def apply_all_transforms(objs: List[bpy.types.Object]) -> None:
-    """Apply location, rotation, and scale on the given objects."""
+def apply_smooth_and_weighted_normals(objs: List[bpy.types.Object]) -> None:
+    for obj in objs:
+        if obj.type != "MESH" or not obj.data.polygons:
+            continue
+        for p in obj.data.polygons:
+            p.use_smooth = True
+        mod = obj.modifiers.new("WeightedNormal", "WEIGHTED_NORMAL")
+        mod.keep_sharp = True
+        mod.weight = 50
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+
+
+def join_objects(objs: List[bpy.types.Object], name: str) -> bpy.types.Object:
+    meshes = [o for o in objs if o.type == "MESH" and len(o.data.polygons) > 0]
+    if not meshes:
+        raise RuntimeError(f"Cannot join empty mesh list for {name}")
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in meshes:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    if len(meshes) > 1:
+        bpy.ops.object.join()
+    joined = bpy.context.view_layer.objects.active
+    joined.name = name
+    return joined
+
+
+def flatten_and_apply(objs: List[bpy.types.Object]) -> None:
+    for obj in objs:
+        if obj.parent is not None:
+            mw = obj.matrix_world.copy()
+            obj.parent = None
+            obj.matrix_world = mw
     bpy.ops.object.select_all(action="DESELECT")
     for obj in objs:
         obj.select_set(True)
@@ -262,598 +166,849 @@ def apply_all_transforms(objs: List[bpy.types.Object]) -> None:
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
 
-def unparent_keep_transform(objs: List[bpy.types.Object]) -> None:
-    """Flatten hierarchy while preserving world transforms."""
-    for obj in objs:
-        if obj.parent is not None:
-            world_mat = obj.matrix_world.copy()
-            obj.parent = None
-            obj.matrix_world = world_mat
+def center_object_origin(obj: bpy.types.Object) -> Tuple[Vector, Vector]:
+    """Recenter a mesh object's local geometry at (0,0,0) and set obj.location to its world bbox center."""
+    bmin, bmax = compute_bounds([obj])
+    center = 0.5 * (bmin + bmax)
+    inv = obj.matrix_world.inverted()
+    me = obj.data
+    for v in me.vertices:
+        world_pos = obj.matrix_world @ v.co
+        v.co = world_pos - center
+    me.update()
+    obj.matrix_world = Matrix.Translation(center)
+    return bmin, bmax
 
 
-def recolor_materials(recolor_map: Dict[str, str]) -> None:
-    """Update Principled BSDF Base Color for matching material names."""
-    if not recolor_map:
+def export_glb(
+    out_path: Path,
+    draco: bool = True,
+    animations: bool = False,
+) -> int:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.export_scene.gltf(
+        filepath=str(out_path),
+        export_format="GLB",
+        export_yup=True,
+        export_apply=not animations,
+        export_animations=animations,
+        export_animation_mode="ACTIONS" if animations else "ACTIONS",
+        export_cameras=False,
+        export_lights=False,
+        export_draco_mesh_compression_enable=draco,
+        export_draco_mesh_compression_level=6,
+        export_draco_position_quantization=14,
+        export_draco_normal_quantization=10,
+        export_draco_texcoord_quantization=12,
+    )
+    return out_path.stat().st_size
+
+
+def decimate_mesh(obj: bpy.types.Object, ratio: float) -> None:
+    if obj.type != "MESH" or len(obj.data.polygons) < 400 or ratio >= 0.99:
         return
+    mod = obj.modifiers.new("Decimate", "DECIMATE")
+    mod.ratio = ratio
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+
+
+def downscale_images(max_dim: int = 512) -> None:
+    for img in bpy.data.images:
+        if img.source != "FILE" and not img.packed_file:
+            continue
+        w, h = img.size
+        if w > max_dim or h > max_dim:
+            scale = max_dim / max(w, h)
+            img.scale(max(1, int(round(w * scale))), max(1, int(round(h * scale))))
+
+
+def normalize_car_sport() -> dict:
+    """Build car_sport.glb from Khronos CarConcept.glb with centered wheel pivots & Draco."""
+    reset_scene()
+    bpy.ops.import_scene.gltf(filepath=str(RAW_V3 / "CarConcept.glb"))
+
+    drop_prefixes = (
+        "Cube",
+        "Light",
+        "Engine",
+        "BodyHoodInterior",
+        "BodyHoodUnder",
+        "BodyHoodTopgrill",
+    )
+    for obj in list(bpy.data.objects):
+        if obj.type in ("CAMERA", "LIGHT") or obj.name.startswith(drop_prefixes):
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    wheel_groups = {
+        "wheel_fl": "WheelFrontL",
+        "wheel_fr": "WheelFrontR",
+        "wheel_rl": "WheelRearL",
+        "wheel_rr": "WheelRearR",
+    }
+
+    # Unparent brake pads so calipers stay fixed on the car body while wheels spin cleanly
+    wheel_member_objs: Dict[str, List[bpy.types.Object]] = {k: [] for k in wheel_groups}
+    for w_key, parent_name in wheel_groups.items():
+        parent_obj = bpy.data.objects.get(parent_name)
+        if parent_obj is None:
+            raise RuntimeError(f"Missing {parent_name} in CarConcept.glb")
+        for ch in list(parent_obj.children_recursive):
+            if ch.type != "MESH":
+                continue
+            if "BrakePad" in ch.name:
+                mw = ch.matrix_world.copy()
+                ch.parent = None
+                ch.matrix_world = mw
+            else:
+                wheel_member_objs[w_key].append(ch)
+
+    all_meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    flatten_and_apply(all_meshes)
+    for o in list(bpy.data.objects):
+        if o.type != "MESH":
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    # Decimate heavy non-silhouette meshes for SwiftShader speed & <= 3 MB budget
+    for o in list(bpy.data.objects):
+        if o.name.startswith("BodyWindshieldWipers"):
+            decimate_mesh(o, 0.14)
+        elif "Rim" in o.name:
+            decimate_mesh(o, 0.28)
+        elif o.name.startswith("Interior"):
+            decimate_mesh(o, 0.35)
+        elif "BrakePad" in o.name:
+            decimate_mesh(o, 0.25)
+        elif o.name.startswith("Body"):
+            decimate_mesh(o, 0.55)
+
+    # Join each wheel's tire+rim+disc into wheel_fl/fr/rl/rr
+    wheels: Dict[str, bpy.types.Object] = {}
+    wheel_set = set()
+    for w_key, parts in wheel_member_objs.items():
+        parts = [p for p in parts if p.name in bpy.data.objects]
+        w_obj = join_objects(parts, w_key)
+        wheels[w_key] = w_obj
+        wheel_set.add(w_obj)
+
+    body_parts = [o for o in bpy.data.objects if o.type == "MESH" and o not in wheel_set]
+    body = join_objects(body_parts, "car_body")
+
+    # Scale whole car to 4.30m length (Y extent) and place bottom-center at (0,0,0)
+    all_parts = [body, *wheels.values()]
+    bmin, bmax = compute_bounds(all_parts)
+    length = bmax.y - bmin.y
+    scale = 4.30 / length
+    for o in all_parts:
+        o.scale = (scale, scale, scale)
+    flatten_and_apply(all_parts)
+
+    bmin, bmax = compute_bounds(all_parts)
+    cx = 0.5 * (bmin.x + bmax.x)
+    cy = 0.5 * (bmin.y + bmax.y)
+    offset = Vector((-cx, -cy, -bmin.z))
+    for o in all_parts:
+        o.location += offset
+    flatten_and_apply(all_parts)
+
+    # Upgrade materials: clearcoat Sunset Mint-Teal paint, dark reflective glass (no transmission), emissive lights
     for mat in bpy.data.materials:
-        if mat.name in recolor_map and mat.use_nodes:
-            bsdf = mat.node_tree.nodes.get("Principled BSDF")
-            if bsdf is not None:
-                bsdf.inputs["Base Color"].default_value = hex_to_linear_rgba(
-                    recolor_map[mat.name]
-                )
-
-
-def split_body_black_material(body_mesh_name: str) -> None:
-    """Duplicate 'Black' on the vehicle body mesh so body paint can gleam while tires stay matte."""
-    body_obj = bpy.data.objects.get(body_mesh_name)
-    if body_obj is None or body_obj.type != "MESH":
-        return
-    for idx, slot in enumerate(body_obj.material_slots):
-        if slot.material and slot.material.name == "Black":
-            dup = slot.material.copy()
-            dup.name = "Cop_BodyBlack"
-            body_obj.data.materials[idx] = dup
-
-
-def apply_pbr_overrides(pbr_map: Dict[str, dict]) -> None:
-    """Apply base color, roughness, metalness, and optional emissive tuning to materials."""
-    if not pbr_map:
-        return
-    for mat in bpy.data.materials:
-        cfg = pbr_map.get(mat.name)
-        if not cfg or not mat.use_nodes:
+        if not mat.use_nodes:
             continue
         bsdf = mat.node_tree.nodes.get("Principled BSDF")
         if bsdf is None:
             continue
-        if "base_color" in cfg:
-            r, g, b = cfg["base_color"]
-            bsdf.inputs["Base Color"].default_value = (
-                srgb_to_linear(r),
-                srgb_to_linear(g),
-                srgb_to_linear(b),
-                1.0,
-            )
-        if "roughness" in cfg:
-            bsdf.inputs["Roughness"].default_value = cfg["roughness"]
-        if "metalness" in cfg:
-            bsdf.inputs["Metallic"].default_value = cfg["metalness"]
-        if "emission" in cfg and "Emission Color" in bsdf.inputs:
-            r, g, b = cfg["emission"]
-            bsdf.inputs["Emission Color"].default_value = (
-                srgb_to_linear(r),
-                srgb_to_linear(g),
-                srgb_to_linear(b),
-                1.0,
-            )
-        if "emission_strength" in cfg and "Emission Strength" in bsdf.inputs:
-            bsdf.inputs["Emission Strength"].default_value = cfg["emission_strength"]
+        set_bsdf_input(bsdf, "Transmission Weight", 0.0)
+        if mat.name.startswith("Paint 1"):
+            set_bsdf_input(bsdf, "Base Color", hex_to_linear_rgba("#00C2B8"))
+            set_bsdf_input(bsdf, "Roughness", 0.16)
+            set_bsdf_input(bsdf, "Metallic", 0.42)
+            set_bsdf_input(bsdf, "Coat Weight", 0.9)
+            set_bsdf_input(bsdf, "Coat Roughness", 0.06)
+        elif mat.name.startswith("Paint 2"):
+            set_bsdf_input(bsdf, "Base Color", hex_to_linear_rgba("#161B24"))
+            set_bsdf_input(bsdf, "Roughness", 0.2)
+            set_bsdf_input(bsdf, "Metallic", 0.35)
+            set_bsdf_input(bsdf, "Coat Weight", 0.8)
+        elif mat.name == "Glass":
+            set_bsdf_input(bsdf, "Base Color", hex_to_linear_rgba("#0D141E"))
+            set_bsdf_input(bsdf, "Roughness", 0.06)
+            set_bsdf_input(bsdf, "Metallic", 0.72)
+            set_bsdf_input(bsdf, "Alpha", 1.0)
+            mat.blend_method = "OPAQUE"
+        elif mat.name == "Headlight":
+            set_bsdf_input(bsdf, "Base Color", (1.0, 0.92, 0.72, 1.0))
+            set_bsdf_input(bsdf, "Emission Color", (1.0, 0.88, 0.58, 1.0))
+            set_bsdf_input(bsdf, "Emission Strength", 2.0)
+        elif mat.name in ("Brakelight", "Signallight"):
+            set_bsdf_input(bsdf, "Base Color", (0.95, 0.12, 0.08, 1.0))
+            set_bsdf_input(bsdf, "Emission Color", (1.0, 0.12, 0.08, 1.0))
+            set_bsdf_input(bsdf, "Emission Strength", 1.8)
 
+    downscale_images(512)
+    apply_smooth_and_weighted_normals(all_parts)
 
-def make_pbr_material(name: str, cfg: dict) -> bpy.types.Material:
-    """Create a standalone Principled BSDF material from a PBR config dict."""
-    mat = bpy.data.materials.new(name)
-    mat.use_nodes = True
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    if bsdf is not None:
-        if "base_color" in cfg:
-            r, g, b = cfg["base_color"]
-            bsdf.inputs["Base Color"].default_value = (
-                srgb_to_linear(r),
-                srgb_to_linear(g),
-                srgb_to_linear(b),
-                1.0,
-            )
-        if "roughness" in cfg:
-            bsdf.inputs["Roughness"].default_value = cfg["roughness"]
-        if "metalness" in cfg:
-            bsdf.inputs["Metallic"].default_value = cfg["metalness"]
-        if "emission" in cfg and "Emission Color" in bsdf.inputs:
-            r, g, b = cfg["emission"]
-            bsdf.inputs["Emission Color"].default_value = (
-                srgb_to_linear(r),
-                srgb_to_linear(g),
-                srgb_to_linear(b),
-                1.0,
-            )
-        if "emission_strength" in cfg and "Emission Strength" in bsdf.inputs:
-            bsdf.inputs["Emission Strength"].default_value = cfg["emission_strength"]
-    return mat
-
-
-def group_connected_polys(
-    obj: bpy.types.Object, candidate_indices: List[int]
-) -> List[List[int]]:
-    """Group polygon indices into connected vertex-sharing islands (one per window pane)."""
-    if not candidate_indices:
-        return []
-    cand_set = set(candidate_indices)
-    vert_to_polys: Dict[int, List[int]] = {}
-    for pi in candidate_indices:
-        for vi in obj.data.polygons[pi].vertices:
-            vert_to_polys.setdefault(vi, []).append(pi)
-
-    visited = set()
-    islands: List[List[int]] = []
-    for start in candidate_indices:
-        if start in visited:
-            continue
-        stack = [start]
-        visited.add(start)
-        comp: List[int] = []
-        while stack:
-            cur = stack.pop()
-            comp.append(cur)
-            for vi in obj.data.polygons[cur].vertices:
-                for nb in vert_to_polys.get(vi, []):
-                    if nb in cand_set and nb not in visited:
-                        visited.add(nb)
-                        stack.append(nb)
-        islands.append(comp)
-    # Sort islands deterministically by spatial center for reproducible lit/dark pattern
-    islands.sort(
-        key=lambda comp: (
-            round(sum(obj.data.polygons[p].center.z for p in comp) / len(comp), 2),
-            round(sum(obj.data.polygons[p].center.x for p in comp) / len(comp), 2),
-            round(sum(obj.data.polygons[p].center.y for p in comp) / len(comp), 2),
-        )
-    )
-    return islands
-
-
-def is_island_lit(idx: int, center: Vector, lit_ratio: float) -> bool:
-    """Deterministic pseudo-random check yielding varied ~38% lit windows without uniform stripes."""
-    h = (
-        int(round(center.x * 13.7)) * 73856093
-        ^ int(round(center.y * 17.3)) * 19349663
-        ^ int(round(center.z * 23.1)) * 83492791
-        ^ (idx * 2654435761)
-    ) & 0xFFFFFFFF
-    return (h % 100) < int(lit_ratio * 100)
-
-
-def split_window_material_islands(
-    mesh_objs: List[bpy.types.Object], mat_name: str, lit_ratio: float
-) -> None:
-    """Split a shared window material into varied lit/dark glass islands."""
-    lit_mat = make_pbr_material("WindowLit", WINDOW_LIT_CFG)
-    dark_mat = make_pbr_material("WindowDark", WINDOW_DARK_CFG)
-
-    for obj in mesh_objs:
-        target_slots = {
-            i for i, s in enumerate(obj.material_slots) if s.material and s.material.name == mat_name
+    # Center each wheel origin strictly at its bounding-box center
+    wheel_radii: List[float] = []
+    wheel_meta: Dict[str, dict] = {}
+    for w_key, w_obj in wheels.items():
+        wmin, wmax = center_object_origin(w_obj)
+        wsize = wmax - wmin
+        radius = 0.5 * max(wsize.y, wsize.z)
+        wheel_radii.append(radius)
+        wheel_meta[w_key] = {
+            "center": [
+                round(w_obj.location.x, 3),
+                round(w_obj.location.z, 3),
+                round(-w_obj.location.y, 3),
+            ],
+            "radius": round(radius, 3),
         }
-        if not target_slots:
-            continue
-        cand_polys = [p.index for p in obj.data.polygons if p.material_index in target_slots]
-        islands = group_connected_polys(obj, cand_polys)
-        lit_idx = len(obj.data.materials)
-        obj.data.materials.append(lit_mat)
-        dark_idx = len(obj.data.materials)
-        obj.data.materials.append(dark_mat)
-        for i, comp in enumerate(islands):
-            cx = sum(obj.data.polygons[p].center.x for p in comp) / len(comp)
-            cy = sum(obj.data.polygons[p].center.y for p in comp) / len(comp)
-            cz = sum(obj.data.polygons[p].center.z for p in comp) / len(comp)
-            chosen = lit_idx if is_island_lit(i, Vector((cx, cy, cz)), lit_ratio) else dark_idx
-            for pi in comp:
-                obj.data.polygons[pi].material_index = chosen
+
+    out_path = PUBLIC_MODELS / "car_sport.glb"
+    nbytes = export_glb(out_path, draco=True)
+    fmin, fmax = compute_bounds(all_parts)
+    fsize = fmax - fmin
+    return {
+        "id": "car_sport",
+        "file": "car_sport.glb",
+        "path": "/models/car_sport.glb",
+        "source": "Khronos glTF Sample Assets CarConcept (CC0 origin, optimized/Draco)",
+        "license": "CC0 / Khronos Sample Asset",
+        "bytes": nbytes,
+        "bounds": {
+            "width": round(fsize.x, 3),
+            "height": round(fsize.z, 3),
+            "length": round(fsize.y, 3),
+            "minY": round(fmin.z, 4),
+        },
+        "wheels": {
+            "nodes": ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"],
+            "radius": round(sum(wheel_radii) / len(wheel_radii), 3),
+            "positions": wheel_meta,
+        },
+    }
 
 
-def apply_commercial_building_polish(
-    mesh_objs: List[bpy.types.Object],
-    window_cell: Tuple[int, int] | None,
-    stucco_cell: Tuple[int, int] | None,
-    lit_ratio: float,
-) -> None:
-    """Split UV-mapped commercial window panes into lit/dark glass and brighten stucco walls."""
-    lit_mat = make_pbr_material("WindowLit", WINDOW_LIT_CFG)
-    dark_mat = make_pbr_material("WindowDark", WINDOW_DARK_CFG)
-    stucco_mat = make_pbr_material("StuccoCream", STUCCO_CREAM_CFG)
+def add_police_lightbar(body_obj: bpy.types.Object) -> None:
+    """Create a smooth aerodynamic roof lightbar on the police car."""
+    bmin, bmax = compute_bounds([body_obj])
+    roof_z = bmax.z - 0.02
+    bar_y = 0.12  # slightly behind B-pillar along glTF -Z/+Y axis
 
-    for obj in mesh_objs:
-        if not obj.data.uv_layers.active:
-            continue
-        uv_layer = obj.data.uv_layers.active.data
-        win_polys: List[int] = []
-        stucco_polys: List[int] = []
-        for poly in obj.data.polygons:
-            u = sum(uv_layer[li].uv.x for li in poly.loop_indices) / len(poly.loop_indices)
-            v = sum(uv_layer[li].uv.y for li in poly.loop_indices) / len(poly.loop_indices)
-            cell = (int((u % 1.0) * 8), int((v % 1.0) * 4))
-            if window_cell and cell == window_cell:
-                win_polys.append(poly.index)
-            elif stucco_cell and cell == stucco_cell:
-                stucco_polys.append(poly.index)
+    def add_bar_seg(name: str, cx: float, width: float, mat: bpy.types.Material) -> bpy.types.Object:
+        bpy.ops.mesh.primitive_cube_add(size=1.0)
+        seg = bpy.context.active_object
+        seg.name = name
+        seg.scale = (width, 0.24, 0.11)
+        seg.location = (cx, bar_y, roof_z + 0.055)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        bev = seg.modifiers.new("Bevel", "BEVEL")
+        bev.width = 0.025
+        bev.segments = 2
+        bpy.ops.object.modifier_apply(modifier=bev.name)
+        seg.data.materials.append(mat)
+        return seg
 
-        if stucco_polys:
-            stucco_idx = len(obj.data.materials)
-            obj.data.materials.append(stucco_mat)
-            for pi in stucco_polys:
-                obj.data.polygons[pi].material_index = stucco_idx
-
-        if win_polys:
-            islands = group_connected_polys(obj, win_polys)
-            lit_idx = len(obj.data.materials)
-            obj.data.materials.append(lit_mat)
-            dark_idx = len(obj.data.materials)
-            obj.data.materials.append(dark_mat)
-            for i, comp in enumerate(islands):
-                cx = sum(obj.data.polygons[p].center.x for p in comp) / len(comp)
-                cy = sum(obj.data.polygons[p].center.y for p in comp) / len(comp)
-                cz = sum(obj.data.polygons[p].center.z for p in comp) / len(comp)
-                chosen = lit_idx if is_island_lit(i, Vector((cx, cy, cz)), lit_ratio) else dark_idx
-                for pi in comp:
-                    obj.data.polygons[pi].material_index = chosen
-
-
-def normalize_animated_player(filename: str, spec: dict) -> dict:
-    """Normalize rigged player.glb while preserving Idle/Walk/Run skeletal animations."""
-    src_path = RAW_MODELS_DIR / filename
-    dst_path = PUBLIC_MODELS_DIR / filename
-
-    reset_scene()
-    bpy.ops.import_scene.gltf(filepath=str(src_path))
-
-    for obj in list(bpy.context.scene.objects):
-        if obj.type in ("CAMERA", "LIGHT"):
-            bpy.data.objects.remove(obj, do_unlink=True)
-
-    for name in spec.get("remove_meshes", []):
-        obj = bpy.data.objects.get(name)
-        if obj is not None:
-            bpy.data.objects.remove(obj, do_unlink=True)
-
-    armatures = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
-    mesh_objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
-    if not armatures or not mesh_objs:
-        raise RuntimeError("Expected armature and mesh in player.glb")
-    arm = armatures[0]
-
-    # Filter and rename kept actions
-    keep_map: Dict[str, str] = spec["keep_armature_actions"]
-    kept_names: List[str] = []
-    for action in list(bpy.data.actions):
-        if action.name in keep_map:
-            action.name = keep_map[action.name]
-            action.use_fake_user = True
-            kept_names.append(action.name)
-        else:
-            bpy.data.actions.remove(action)
-
-    # Set Idle pose at frame 1 to measure exact standing bounds
-    arm.data.pose_position = "POSE"
-    if arm.animation_data is None:
-        arm.animation_data_create()
-    if "Idle" in bpy.data.actions:
-        arm.animation_data.action = bpy.data.actions["Idle"]
-    bpy.context.scene.frame_set(1)
-    bpy.context.view_layer.update()
-
-    # Scale parent RootNode (or armature) without applying armature scale so bone location fcurves remain proportional
-    root_obj = arm.parent if arm.parent is not None else arm
-    bmin, bmax = compute_world_bounds(mesh_objs)
-    height = (bmax - bmin).z
-    scale_factor = spec["target_size"] / height
-    root_obj.scale = (
-        root_obj.scale.x * scale_factor,
-        root_obj.scale.y * scale_factor,
-        root_obj.scale.z * scale_factor,
+    mat_base = make_pbr_mat("LightbarBase", "#1B1E26", roughness=0.4, metallic=0.5)
+    mat_red = make_pbr_mat(
+        "LightbarRed", "#FF2430", roughness=0.12, metallic=0.1, emission_rgb=(1.0, 0.12, 0.15), emission_strength=3.2
     )
-    yaw_rad = math.radians(spec.get("yaw_deg", 0.0))
-    if abs(yaw_rad) > 1e-6:
-        root_obj.rotation_euler.z += yaw_rad
-    bpy.context.view_layer.update()
+    mat_blue = make_pbr_mat(
+        "LightbarBlue", "#2277FF", roughness=0.12, metallic=0.1, emission_rgb=(0.12, 0.45, 1.0), emission_strength=3.2
+    )
+    mat_white = make_pbr_mat(
+        "LightbarWhite", "#FFF6E8", roughness=0.12, metallic=0.1, emission_rgb=(1.0, 0.96, 0.88), emission_strength=2.5
+    )
 
-    bmin, bmax = compute_world_bounds(mesh_objs)
+    segs = [
+        add_bar_seg("lb_base", 0.0, 1.12, mat_base),
+        add_bar_seg("lb_red", 0.34, 0.40, mat_red),
+        add_bar_seg("lb_white", 0.0, 0.24, mat_white),
+        add_bar_seg("lb_blue", -0.34, 0.40, mat_blue),
+    ]
+    segs[0].scale = (1.0, 1.0, 0.45)
+    segs[0].location.z = roof_z + 0.02
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for s in [body_obj, *segs]:
+        s.select_set(True)
+    bpy.context.view_layer.objects.active = body_obj
+    bpy.ops.object.join()
+
+
+def split_police_livery(body_obj: bpy.types.Object) -> None:
+    """Split 'paint' into white doors/roof and obsidian black hood/trunk/fenders."""
+    paint_idx = None
+    for idx, slot in enumerate(body_obj.material_slots):
+        if slot.material and slot.material.name == "paint":
+            paint_idx = idx
+            break
+    if paint_idx is None:
+        return
+    white_mat = make_pbr_mat("PoliceWhite", "#F3F5F8", roughness=0.18, metallic=0.32, coat_weight=0.85, coat_roughness=0.06)
+    black_mat = make_pbr_mat("PoliceBlack", "#12151C", roughness=0.18, metallic=0.38, coat_weight=0.85, coat_roughness=0.06)
+    w_idx = len(body_obj.data.materials)
+    body_obj.data.materials.append(white_mat)
+    b_idx = len(body_obj.data.materials)
+    body_obj.data.materials.append(black_mat)
+
+    for poly in body_obj.data.polygons:
+        if poly.material_index != paint_idx:
+            continue
+        c = body_obj.matrix_world @ poly.center
+        is_door_or_roof = (-0.78 <= c.y <= 0.88) or (c.z >= 1.08)
+        poly.material_index = w_idx if is_door_or_roof else b_idx
+
+
+def normalize_ocean_drive_car(
+    blend_root: str,
+    out_file: str,
+    asset_id: str,
+    target_length: float,
+    paint_hex: str,
+    is_police: bool = False,
+) -> dict:
+    """Extract a Blender-modeled car from StarKnightt/ocean-drive cars.blend with centered wheels."""
+    bpy.ops.wm.open_mainfile(filepath=str(OCEAN_CARS_BLEND))
+    root_obj = bpy.data.objects.get(blend_root)
+    if root_obj is None:
+        raise RuntimeError(f"Missing {blend_root} in {OCEAN_CARS_BLEND}")
+
+    keep_objs = set(root_obj.children_recursive) | {root_obj}
+    for obj in list(bpy.data.objects):
+        if obj not in keep_objs:
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    # Drop non-mesh helpers and cockpit-only needle/eye empties
+    drop_suffixes = ("_driver_pelvis", "_eye", "_needle", "_steer")
+    for obj in list(bpy.data.objects):
+        if obj.name.endswith(drop_suffixes) or obj.type in ("CAMERA", "LIGHT"):
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    wheel_map = {
+        f"{blend_root}_wheel_FL": "wheel_fl",
+        f"{blend_root}_wheel_FR": "wheel_fr",
+        f"{blend_root}_wheel_RL": "wheel_rl",
+        f"{blend_root}_wheel_RR": "wheel_rr",
+    }
+    wheel_members: Dict[str, List[bpy.types.Object]] = {}
+    for src_name, dst_name in wheel_map.items():
+        w_empty = bpy.data.objects.get(src_name)
+        if w_empty is None:
+            raise RuntimeError(f"Missing {src_name} in {blend_root}")
+        meshes = [c for c in w_empty.children_recursive if c.type == "MESH"]
+        if w_empty.type == "MESH":
+            meshes.append(w_empty)
+        wheel_members[dst_name] = meshes
+
+    all_meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    flatten_and_apply(all_meshes)
+    for o in list(bpy.data.objects):
+        if o.type != "MESH":
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    wheels: Dict[str, bpy.types.Object] = {}
+    wheel_set = set()
+    for dst_name, parts in wheel_members.items():
+        w_obj = join_objects([p for p in parts if p.name in bpy.data.objects], dst_name)
+        wheels[dst_name] = w_obj
+        wheel_set.add(w_obj)
+
+    body_parts = [o for o in bpy.data.objects if o.type == "MESH" and o not in wheel_set]
+    body = join_objects(body_parts, "car_body")
+
+    # Tune materials for glossy clearcoat paint, dark reflective glass, emissive lights
+    for mat in bpy.data.materials:
+        if not mat.use_nodes:
+            continue
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        if bsdf is None:
+            continue
+        set_bsdf_input(bsdf, "Transmission Weight", 0.0)
+        if mat.name == "paint":
+            set_bsdf_input(bsdf, "Base Color", hex_to_linear_rgba(paint_hex))
+            set_bsdf_input(bsdf, "Roughness", 0.18)
+            set_bsdf_input(bsdf, "Metallic", 0.36)
+            set_bsdf_input(bsdf, "Coat Weight", 0.85)
+            set_bsdf_input(bsdf, "Coat Roughness", 0.06)
+        elif mat.name in ("tint", "windshield", "glass"):
+            set_bsdf_input(bsdf, "Base Color", hex_to_linear_rgba("#0E141E"))
+            set_bsdf_input(bsdf, "Roughness", 0.06)
+            set_bsdf_input(bsdf, "Metallic", 0.72)
+            set_bsdf_input(bsdf, "Alpha", 1.0)
+            mat.blend_method = "OPAQUE"
+        elif mat.name == "lens":
+            set_bsdf_input(bsdf, "Base Color", (1.0, 0.92, 0.72, 1.0))
+            set_bsdf_input(bsdf, "Emission Color", (1.0, 0.88, 0.58, 1.0))
+            set_bsdf_input(bsdf, "Emission Strength", 1.8)
+        elif mat.name in ("tail", "brake3"):
+            set_bsdf_input(bsdf, "Base Color", (0.95, 0.12, 0.08, 1.0))
+            set_bsdf_input(bsdf, "Emission Color", (1.0, 0.12, 0.08, 1.0))
+            set_bsdf_input(bsdf, "Emission Strength", 1.6)
+        elif mat.name == "alloy":
+            set_bsdf_input(bsdf, "Base Color", hex_to_linear_rgba("#C7CDD6"))
+            set_bsdf_input(bsdf, "Roughness", 0.24)
+            set_bsdf_input(bsdf, "Metallic", 0.88)
+
+    if is_police:
+        split_police_livery(body)
+        add_police_lightbar(body)
+
+    all_parts = [body, *wheels.values()]
+    bmin, bmax = compute_bounds(all_parts)
+    scale = target_length / (bmax.y - bmin.y)
+    for o in all_parts:
+        o.scale = (scale, scale, scale)
+    flatten_and_apply(all_parts)
+
+    bmin, bmax = compute_bounds(all_parts)
     cx = 0.5 * (bmin.x + bmax.x)
     cy = 0.5 * (bmin.y + bmax.y)
-    root_obj.location += Vector((-cx, -cy, -bmin.z))
-    bpy.context.view_layer.update()
+    offset = Vector((-cx, -cy, -bmin.z))
+    for o in all_parts:
+        o.location += offset
+    flatten_and_apply(all_parts)
 
-    recolor_materials(spec.get("recolor", {}))
+    apply_smooth_and_weighted_normals(all_parts)
 
-    PUBLIC_MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    bpy.ops.export_scene.gltf(
-        filepath=str(dst_path),
-        export_format="GLB",
-        export_yup=True,
-        export_animations=True,
-        export_animation_mode="ACTIONS",
-        export_nla_strips=False,
-        export_cameras=False,
-        export_lights=False,
-    )
+    wheel_radii: List[float] = []
+    wheel_meta: Dict[str, dict] = {}
+    for w_key, w_obj in wheels.items():
+        wmin, wmax = center_object_origin(w_obj)
+        wsize = wmax - wmin
+        radius = 0.5 * max(wsize.y, wsize.z)
+        wheel_radii.append(radius)
+        wheel_meta[w_key] = {
+            "center": [
+                round(w_obj.location.x, 3),
+                round(w_obj.location.z, 3),
+                round(-w_obj.location.y, 3),
+            ],
+            "radius": round(radius, 3),
+        }
 
-    final_bmin, final_bmax = compute_world_bounds(mesh_objs)
-    final_size = final_bmax - final_bmin
+    out_path = PUBLIC_MODELS / out_file
+    nbytes = export_glb(out_path, draco=True)
+    fmin, fmax = compute_bounds(all_parts)
+    fsize = fmax - fmin
     return {
-        "id": spec["id"],
-        "file": filename,
-        "path": f"/models/{filename}",
-        "source": spec["source"],
-        "license": "CC0 1.0",
-        "bytes": dst_path.stat().st_size,
+        "id": asset_id,
+        "file": out_file,
+        "path": f"/models/{out_file}",
+        "source": f"StarKnightt/ocean-drive ({blend_root}, MIT)",
+        "license": "MIT",
+        "bytes": nbytes,
         "bounds": {
-            "width": round(final_size.x, 3),
-            "height": round(final_size.z, 3),
-            "length": round(final_size.y, 3),
-            "minY": round(final_bmin.z, 4),
+            "width": round(fsize.x, 3),
+            "height": round(fsize.z, 3),
+            "length": round(fsize.y, 3),
+            "minY": round(fmin.z, 4),
         },
-        "animations": sorted(kept_names),
+        "wheels": {
+            "nodes": ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"],
+            "radius": round(sum(wheel_radii) / len(wheel_radii), 3),
+            "positions": wheel_meta,
+        },
     }
 
 
-def normalize_single_asset(filename: str, spec: dict) -> dict:
-    """Import raw GLB, normalize orientation/scale/origin, and export GLB."""
-    if spec.get("keep_armature_actions"):
-        return normalize_animated_player(filename, spec)
+def remove_arm_tattoos(char: bpy.types.Object, img: bpy.types.Image) -> None:
+    """Paint over dark arm tattoo ink in the character diffuse texture using local clean skin tone."""
+    w, h = img.size
+    pixels = list(img.pixels[:])
+    uv_layer = char.data.uv_layers.active
+    if uv_layer is None:
+        return
+    uv_data = uv_layer.data
+    vg_names = {g.index: g.name for g in char.vertex_groups}
 
-    src_path = RAW_MODELS_DIR / filename
-    dst_path = PUBLIC_MODELS_DIR / filename
-    if not src_path.exists():
-        raise FileNotFoundError(f"Missing raw asset: {src_path}")
+    # Build a pixel mask covering Arm/ForeArm triangles on Ch42_Body (material_index == 0)
+    mask = bytearray(w * h)
+    for poly in char.data.polygons:
+        if poly.material_index != 0:
+            continue
+        is_arm = False
+        for li in poly.loop_indices:
+            v = char.data.vertices[char.data.loops[li].vertex_index]
+            best = max(v.groups, key=lambda g: g.weight, default=None)
+            if best and any(k in vg_names.get(best.group, "") for k in ("Arm", "ForeArm")):
+                is_arm = True
+                break
+        if not is_arm:
+            continue
+        pts = [(uv_data[li].uv.x * (w - 1), uv_data[li].uv.y * (h - 1)) for li in poly.loop_indices]
+        if len(pts) < 3:
+            continue
+        # Triangulate fan in UV space & rasterize bounding box with 2px pad
+        p0 = pts[0]
+        for k in range(1, len(pts) - 1):
+            p1, p2 = pts[k], pts[k + 1]
+            min_x = max(0, int(math.floor(min(p0[0], p1[0], p2[0]))) - 2)
+            max_x = min(w - 1, int(math.ceil(max(p0[0], p1[0], p2[0]))) + 2)
+            min_y = max(0, int(math.floor(min(p0[1], p1[1], p2[1]))) - 2)
+            max_y = min(h - 1, int(math.ceil(max(p0[1], p1[1], p2[1]))) + 2)
+            denom = (p1[1] - p2[1]) * (p0[0] - p2[0]) + (p2[0] - p1[0]) * (p0[1] - p2[1])
+            if abs(denom) < 1e-6:
+                continue
+            for py in range(min_y, max_y + 1):
+                for px in range(min_x, max_x + 1):
+                    a = ((p1[1] - p2[1]) * (px - p2[0]) + (p2[0] - p1[0]) * (py - p2[1])) / denom
+                    b = ((p2[1] - p0[1]) * (px - p2[0]) + (p0[0] - p2[0]) * (py - p2[1])) / denom
+                    c = 1.0 - a - b
+                    if a >= -0.08 and b >= -0.08 and c >= -0.08:
+                        mask[py * w + px] = 1
 
+    # Estimate clean natural arm skin tone from the brightest warm pixels inside the arm mask
+    clean_rgb: List[Tuple[float, float, float]] = []
+    for idx in range(w * h):
+        if not mask[idx]:
+            continue
+        r, g, b = pixels[idx * 4], pixels[idx * 4 + 1], pixels[idx * 4 + 2]
+        luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        if luma > 0.34 and r > b + 0.05:
+            clean_rgb.append((r, g, b))
+    if not clean_rgb:
+        return
+    clean_rgb.sort(key=lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
+    top = clean_rgb[len(clean_rgb) // 2 :]
+    sr = sum(c[0] for c in top) / len(top)
+    sg = sum(c[1] for c in top) / len(top)
+    sb = sum(c[2] for c in top) / len(top)
+
+    # Smoothly replace all tattoo ink / dark bluish marks inside the arm mask with clean skin tone
+    for idx in range(w * h):
+        if not mask[idx]:
+            continue
+        p = idx * 4
+        r, g, b = pixels[p], pixels[p + 1], pixels[p + 2]
+        luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        if luma < 0.42 or (r - b) < 0.06 or abs(r - sr) + abs(g - sg) + abs(b - sb) > 0.14:
+            pixels[p] = sr
+            pixels[p + 1] = sg
+            pixels[p + 2] = sb
+
+    img.pixels[:] = pixels
+    img.pack()
+
+
+def make_neutral_shirt_texture(src_img: bpy.types.Image) -> bpy.types.Image:
+    """Create a bright neutral grayscale fabric shading map so runtime color tinting stays clean."""
+    w, h = src_img.size
+    pixels = list(src_img.pixels[:])
+    out = bpy.data.images.new("ShirtFabricShade", width=w, height=h, alpha=False)
+    dst = [1.0] * len(pixels)
+    for i in range(0, len(pixels), 4):
+        r, g, b = pixels[i], pixels[i + 1], pixels[i + 2]
+        luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        # Lift dark/red shirt graphics into a clean 0.74..1.00 fabric shading range
+        shade = min(1.0, 0.74 + luma * 0.26)
+        dst[i] = shade
+        dst[i + 1] = shade
+        dst[i + 2] = shade
+        dst[i + 3] = 1.0
+    out.pixels[:] = dst
+    out.pack()
+    return out
+
+
+def retarget_clips_to_glb(base_glb: Path, clips_glb: Path, out_glb: Path) -> None:
+    """Copy Idle/Walk/Run animations from clips.glb onto player.glb by mixamorig:* node name."""
+    def read_glb(path: Path) -> Tuple[dict, bytes]:
+        raw = path.read_bytes()
+        jlen = struct.unpack_from("<I", raw, 12)[0]
+        j = json.loads(raw[20 : 20 + jlen].decode("utf-8"))
+        blen = struct.unpack_from("<I", raw, 20 + jlen)[0]
+        b = raw[28 + jlen : 28 + jlen + blen]
+        return j, b
+
+    pj, pb = read_glb(base_glb)
+    cj, cb = read_glb(clips_glb)
+
+    node_by_name = {n.get("name"): idx for idx, n in enumerate(pj["nodes"]) if n.get("name")}
+    pb_buf = bytearray(pb)
+
+    def copy_accessor(src_acc_idx: int) -> int:
+        acc = dict(cj["accessors"][src_acc_idx])
+        bv = cj["bufferViews"][acc["bufferView"]]
+        comp_bytes = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}[acc["componentType"]]
+        elem_count = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}[acc["type"]]
+        unit = comp_bytes * elem_count
+        count = acc["count"]
+        src_off = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        stride = bv.get("byteStride", unit)
+        chunk = bytearray()
+        for i in range(count):
+            pos = src_off + i * stride
+            chunk.extend(cb[pos : pos + unit])
+        while len(pb_buf) % 4 != 0:
+            pb_buf.append(0)
+        dst_off = len(pb_buf)
+        pb_buf.extend(chunk)
+        bv_idx = len(pj["bufferViews"])
+        pj["bufferViews"].append({"buffer": 0, "byteOffset": dst_off, "byteLength": len(chunk)})
+        acc["bufferView"] = bv_idx
+        acc.pop("byteOffset", None)
+        acc_idx = len(pj["accessors"])
+        pj["accessors"].append(acc)
+        return acc_idx
+
+    clip_map = {
+        "idle_standing": "Idle",
+        "walk_casual_m": "Walk",
+        "run_slow": "Run",
+    }
+    pj["animations"] = []
+    acc_cache: Dict[int, int] = {}
+
+    def cached_acc(src_idx: int) -> int:
+        if src_idx not in acc_cache:
+            acc_cache[src_idx] = copy_accessor(src_idx)
+        return acc_cache[src_idx]
+
+    for src_name, dst_name in clip_map.items():
+        src_anim = next(a for a in cj["animations"] if a["name"] == src_name)
+        new_samplers = []
+        new_channels = []
+        for ch in src_anim["channels"]:
+            src_node = cj["nodes"][ch["target"]["node"]]
+            dst_node_idx = node_by_name.get(src_node.get("name"))
+            if dst_node_idx is None:
+                continue
+            samp = src_anim["samplers"][ch["sampler"]]
+            s_idx = len(new_samplers)
+            new_samplers.append(
+                {
+                    "input": cached_acc(samp["input"]),
+                    "interpolation": samp.get("interpolation", "LINEAR"),
+                    "output": cached_acc(samp["output"]),
+                }
+            )
+            new_channels.append(
+                {
+                    "sampler": s_idx,
+                    "target": {"node": dst_node_idx, "path": ch["target"]["path"]},
+                }
+            )
+        pj["animations"].append({"name": dst_name, "channels": new_channels, "samplers": new_samplers})
+
+    while len(pb_buf) % 4 != 0:
+        pb_buf.append(0)
+    pj["buffers"][0]["byteLength"] = len(pb_buf)
+    j_bytes = json.dumps(pj, separators=(",", ":")).encode("utf-8")
+    while len(j_bytes) % 4 != 0:
+        j_bytes += b" "
+
+    total_len = 12 + 8 + len(j_bytes) + 8 + len(pb_buf)
+    out = bytearray()
+    out.extend(struct.pack("<III", 0x46546C67, 2, total_len))
+    out.extend(struct.pack("<II", len(j_bytes), 0x4E4F534A))
+    out.extend(j_bytes)
+    out.extend(struct.pack("<II", len(pb_buf), 0x004E4942))
+    out.extend(pb_buf)
+    out_glb.write_bytes(bytes(out))
+
+
+def normalize_player() -> dict:
+    """Build smooth rigged player.glb with Idle/Walk/Run clips and tintable Shirt material."""
     reset_scene()
-    bpy.ops.import_scene.gltf(filepath=str(src_path))
+    bpy.ops.import_scene.gltf(filepath=str(RAW_V3 / "people" / "bryce.glb"))
 
-    for obj in list(bpy.context.scene.objects):
-        if obj.type in ("CAMERA", "LIGHT"):
-            bpy.data.objects.remove(obj, do_unlink=True)
-
-    for name in spec.get("remove_meshes", []):
+    for name in ("Camera", "Light", "Cube", "Icosphere", "bryce"):
         obj = bpy.data.objects.get(name)
         if obj is not None:
             bpy.data.objects.remove(obj, do_unlink=True)
 
-    mesh_objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
-    if not mesh_objs:
-        raise RuntimeError(f"No mesh objects found in {src_path}")
+    arm = bpy.data.objects.get("Armature")
+    char = bpy.data.objects.get("bryce_L1")
+    if arm is None or char is None:
+        raise RuntimeError("Missing Armature or bryce_L1 in bryce.glb")
+    char.name = "Character"
 
-    unparent_keep_transform(mesh_objs)
-    for obj in list(bpy.context.scene.objects):
-        if obj.type != "MESH":
-            bpy.data.objects.remove(obj, do_unlink=True)
+    for p in char.data.polygons:
+        p.use_smooth = True
 
-    apply_all_transforms(mesh_objs)
-
-    yaw_rad = math.radians(spec.get("yaw_deg", 0.0))
-    if abs(yaw_rad) > 1e-6:
-        rot_mat = Euler((0.0, 0.0, yaw_rad), "XYZ").to_matrix().to_4x4()
-        for obj in mesh_objs:
-            obj.matrix_world = rot_mat @ obj.matrix_world
-        apply_all_transforms(mesh_objs)
-
-    bmin, bmax = compute_world_bounds(mesh_objs)
-    size = bmax - bmin
-    axis = spec["target_axis"]
-    current_dim = size.z if axis == "height" else size.y
-    if current_dim <= 1e-6:
-        raise RuntimeError(f"Zero target dimension for {filename}: {size}")
-
-    scale_factor = spec["target_size"] / current_dim
-    for obj in mesh_objs:
-        obj.scale = (scale_factor, scale_factor, scale_factor)
-    apply_all_transforms(mesh_objs)
-
-    bmin, bmax = compute_world_bounds(mesh_objs)
-    center_x = 0.5 * (bmin.x + bmax.x)
-    center_y = 0.5 * (bmin.y + bmax.y)
-    min_z = bmin.z
-    offset = Vector((-center_x, -center_y, -min_z))
-    for obj in mesh_objs:
-        obj.location += offset
-    apply_all_transforms(mesh_objs)
-
-    if spec.get("split_body_black"):
-        split_body_black_material(spec["split_body_black"])
-    if spec.get("split_window_mat"):
-        split_window_material_islands(
-            mesh_objs, spec["split_window_mat"], spec.get("lit_ratio", 0.38)
+    # Split Shirt polygons (Color.r ~ 0.25) into a dedicated tintable 'Shirt' material,
+    # then strip the Mixamo zone Color attribute/Mix node so skin, shorts, sneakers, and hair use real diffuse textures.
+    col_attr = char.data.color_attributes.get("Color")
+    body_mat = bpy.data.materials.get("Ch42_Body")
+    if col_attr is not None and body_mat is not None:
+        shirt_mat = body_mat.copy()
+        shirt_mat.name = "Shirt"
+        nt = shirt_mat.node_tree
+        bsdf = nt.nodes.get("Principled BSDF")
+        diff_node = next(
+            (n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image and "Diffuse" in n.image.name),
+            None,
         )
-    if spec.get("window_uv_cell") or spec.get("stucco_uv_cell"):
-        apply_commercial_building_polish(
-            mesh_objs,
-            spec.get("window_uv_cell"),
-            spec.get("stucco_uv_cell"),
-            spec.get("lit_ratio", 0.38),
-        )
-    recolor_materials(spec.get("recolor", {}))
-    apply_pbr_overrides(spec.get("pbr", {}))
+        if bsdf is not None and diff_node is not None:
+            neutral_img = make_neutral_shirt_texture(diff_node.image)
+            diff_node.image = neutral_img
+            for link in list(bsdf.inputs["Base Color"].links):
+                nt.links.remove(link)
+            mix = nt.nodes.new("ShaderNodeMix")
+            mix.data_type = "RGBA"
+            mix.blend_type = "MULTIPLY"
+            mix.inputs["Factor"].default_value = 1.0
+            mix.inputs[7].default_value = hex_to_linear_rgba("#FF2A5F")
+            nt.links.new(diff_node.outputs["Color"], mix.inputs[6])
+            nt.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
 
-    PUBLIC_MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    bpy.ops.export_scene.gltf(
-        filepath=str(dst_path),
-        export_format="GLB",
-        export_yup=True,
-        export_apply=True,
-        export_animations=False,
-        export_cameras=False,
-        export_lights=False,
-    )
+        shirt_idx = len(char.data.materials)
+        char.data.materials.append(shirt_mat)
+        for poly in char.data.polygons:
+            if poly.material_index != 0:
+                continue
+            avg_r = sum(col_attr.data[li].color[0] for li in poly.loop_indices) / len(poly.loop_indices)
+            if 0.12 <= avg_r <= 0.38:
+                poly.material_index = shirt_idx
 
-    final_bmin, final_bmax = compute_world_bounds(mesh_objs)
-    final_size = final_bmax - final_bmin
+    # Clean Ch42_Body and Ch42_Hair: wire real Diffuse Image directly into Principled BSDF Base Color
+    for mat_name in ("Ch42_Body", "Ch42_Hair"):
+        mat = bpy.data.materials.get(mat_name)
+        if mat and mat.use_nodes:
+            nt = mat.node_tree
+            bsdf = nt.nodes.get("Principled BSDF")
+            diff_node = next(
+                (n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image and "Diffuse" in n.image.name),
+                None,
+            )
+            if bsdf is not None and diff_node is not None:
+                if mat_name == "Ch42_Body":
+                    remove_arm_tattoos(char, diff_node.image)
+                for link in list(bsdf.inputs["Base Color"].links):
+                    nt.links.remove(link)
+                nt.links.new(diff_node.outputs["Color"], bsdf.inputs["Base Color"])
+            if mat_name == "Ch42_Hair" and bsdf is not None and "Alpha" in bsdf.inputs:
+                nt.links.new(diff_node.outputs["Alpha"], bsdf.inputs["Alpha"])
+
+    if col_attr is not None:
+        char.data.color_attributes.remove(col_attr)
+
+    # Scale Armature cleanly to 1.75m height and bottom-center at (0,0,0)
+    bpy.context.view_layer.update()
+    bmin, bmax = compute_bounds([char])
+    scale = 1.75 / (bmax.z - bmin.z)
+    arm.scale = (arm.scale.x * scale, arm.scale.y * scale, arm.scale.z * scale)
+    bpy.context.view_layer.update()
+
+    bmin, bmax = compute_bounds([char])
+    cx = 0.5 * (bmin.x + bmax.x)
+    cy = 0.5 * (bmin.y + bmax.y)
+    arm.location += Vector((-cx, -cy, -bmin.z))
+    bpy.context.view_layer.update()
+
+    base_glb = RAW_V3 / "people" / "player_base.glb"
+    out_path = PUBLIC_MODELS / "player.glb"
+    export_glb(base_glb, draco=False, animations=False)
+    retarget_clips_to_glb(base_glb, RAW_V3 / "people" / "clips.glb", out_path)
+
+    fmin, fmax = compute_bounds([char])
+    fsize = fmax - fmin
     return {
-        "id": spec["id"],
-        "file": filename,
-        "path": f"/models/{filename}",
-        "source": spec["source"],
-        "license": "CC0 1.0",
-        "bytes": dst_path.stat().st_size,
+        "id": "player",
+        "file": "player.glb",
+        "path": "/models/player.glb",
+        "source": "StarKnightt/ocean-drive Mixamo Bryce + clips (MIT / Mixamo runtime)",
+        "license": "MIT + Mixamo royalty-free runtime",
+        "bytes": out_path.stat().st_size,
         "bounds": {
-            "width": round(final_size.x, 3),
-            "height": round(final_size.z, 3),
-            "length": round(final_size.y, 3),
-            "minY": round(final_bmin.z, 4),
+            "width": round(fsize.x, 3),
+            "height": round(fsize.z, 3),
+            "length": round(fsize.y, 3),
+            "minY": round(fmin.z, 4),
         },
+        "animations": ["Idle", "Walk", "Run"],
+        "tintableMaterial": "Shirt",
     }
 
 
-def make_red_arrow(name: str, origin: Vector, length: float = 2.6) -> None:
-    """Create a bright red arrow on the ground pointing along glTF +Z (Blender -Y)."""
-    mat = bpy.data.materials.get("RedArrowMat")
-    if mat is None:
-        mat = bpy.data.materials.new("RedArrowMat")
-        mat.use_nodes = True
-        bsdf = mat.node_tree.nodes.get("Principled BSDF")
-        bsdf.inputs["Base Color"].default_value = (0.95, 0.02, 0.02, 1.0)
-        bsdf.inputs["Roughness"].default_value = 0.4
-
-    bpy.ops.mesh.primitive_cube_add(size=1.0)
-    shaft = bpy.context.active_object
-    shaft.name = f"{name}_shaft"
-    shaft.scale = (0.14, length * 0.72, 0.05)
-    shaft.location = (origin.x, origin.y - length * 0.36, 0.03)
-    shaft.data.materials.append(mat)
-
-    bpy.ops.mesh.primitive_cone_add(vertices=4, radius1=0.28, depth=0.55)
-    tip = bpy.context.active_object
-    tip.name = f"{name}_tip"
-    tip.rotation_euler = (math.radians(90), 0.0, 0.0)
-    tip.scale = (1.0, 1.0, 0.3)
-    tip.location = (origin.x, origin.y - length * 0.82, 0.04)
-    tip.data.materials.append(mat)
-
-
-def render_verification_overview(out_path: Path) -> None:
-    """Re-import all 14 exported public/models/*.glb and render an overview with +Z arrows."""
+def normalize_prop(
+    filename: str,
+    asset_id: str,
+    source: str,
+    target_height: float,
+    bevel_width: float = 0.0,
+) -> dict:
+    """Normalize destructible props with smooth shading, bevels, and Draco compression."""
     reset_scene()
+    bpy.ops.import_scene.gltf(filepath=str(RAW_V3 / filename))
+    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    flatten_and_apply(meshes)
+    for o in list(bpy.data.objects):
+        if o.type != "MESH":
+            bpy.data.objects.remove(o, do_unlink=True)
+    obj = join_objects(meshes, asset_id)
 
-    bpy.ops.mesh.primitive_plane_add(size=100.0, location=(0.0, 0.0, -0.002))
-    ground = bpy.context.active_object
-    g_mat = bpy.data.materials.new("GroundMat")
-    g_mat.use_nodes = True
-    bsdf = g_mat.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (0.18, 0.19, 0.24, 1.0)
-    bsdf.inputs["Roughness"].default_value = 0.9
-    ground.data.materials.append(g_mat)
+    bmin, bmax = compute_bounds([obj])
+    scale = target_height / (bmax.z - bmin.z)
+    obj.scale = (scale, scale, scale)
+    flatten_and_apply([obj])
 
-    slots = [
-        ("player.glb", Vector((-15.0, -6.5, 0.0)), 2.0),
-        ("car_sport.glb", Vector((-10.5, -6.5, 0.0)), 3.5),
-        ("car_sedan.glb", Vector((-6.0, -6.5, 0.0)), 3.5),
-        ("car_suv.glb", Vector((-1.5, -6.5, 0.0)), 3.5),
-        ("car_police.glb", Vector((3.0, -6.5, 0.0)), 3.5),
-        ("prop_umbrella.glb", Vector((7.5, -6.5, 0.0)), 1.8),
-        ("prop_bench.glb", Vector((11.5, -6.5, 0.0)), 1.8),
-        ("prop_hydrant.glb", Vector((14.5, -6.5, 0.0)), 1.5),
-        ("prop_crate.glb", Vector((17.0, -6.5, 0.0)), 1.5),
-        ("bldg_hotel.glb", Vector((-16.5, 8.5, 0.0)), 5.0),
-        ("bldg_apt.glb", Vector((-5.5, 8.5, 0.0)), 5.5),
-        ("bldg_shop.glb", Vector((7.0, 8.5, 0.0)), 4.5),
-        ("bldg_villa.glb", Vector((17.5, 8.5, 0.0)), 4.5),
-        ("prop_palm.glb", Vector((25.0, 8.5, 0.0)), 3.2),
-    ]
+    bmin, bmax = compute_bounds([obj])
+    cx = 0.5 * (bmin.x + bmax.x)
+    cy = 0.5 * (bmin.y + bmax.y)
+    obj.location += Vector((-cx, -cy, -bmin.z))
+    flatten_and_apply([obj])
 
-    for fname, pos, arrow_len in slots:
-        path = PUBLIC_MODELS_DIR / fname
-        before = set(bpy.context.scene.objects)
-        bpy.ops.import_scene.gltf(filepath=str(path))
-        imported = [o for o in bpy.context.scene.objects if o not in before]
-        for obj in imported:
-            if obj.parent is None:
-                obj.location += pos
-        make_red_arrow(fname, pos, length=arrow_len)
+    if bevel_width > 0.0:
+        bev = obj.modifiers.new("Bevel", "BEVEL")
+        bev.width = bevel_width
+        bev.segments = 2
+        bpy.ops.object.modifier_apply(modifier=bev.name)
 
-    world = bpy.data.worlds.new("SunsetWorld")
-    bpy.context.scene.world = world
-    world.use_nodes = True
-    bg = world.node_tree.nodes["Background"]
-    bg.inputs[0].default_value = (0.50, 0.36, 0.38, 1.0)
-    bg.inputs[1].default_value = 1.3
-
-    sun_data = bpy.data.lights.new("SunsetSun", "SUN")
-    sun_data.energy = 2.6
-    sun_data.color = (1.0, 0.82, 0.45)
-    sun = bpy.data.objects.new("SunsetSun", sun_data)
-    bpy.context.scene.collection.objects.link(sun)
-    sun.rotation_euler = (math.radians(48), math.radians(15), math.radians(32))
-
-    cam_data = bpy.data.cameras.new("OverviewCam")
-    cam_data.lens = 35.0
-    cam = bpy.data.objects.new("OverviewCam", cam_data)
-    bpy.context.scene.collection.objects.link(cam)
-    bpy.context.scene.camera = cam
-    cam.location = (18.0, -34.0, 18.0)
-    target = Vector((2.5, 0.5, 3.0))
-    cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
-
-    scene = bpy.context.scene
-    scene.render.engine = "CYCLES"
-    scene.cycles.device = "CPU"
-    scene.cycles.samples = 24
-    scene.cycles.use_denoising = False
-    scene.render.resolution_x = 1600
-    scene.render.resolution_y = 900
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    scene.render.filepath = str(out_path)
-    bpy.ops.render.render(write_still=True)
-
-
-def parse_args() -> argparse.Namespace:
-    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    parser = argparse.ArgumentParser(description="Normalize raw GLB assets.")
-    parser.add_argument(
-        "--verify-image",
-        type=Path,
-        default=None,
-        help="Optional path to render a combined verification overview PNG.",
-    )
-    parser.add_argument(
-        "--only",
-        nargs="+",
-        default=None,
-        help="Optional subset of GLB filenames to re-export (keeps other manifest entries).",
-    )
-    return parser.parse_args(argv)
+    apply_smooth_and_weighted_normals([obj])
+    out_path = PUBLIC_MODELS / filename
+    nbytes = export_glb(out_path, draco=True)
+    fmin, fmax = compute_bounds([obj])
+    fsize = fmax - fmin
+    return {
+        "id": asset_id,
+        "file": filename,
+        "path": f"/models/{filename}",
+        "source": source,
+        "license": "CC0 1.0",
+        "bytes": nbytes,
+        "bounds": {
+            "width": round(fsize.x, 3),
+            "height": round(fsize.z, 3),
+            "length": round(fsize.y, 3),
+            "minY": round(fmin.z, 4),
+        },
+    }
 
 
 def main() -> None:
-    args = parse_args()
-    existing_by_file = {}
-    if MANIFEST_PATH.exists():
-        try:
-            existing_data = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-            existing_by_file = {e["file"]: e for e in existing_data.get("models", [])}
-        except Exception:
-            existing_by_file = {}
+    PUBLIC_MODELS.mkdir(parents=True, exist_ok=True)
+    for old in OBSOLETE_GLBS:
+        p = PUBLIC_MODELS / old
+        if p.exists():
+            p.unlink()
 
-    only_set = set(args.only) if args.only else None
-    total_bytes = 0
-    manifest_entries = []
-    print("=== Normalizing GLB Assets (v2) ===")
-    for fname, spec in ASSET_SPECS.items():
-        if only_set is not None and fname not in only_set and fname in existing_by_file:
-            entry = existing_by_file[fname]
-        else:
-            entry = normalize_single_asset(fname, spec)
-        total_bytes += entry["bytes"]
-        manifest_entries.append(entry)
-        b = entry["bounds"]
-        print(
-            f"  {entry['file']:16s} | {entry['bytes']/1024:6.1f} KB | "
-            f"W(x)={b['width']:5.2f}m H(y)={b['height']:5.2f}m L(z)={b['length']:5.2f}m | "
-            f"minY={b['minY']}"
-        )
+    entries = [
+        normalize_player(),
+        normalize_car_sport(),
+        normalize_ocean_drive_car("sedan", "car_sedan.glb", "car_sedan", 4.50, "#E8BD55"),
+        normalize_ocean_drive_car("suv", "car_suv.glb", "car_suv", 4.60, "#3B82F6"),
+        normalize_ocean_drive_car("crossover", "car_police.glb", "car_police", 4.55, "#F3F5F8", is_police=True),
+        normalize_prop("prop_hydrant.glb", "prop_hydrant", "Poly Pizza DKkMQbEklp (Fire Hydrant by Quaternius)", 0.90, 0.0),
+        normalize_prop("prop_crate.glb", "prop_crate", "Poly Pizza NlXe0ZJGUd (Crate by Quaternius)", 0.80, 0.025),
+    ]
 
     manifest = {
-        "version": 2,
+        "version": 3,
         "units": "meters",
         "upAxis": "+Y",
         "forwardAxis": "+Z",
         "origin": "bottom-center",
-        "totalBytes": total_bytes,
-        "models": manifest_entries,
+        "totalBytes": sum(e["bytes"] for e in entries),
+        "models": entries,
     }
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(f"Total size: {total_bytes / (1024 * 1024):.2f} MB (limit <= 15.00 MB)")
-    print(f"Updated manifest: {MANIFEST_PATH}")
-
-    if args.verify_image is not None:
-        render_verification_overview(args.verify_image)
-        print(f"Saved verification render: {args.verify_image}")
+    for e in entries:
+        print(f"Exported {e['file']:16s} {e['bytes'] / 1024:7.1f} KB  bounds={e['bounds']}")
 
 
 if __name__ == "__main__":
