@@ -11,7 +11,12 @@ import { createInterface } from 'node:readline/promises'
 const presets = ['codex', 'agy', 'opencode', 'dsh']
 const roles = ['projector', 'builder', 'critic']
 export const budgets = [['maxGateRepairs', 'max-gate-repairs', 2, 5], ['maxCriticRepairs', 'max-critic-repairs', 1, 3]]
-export const defaultIdleTimeoutMs = 600_000
+// Node timers coerce delays above this limit to 1 ms.
+const maxTimerDelayMs = 2_147_483_647
+export const timeouts = [
+  ['idleTimeoutMs', 'idle-timeout-ms', 600_000, maxTimerDelayMs],
+  ['maxWallClockMs', 'max-wall-clock-ms', 2_700_000, maxTimerDelayMs]
+]
 export const setupHint = 'Run "node tools/gca-runner.mjs configure" with --projector, --builder and --critic, or run "node tools/gca-runner.mjs init".'
 
 async function onPath(command) {
@@ -45,8 +50,7 @@ export async function detect() {
 }
 
 const defaultIsolation = command => command === 'codex' ? 'bwrap' : 'tmpdir'
-const validBudget = (text, limit) => /^\d+$/.test(text) && Number(text) <= limit
-const validNonNegativeInt = text => /^\d+$/.test(text)
+const validInteger = (text, limit) => /^\d+$/.test(text) && Number(text) <= limit
 
 function preset(command, role, model) {
   const critic = role === 'critic'
@@ -100,7 +104,8 @@ async function saveConfig(config) {
 }
 
 export async function configure(args) {
-  const names = [...roles, 'critic-isolation', 'idle-timeout-ms', ...budgets.map(([, option]) => option)]
+  const settings = [...budgets, ...timeouts]
+  const names = [...roles, 'critic-isolation', ...settings.map(([, option]) => option)]
   const options = Object.fromEntries(names.map(name => [name, {type: 'string'}]))
   const {values} = parseArgs({args, options, strict: true, allowPositionals: false})
   const config = {}
@@ -114,14 +119,11 @@ export async function configure(args) {
   const isolation = values['critic-isolation'] ?? defaultIsolation(config.critic.command)
   if (!['bwrap', 'tmpdir'].includes(isolation)) throw Error('--critic-isolation must be bwrap or tmpdir')
   config.critic.isolation = isolation
-  for (const [key, option, initial, limit] of budgets) {
+  for (const [key, option, initial, limit] of settings) {
     const value = values[option] ?? String(initial)
-    if (!validBudget(value, limit)) throw Error('--' + option + ' must be an integer from 0 to ' + limit)
+    if (!validInteger(value, limit)) throw Error('--' + option + ' must be an integer from 0 to ' + limit)
     config[key] = Number(value)
   }
-  const idleRaw = values['idle-timeout-ms'] ?? String(defaultIdleTimeoutMs)
-  if (!validNonNegativeInt(idleRaw)) throw Error('--idle-timeout-ms must be a non-negative integer')
-  config.idleTimeoutMs = Number(idleRaw)
   return saveConfig(config)
 }
 
@@ -161,9 +163,11 @@ export async function initConfig({offer = false} = {}) {
       config[role] = spec
     }
     for (const [key, , initial, max] of budgets) {
-      config[key] = Number(await ask(key + ' (0..' + max + ')', String(initial), s => validBudget(s, max)))
+      config[key] = Number(await ask(key + ' (0..' + max + ')', String(initial), s => validInteger(s, max)))
     }
-    config.idleTimeoutMs = Number(await ask('idleTimeoutMs (ms, 0 disables)', String(defaultIdleTimeoutMs), validNonNegativeInt))
+    for (const [key, , initial, max] of timeouts) {
+      config[key] = Number(await ask(key + ' (ms, 0 disables)', String(initial), s => validInteger(s, max)))
+    }
     return await saveConfig(config)
   } finally { rl.close() }
 }

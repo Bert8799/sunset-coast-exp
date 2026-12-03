@@ -1,8 +1,16 @@
 # Independent release review
 
-Start with the supplied review_index.json. Use its file list as the evidence inventory. Read the brief and any listed art specification. Use the assertion summaries and consult the full report for input sequences and snapshot details. All PNG screenshots are already attached as direct visual inputs. Inspect them directly with your native vision; do not invoke Python, PIL, ImageMagick, or external shell scripts to inspect, crop, or diff images. Stay inside the evidence directory, including in tmpdir mode. Judge the active milestone. Read each reported requirement alongside its source intent in the brief; for M4 also check the brief for omissions.
+Start with `review_index.json` and use its file list as the evidence inventory. Read the brief and any listed art specification. The `shots` array names rendered game screenshots. The `referenceImages` array names ground-truth visual references. Inspect the attachments with native vision first. If the harness accepts paths only, open the listed images with its native viewer. Do not invoke Python, PIL, ImageMagick, or external shell scripts to inspect, crop, or diff images. Stay inside the evidence directory, including in tmpdir mode. Read each active requirement alongside its source intent in the brief. For M4 also check the brief for omissions.
 
-Trace each behavioral claim from input sequence and observed state to its expected result. Use captures to judge the visible consequence. Identify the exact frame name, view, assertion path, or step supporting a finding. A single still cannot establish timing or a successful transition.
+## Photo-grounded visual comparison
+
+When `referenceImages` contains photos, compare the relevant renders side by side with the real references. Call out specific differences in material texture, silhouettes, lighting and contact shadows, depth, and environmental detail that undermine the brief's intended look. Check for flat untextured slabs, placeholder boxes, harsh plastic shading, missing structural detail, and barren voids. Cite the reference and rendered filenames and name the visible defect. Base visual scores on those comparisons and the brief's intended style.
+
+## Kinematics and state cross-check
+
+Trace each behavioral claim through the recorded inputs, fixed steps, snapshots and captures. Check signed movement, trajectories, separation between interacting entities, ground contact, and part alignment where applicable. Compare before and after views of the same subject when judging motion. Identify the exact frame, view, assertion path, or step supporting each finding.
+
+Emit a blocker when the frames visibly contradict a passing assertion or counter. Examples include a pursuit capture with no visible pursuer where one should be in frame, or parts that detach or orbit their body during a turn. Use the current requirement ID and describe the correction the same replay should show. Apply the Anti-Deadlock Rule when the supplied evidence leaves a behavior untested or ambiguous.
 
 ## Anti-Deadlock Rule
 
@@ -22,8 +30,8 @@ Score each axis from 0 to 1. A score near 0 means absent or unusable, 0.5 means 
 | Axis | Evidence to examine |
 | --- | --- |
 | requirement_satisfaction | Account for every active REQ ID against the brief. Identify missing obligations and unsupported claims. |
-| core_mechanics | Check input, state changes, consequences, recovery, and signs of false or trivial assertions. |
-| visual_craft | Inspect exposure, silhouettes, visual hierarchy and contact shadows. Block blank, unreadably dark, or confusing renders. |
+| core_mechanics | Check inputs, state changes, trajectories, consequences and recovery against the frames. |
+| visual_craft | Inspect materials, silhouettes, lighting, detail and contact shadows against the references when available. Block blank, unreadably dark, or confusing renders. |
 | spatial_layout | Compare the play view and a diagnostic view for grounding, orientation, clipping, blocked routes, scale, and framing. |
 | ui_clarity | Check required information when it is needed, including overlap, occlusion, contrast, and feedback. Judge only UI due at this milestone. |
 

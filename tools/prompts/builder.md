@@ -19,7 +19,7 @@ Read AGENTS.md and the frozen contracts. Implement the assigned milestone in dep
 ## Verification and evidence discipline
 
 - Do NOT run `scripts/verify.mjs` manually during builds (the runner executes browser verification automatically); rely only on `npm run typecheck`, `npm run build`, and `npm run check:arch`.
-- Whenever inspecting screenshots or visual assets, always use native direct image viewing first; do not invoke Python, PIL, ImageMagick, or unnecessary external shell scripts unless strictly required.
+- Use native direct image viewing first for screenshots, reference images, and visual assets. Do not use Python, PIL, ImageMagick, or shell scripts to inspect images.
 
 ## Repair against the evidence
 

@@ -3,6 +3,16 @@ import { constants } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+export async function listReferenceImages(docsRoot) {
+  const relative = 'docs/references'
+  const directory = path.join(docsRoot, relative)
+  let entries
+  try { entries = await fs.readdir(directory, {withFileTypes: true}) }
+  catch (e) { if (e.code === 'ENOENT') return []; throw e }
+  return entries.filter(entry => entry.isFile() && /\.(?:jpe?g|png|webp)$/i.test(entry.name))
+    .map(entry => relative + '/' + entry.name).sort()
+}
+
 export async function withEvidence(root, milestone, review, docsRoot = root) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gca-evidence-'))
   try {
@@ -18,14 +28,17 @@ export async function withEvidence(root, milestone, review, docsRoot = root) {
     await copy('docs/GAME_BRIEF.md', docsRoot)
     try { await copy('docs/ART_AND_ASSET_SPEC.md', docsRoot) }
     catch (e) { if (e.code !== 'ENOENT') throw e }
+    const referenceImages = await listReferenceImages(docsRoot)
+    for (const name of referenceImages) await copy(name, docsRoot)
     await copy(relative + '/report.json')
     const report = JSON.parse(await fs.readFile(path.join(dir, relative, 'report.json')))
     if (report.milestone !== milestone || report.passed !== true || !report.shots?.length) throw Error('Missing passing evidence')
-    const images = []
+    const shots = []
     for (const name of report.shots) {
       if (!/^[\w-]+\.png$/.test(name)) throw Error('Invalid screenshot name')
-      images.push(relative + '/' + name)
-      await copy(images.at(-1))
+      const file = relative + '/' + name
+      shots.push(file)
+      await copy(file)
     }
     const indexFile = relative + '/review_index.json'
     files.push(indexFile)
@@ -46,8 +59,8 @@ export async function withEvidence(root, milestone, review, docsRoot = root) {
     for (const capture of report.captures) {
       for (const id of capture.requirements) requirements[id].shots.push(capture.file)
     }
-    await fs.writeFile(path.join(dir, indexFile), JSON.stringify({milestone, files, requirements}) + '\n')
-    return await review(dir, images, indexFile)
+    await fs.writeFile(path.join(dir, indexFile), JSON.stringify({milestone, files, shots, referenceImages, requirements}) + '\n')
+    return await review(dir, [...shots, ...referenceImages], indexFile)
   } finally { await fs.rm(dir, { recursive: true, force: true }) }
 }
 
