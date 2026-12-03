@@ -16,6 +16,8 @@ The paper compares complete pipelines on 20 matched prompts. Automated mean requ
 
 The adaptation omits sprite synthesis, matting, the remote MCP service and the full video verification DAG. Three-dimensional assets add pivot, footprint, viewing angle, depth and contact constraints. A state transition and a pair of composed views provide complementary evidence for those constraints. [Upstream dispatch and iteration rules](https://github.com/Tencent/Game-Creation-Agents/tree/ac0f18b9e3a362f4171e2b7d48c3337a0bdcf824/.claude/skills/game-pipeline) · [Scaffold schemas](https://github.com/Tencent/Game-Creation-Agents/tree/ac0f18b9e3a362f4171e2b7d48c3337a0bdcf824/.claude/skills/game-pipeline/references/scaffold/schemas) · [Critic specification](https://github.com/Tencent/Game-Creation-Agents/blob/ac0f18b9e3a362f4171e2b7d48c3337a0bdcf824/.claude/agents/critic-agent.md)
 
+GCA's root instructions route work to a pipeline skill and scoped agent instructions. Ocean Drive documents an orchestrator directing a builder and an independent critic checking captured views against photographs. [GCA repository instructions](https://github.com/Tencent/Game-Creation-Agents/blob/main/CLAUDE.md) · [Ocean Drive build notes](https://github.com/StarKnightt/ocean-drive#how-it-was-built)
+
 ## Run an experiment
 
 Use Node.js 22+, npm, Chromium and authenticated CLIs for the three roles. Critics using bwrap also need Linux with working Bubblewrap user namespaces and /usr/bin/bwrap.
@@ -44,18 +46,26 @@ Place ground-truth photos in `docs/references/` as `.jpg`, `.jpeg`, `.png`, or `
 
 ## Run from chat or automation
 
-When asked to run the workflow in chat, the orchestrator collects role choices and presents the projected requirements for approval. After each milestone it reports the critic's five scores, any blockers, and the screenshot paths. It invites a 30-second hands-on playtest with `npm run dev` and waits for approval before advancing. The configured builder owns all game source edits. [Orchestrator skill](../.agents/skills/gca-orchestrator/SKILL.md)
+When asked to run the workflow in chat, the orchestrator collects role choices and presents the projected requirements for approval. After each milestone review or polish command it reports the critic's five scores, any blockers, and the screenshot paths. It invites a 30-second hands-on playtest with `npm run dev`, converts the user's notes into a feedback file, and runs polish for the current milestone. It uses `tee` to keep a timestamped command log in `qa_shots/logs/` and waits for approval before advancing. The configured builder owns all game source edits. [Orchestrator skill](../.agents/skills/gca-orchestrator/SKILL.md)
 
 ```sh
 node tools/gca-runner.mjs detect
 node tools/gca-runner.mjs configure --projector "$PROJECTOR" --builder "$BUILDER" --critic "$CRITIC"
 ```
 
-`detect` emits one JSON object with a `clis` availability map and a `bwrap` boolean from a sandbox launch probe. Set the three shell variables to the chosen `harness:model` pairs, or use a bare harness name to select its CLI default. The presets are codex, agy, opencode and dsh. Model slugs may contain colons. Optional flags are `--critic-isolation bwrap|tmpdir`, `--max-gate-repairs N`, `--max-critic-repairs N`, `--idle-timeout-ms MS`, and `--max-wall-clock-ms MS`. Both subcommands run without reading stdin. With no config, unattended project and milestone runs exit with setup instructions.
+`detect` emits one JSON object with a `clis` availability map and a `bwrap` boolean from a sandbox launch probe. Set the three shell variables to the chosen `harness:model` pairs, or use a bare harness name to select its CLI default. The presets are codex, agy, opencode and dsh. Model slugs may contain colons. Optional flags are `--critic-isolation bwrap|tmpdir`, `--max-gate-repairs N`, `--max-critic-repairs N`, `--idle-timeout-ms MS`, `--max-wall-clock-ms MS`, `--max-polish-repairs N`, `--polish-idle-timeout-ms MS`, and `--polish-max-wall-clock-ms MS`. Both subcommands run without reading stdin. With no config, unattended project and milestone runs exit with setup instructions.
 
 Run `node tools/gca-runner.mjs doctor critic` to exercise the configured critic, model and isolation with independent text and image markers. Each attempt prints four stage checks (`process_start`, `text_read`, `image_recognition`, `json_parse`).
 
-Run `node tools/gca-runner.mjs review M1` (or M2–M4) to review the current evidence again. This command checks the report and PNGs against the last gate archive, reuses its frozen documents and reference photos when available, and writes a fresh numbered round. Archives that predate document snapshots use the current documents. It exits nonzero on a blocked verdict or an execution error. Only the production run can schedule builder repairs.
+Run `node tools/gca-runner.mjs review M1` (or M2–M4) to review the current evidence again. This command checks the report and PNGs against the last gate archive, reuses its frozen documents and reference photos when available, and writes a fresh numbered round. Archives that predate document snapshots use the current documents. It exits nonzero on a blocked verdict or an execution error. Use `run` or `polish` to schedule Builder repairs.
+
+## Polish after a playtest
+
+Run `node tools/gca-runner.mjs polish M1 <feedback.json>` for the current milestone. The orchestrator creates the file from plain-language notes. The runner validates a nonempty `items` array before invoking the Builder. Each item has a unique `id` such as `FB-01`, a `note`, and an `expected` result. It can also include `repro` and an `evidence` object with `shots` (PNG filenames) or `assertionSteps` (replay step numbers).
+
+Polish runs the same gates and continues the round numbering in `qa_shots/<Mx>/`. Verification refreshes the top-level report and screenshots. Each Critic round archives its feedback as `round_N/feedback.json` and writes its verdict to `critic_round_N.json`. When feedback cites replay evidence, Critic can compare it with the previous archived round in the isolated evidence directory. `review <Mx>` reuses the feedback from the latest polish archive.
+
+The verdict keeps the five milestone scores and adds a `feedback` result for each FB ID. Gate failures and evidenced defects use the repair budget. Items marked `needs_playtest` get a manual retest and return to the user. The orchestrator presents the result and waits for the next feedback batch or milestone approval.
 
 All roles (`projector`, `builder`, and `critic`) stream compact progress lines and periodic heartbeats to stderr and keep a bounded log tail for failure diagnostics. Each role invocation has an inactivity timer that resets on stdout or stderr and a separate wall-clock cap that runs from launch. The runner also stops a role after five consecutive network or quota error lines across stdout and stderr. Blank lines, retry messages, and stack frames do not reset the count. Healthy output resets it. Limit expiry or fast-fail terminates the process group on POSIX. Network failures report `fast-fail: repeated network/quota errors` and record the reason in `qa_shots/telemetry.json`. Codex uses a per-review JSON schema with the active requirement IDs. The same verdict validator runs for all harnesses.
 
@@ -78,12 +88,14 @@ For a custom CLI, enter its executable and arguments as a JSON string array. If 
 
 `idleTimeoutMs` defaults to `600000` (10 minutes). `maxWallClockMs` defaults to `2700000` (45 minutes) per role invocation, even while output continues. Both accept integer milliseconds from `0` through `2147483647`. Set either to `0` to disable that timer. Network fast-fail still applies when both timers are disabled.
 
+Polish uses `polish.idleTimeoutMs` and `polish.maxWallClockMs` per Builder or Critic invocation. An omitted value is half the corresponding regular timeout, rounded up to a millisecond. With standard settings these are `300000` (5 minutes) and `1350000` (22 minutes 30 seconds). `polish.maxRepairs` defaults to 1 and accepts 0 through 5. Gate and Critic repairs share this allowance and still respect their respective budgets.
+
 ## Contracts and evidence
 
-- `AGENTS.md` defines builder ownership. `tools/prompts/` contains the three role instructions. `gca.config.json` selects their commands and budgets.
+- `AGENTS.md` records repository-wide routing, artifact ownership, and shared workflow rules. `tools/prompts/` contains the three role instructions, including source ownership in `tools/prompts/builder.md`. `gca.config.json` selects the role commands and budgets.
 - `contracts/templates/` supplies the design outline and version 2 playtest syntax. Project generates `contracts/DESIGN_CONTRACT.md` and `contracts/playtest.json`. Each asset binding copies id, path and the complete bounds object from its manifest entry. Use an empty assets array for a wholly procedural project.
 - `scripts/playtest.mjs` validates each milestone's ID-to-criterion map, evidence coverage, assertions and distinct capture views. Input steps use down, up and advance. An assertion identifies a requirement and a dotted snapshot path. eq checks a JSON value, gt and lt compare numbers, and changed compares against cold-start state. Each shot names its file and the requirements it illustrates.
 - `scripts/check-arch.mjs` inspects TypeScript imports and DOM access. `scripts/verify.mjs` serves the build, runs the replay and records observed state, named views, JS/WebGL errors and screenshots. To replay one milestone manually, run `npm run build && npm run verify -- M1`.
 - `tools/gca-runner.mjs` dispatches roles, gates and repairs. `tools/critic-sandbox.mjs` prepares the evidence directory. `tools/verdict.mjs` checks the critic response, including scores, owners and requirement IDs.
 - `qa_shots/Mx/report.json` and PNGs describe the latest verification. Each review preserves its report, screenshots, review index and reference photos under `round_R/` alongside `critic_round_R.json`. A new invocation archives the previous milestone directory with a timestamp.
-- `qa_shots/telemetry.json` records each milestone loop's duration, gate failures, consumed repair budgets, isolation mode, build digests, verdicts and outcome. Each role stopped by a process limit also adds a `role_terminated` record with its role, reason and diagnostic, including on standalone projection, review and doctor commands. On interruption, confirm the process has stopped before clearing `qa_shots/.runner-lock`.
+- `qa_shots/telemetry.json` records each milestone loop's duration, gate failures, consumed repair budgets, isolation mode, build digests, verdicts and outcome. Polish rows also identify the run, baseline and feedback digest. Each role stopped by a process limit adds a `role_terminated` record with its role, reason and diagnostic. On interruption, confirm the process has stopped before clearing `qa_shots/.runner-lock`.

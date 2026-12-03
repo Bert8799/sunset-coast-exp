@@ -17,6 +17,10 @@ export const timeouts = [
   ['idleTimeoutMs', 'idle-timeout-ms', 600_000, maxTimerDelayMs],
   ['maxWallClockMs', 'max-wall-clock-ms', 2_700_000, maxTimerDelayMs]
 ]
+export const polishSettings = [
+  ...timeouts.map(([key, option, , limit]) => [key, 'polish-' + option, config => Math.ceil(config[key] / 2), limit]),
+  ['maxRepairs', 'max-polish-repairs', () => 1, 5]
+]
 export const setupHint = 'Run "node tools/gca-runner.mjs configure" with --projector, --builder and --critic, or run "node tools/gca-runner.mjs init".'
 
 async function onPath(command) {
@@ -105,7 +109,7 @@ async function saveConfig(config) {
 
 export async function configure(args) {
   const settings = [...budgets, ...timeouts]
-  const names = [...roles, 'critic-isolation', ...settings.map(([, option]) => option)]
+  const names = [...roles, 'critic-isolation', ...[...settings, ...polishSettings].map(([, option]) => option)]
   const options = Object.fromEntries(names.map(name => [name, {type: 'string'}]))
   const {values} = parseArgs({args, options, strict: true, allowPositionals: false})
   const config = {}
@@ -123,6 +127,13 @@ export async function configure(args) {
     const value = values[option] ?? String(initial)
     if (!validInteger(value, limit)) throw Error('--' + option + ' must be an integer from 0 to ' + limit)
     config[key] = Number(value)
+  }
+  for (const [key, option, , limit] of polishSettings) {
+    const value = values[option]
+    if (value === undefined) continue
+    if (!validInteger(value, limit)) throw Error('--' + option + ' must be an integer from 0 to ' + limit)
+    config.polish ??= {}
+    config.polish[key] = Number(value)
   }
   return saveConfig(config)
 }

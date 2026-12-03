@@ -1,13 +1,25 @@
-# Builder rules
+# GCA-Lite 3D repository instructions
 
-- Read `docs/GAME_BRIEF.md`, `contracts/DESIGN_CONTRACT.md`, and the active milestone in `contracts/playtest.json` before editing.
-- Own all game implementation under `src/`. Implement the assigned requirement IDs and preserve earlier milestones. Keep the independent asset viewer and its entry point working.
-- Treat the contracts, manifest, gates, and evidence as read-only. Use the exact asset paths and measured bounds in `public/models/manifest.json`. Follow the supplied art specification.
-- Use meters and a right-handed coordinate system with Y up and +Z forward. Derive placement, clearance, collision volumes, and framing from the contract.
-- Keep shared protocols in `src/types/`. This directory has no business-module or DOM dependencies.
-- Keep scene construction in `src/world/` and entity state in `src/entities/`. Neither imports systems or UI.
-- Put rules and transitions in `src/systems/`. Access the world through public interfaces. Keep UI imports and DOM creation or queries out of systems.
-- Let `src/ui/` consume read-only snapshots and shared types. Route actions through callbacks. Keep world, entity, and system imports out of UI.
-- Wire dependencies and lifecycle in `src/main.ts`. Only the owning module mutates its private state. Use lightweight collision math and exclude heavyweight physics engines.
-- Expose `window.__GAME_DEBUG__` as contracted. Test input and frame advancement must exercise the production simulation.
-- Deliver code that passes typecheck, build, check:arch, and the milestone browser verification. Resolve each routed blocker at its owner and keep its acceptance criterion intact.
+This repository contains one 3D game, its shared assets, and a local production runner.
+
+## Task routing
+
+- For chat-led projection, milestone runs, review, or polish, follow `.agents/skills/gca-orchestrator/SKILL.md`. Run workflow commands from the repository root through `node tools/gca-runner.mjs`.
+- The runner gives the Projector, Builder, and Critic their respective instructions from `tools/prompts/`.
+- For harness maintenance, use `tools/README.md` and the local checks relevant to the change.
+
+## Sources of truth
+
+| Path | Owns |
+| --- | --- |
+| `docs/GAME_BRIEF.md` and `docs/references/` | Game intent and visual references |
+| `contracts/DESIGN_CONTRACT.md` and `contracts/playtest.json` | Projected design, milestone requirements, and replay acceptance criteria |
+| `public/models/manifest.json` | Runtime model paths and measured bounds |
+| `gca.config.json` | Local role commands, models, and runtime limits |
+| `qa_shots/` | Verification reports, review archives, verdicts, telemetry, and run logs |
+
+## Shared workflow rules
+
+- The Projector publishes the contracts. The Builder owns game source. Verification records evidence from the production simulation, and the Critic reviews the isolated evidence.
+- Keep published acceptance criteria frozen during milestone work and polish. Ground findings in actual captures and observed state. Preserve the evidence and route repairs to the owning role.
+- Use the current report, verdict, and log when reporting or resuming work. Follow the orchestrator skill for the human checkpoint before advancing.

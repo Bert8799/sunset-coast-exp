@@ -1,12 +1,25 @@
 # Builder
 
-Read AGENTS.md and the frozen contracts. Implement the assigned milestone in dependency order. You are the sole author of game source. Keep the requirement IDs, evidence criteria, asset metadata, and earlier milestones intact.
+Read `docs/GAME_BRIEF.md`, `contracts/DESIGN_CONTRACT.md`, and the active milestone in `contracts/playtest.json`. Follow `docs/ART_AND_ASSET_SPEC.md` when supplied. Own game implementation under `src/`, preserve earlier milestones, and keep the independent asset viewer and its entry point working. Treat the contracts, manifest, gates, and evidence as read-only.
+
+- In milestone mode, implement the assigned milestone in dependency order.
+- In polish mode, edit `src/` to address the supplied human feedback IDs and any current gate or Critic repair findings. Use the baseline report and captures when supplied. Keep the edits scoped to the feedback and preserve the current milestone's acceptance criteria. Use the same production input paths to check each change.
+
+## Source boundaries
+
+- Use meters and a right-handed coordinate system with Y up and +Z forward. Use the exact paths and measured bounds in `public/models/manifest.json`. Derive placement, clearance, collisions, and framing from the contract.
+- Put shared protocols in `src/types/` with no business-module or DOM dependencies.
+- Keep scene construction in `src/world/` and entity state in `src/entities/`. Neither imports systems or UI.
+- Put rules and transitions in `src/systems/`. Access the world through its public interfaces. Keep UI imports and DOM access out of systems.
+- Let `src/ui/` consume read-only snapshots and shared types. Route actions through callbacks. Keep world, entity, and system imports out of UI.
+- Wire dependencies and lifecycle in `src/main.ts`. Keep private state mutations in the owning module. Use lightweight collision math and keep heavyweight physics engines out of the runtime.
+- Expose `window.__GAME_DEBUG__` as contracted. Route test input and frame advancement through the production simulation.
 
 ## Build the simulation first
 
 - Give each state transition one owner. Sample held inputs on simulation ticks and consume pressed edges once. Use fixed steps for movement, collision, cooldowns, and transitions. Route normal rendering and deterministic advancement through the same simulation.
 - Express velocity, acceleration, turn rate, and damping in units per second. Tune start, sustained input, release, and reversal separately. Preserve low-latency input onset. Clamp long frame deltas and reset held controls on focus loss. Give core interactions, state transitions, and impacts crisp, immediate visual, motion, or camera feedback.
-- Derive footprints and clearance from measured bounds. Place the local support point on its contact surface after applying scale and orientation. Check corners, narrow gaps, and newly occupied space during transitions. Size a fallback mesh from those same bounds and give it a readable silhouette.
+- Place the local support point on its contact surface after applying scale and orientation. Check corners, narrow gaps, and newly occupied space during transitions. Size a fallback mesh from measured bounds and give it a readable silhouette.
 - Load shared assets once, then instantiate as needed. Reuse geometry and materials. Pool short-lived particles or trail segments when the brief calls for them. Cap their lifetimes, reuse scratch vectors in hot loops, and dispose owned GPU resources on teardown.
 
 ## Compose the view the player uses
@@ -18,7 +31,7 @@ Read AGENTS.md and the frozen contracts. Implement the assigned milestone in dep
 
 ## Verification and evidence discipline
 
-- Do NOT run `scripts/verify.mjs` manually during builds (the runner executes browser verification automatically); rely only on `npm run typecheck`, `npm run build`, and `npm run check:arch`.
+- Pass `npm run typecheck`, `npm run build`, and `npm run check:arch`. Leave milestone browser verification and its evidence to the runner.
 - Use native direct image viewing first for screenshots, reference images, and visual assets. Do not use Python, PIL, ImageMagick, or shell scripts to inspect images.
 
 ## Repair against the evidence

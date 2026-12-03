@@ -3,12 +3,13 @@ import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { milestones, validateProjection } from '../scripts/playtest.mjs'
-import { budgets, configure, detect, initConfig, setupHint, timeouts } from './init-config.mjs'
+import { budgets, configure, detect, initConfig, polishSettings, setupHint, timeouts } from './init-config.mjs'
 import { doctor } from './critic-doctor.mjs'
-import { axes, verdict, verdictSchema } from './verdict.mjs'
+import { axes, validateFeedback, verdict, verdictSchema } from './verdict.mjs'
 import { isolated, listReferenceImages, withEvidence } from './critic-sandbox.mjs'
 
 const root = await fs.realpath(fileURLToPath(new URL('..', import.meta.url)))
@@ -30,7 +31,7 @@ const NETWORK_FAILURES = [
   /\b(?:quota[ _-]+(?:exceeded|exhausted)|exceeded (?:your (?:current )?)?quota|insufficient_quota)\b/i
 ]
 const RETRY_CHATTER = /^(?:at\s|caused by:)|\b(?:retrying|retry attempt|reconnecting|backoff|backing off)\b/i
-const usage = 'Usage: detect | configure --projector H[:M] --builder H[:M] --critic H[:M] | init | project | run M1..M4 [--from-gates] | review M1..M4 | doctor critic | --dry-run'
+const usage = 'Usage: detect | configure --projector H[:M] --builder H[:M] --critic H[:M] | init | project | run M1..M4 [--from-gates] | review M1..M4 | polish M1..M4 <feedback.json> | doctor critic | --dry-run'
 
 let cfg
 async function loadConfig(action) {
@@ -49,6 +50,13 @@ async function loadConfig(action) {
     if (config[name] === undefined) config[name] = initial
     const value = config[name]
     assert(Number.isInteger(value) && value >= 0 && value <= limit, name + ' must be 0..' + limit)
+  }
+  if (config.polish === undefined) config.polish = {}
+  assert(config.polish && typeof config.polish === 'object' && !Array.isArray(config.polish), 'polish must be an object')
+  for (const [name, , initial, limit] of polishSettings) {
+    if (config.polish[name] === undefined) config.polish[name] = initial(config)
+    const value = config.polish[name]
+    assert(Number.isInteger(value) && value >= 0 && value <= limit, 'polish.' + name + ' must be 0..' + limit)
   }
   if (config.maxProjectRepairs === undefined) config.maxProjectRepairs = 2
   assert(Number.isInteger(config.maxProjectRepairs) && config.maxProjectRepairs >= 0 && config.maxProjectRepairs <= 3,
@@ -195,6 +203,7 @@ async function appendTelemetry(record) {
 
 async function executeRole(role, text, cwd = root, images = [], options) {
   const cli = invocation(role, text, images)
+  const limits = options?.mode === 'polish' ? cfg.polish : cfg
   let temporary, patch
   try {
     if (cfg[role].dshModel) {
@@ -208,7 +217,7 @@ async function executeRole(role, text, cwd = root, images = [], options) {
       await fs.writeFile(patch, JSON.stringify([{id: 'agent-default-model', config: {provider, model}}]))
       cli.args = cli.args.map(arg => arg === '{modelPatch}' ? patch : arg)
     }
-    if (options && path.basename(cli.cmd) === 'codex') {
+    if (options?.schema && path.basename(cli.cmd) === 'codex') {
       const execIndex = cli.args.indexOf('exec')
       assert(execIndex >= 0, 'Codex critic requires the exec subcommand')
       await save(path.join(cwd, 'response-schema.json'), options.schema)
@@ -220,8 +229,8 @@ async function executeRole(role, text, cwd = root, images = [], options) {
     return await execute({
       ...cli,
       ...launch,
-      idleTimeoutMs: cfg.idleTimeoutMs,
-      maxWallClockMs: cfg.maxWallClockMs,
+      idleTimeoutMs: limits.idleTimeoutMs,
+      maxWallClockMs: limits.maxWallClockMs,
       fastFailOnNetworkErrors: true,
       stream: true,
       label: role,
@@ -232,7 +241,8 @@ async function executeRole(role, text, cwd = root, images = [], options) {
     if (e.termination) {
       const {reason, diagnostic} = e.termination
       try {
-        await appendTelemetry({event: 'role_terminated', role, reason, error: diagnostic, endedAt: new Date().toISOString()})
+        const context = options?.mode === 'polish' ? {action: 'polish', milestone: options.milestone, runId: options.runId, round: options.round} : {}
+        await appendTelemetry({event: 'role_terminated', role, reason, error: diagnostic, endedAt: new Date().toISOString(), ...context})
       } catch (writeError) {
         console.error('Could not write qa_shots/telemetry.json: ' + writeError.message)
       }
@@ -303,9 +313,9 @@ async function project() {
     if (removeStaging) await fs.rm(staging, {recursive: true, force: true})
   }
 }
-async function buildMilestone(instructions, frozen) {
+async function buildMilestone(instructions, frozen, options) {
   try {
-    await executeRole('builder', instructions)
+    await executeRole('builder', instructions, root, [], options)
   } finally {
     const changed = []
     for (const [name, original] of frozen) {
@@ -320,10 +330,10 @@ async function buildMilestone(instructions, frozen) {
   }
 }
 
-const executeCritic = (text, dir, images, schema, onStarted) =>
-  executeRole('critic', text, dir, images, {schema, onStarted})
+const executeCritic = (text, dir, images, schema, onStarted, options) =>
+  executeRole('critic', text, dir, images, {...options, schema, onStarted})
 
-async function review(id, requirements, round, previous) {
+async function review(id, requirements, round, {previous, polish} = {}) {
   const relative = path.join('qa_shots', id)
   const archive = path.join(relative, 'round_' + round)
   // Older gate archives predate document snapshots.
@@ -346,51 +356,96 @@ async function review(id, requirements, round, previous) {
       await fs.rename(staging, archive)
     } finally { await fs.rm(staging, {recursive: true, force: true}) }
     const index = await json(path.join(dir, indexFile))
-    const instructions = [await prompt('critic'), 'Review index ' + indexFile,
+    const mode = polish ? 'polish' : 'milestone'
+    const instructions = ['Mode: ' + mode, await prompt('critic'), 'Review index ' + indexFile,
       'Rendered game screenshots ' + JSON.stringify(index.shots),
-      'Ground-truth visual references ' + JSON.stringify(index.referenceImages)].join('\n')
+      'Ground-truth visual references ' + JSON.stringify(index.referenceImages)]
+    const criteria = polish && {ids: polish.feedback.items.map(item => item.id), evidence: index.polish.evidence}
+    if (polish) {
+      instructions.push('Human feedback ' + index.polish.feedbackFile)
+      if (index.polish.baseline) instructions.push('Earlier baseline evidence ' + JSON.stringify(index.polish.baseline))
+    }
     try {
-      const result = verdict(await executeCritic(instructions, dir, images, verdictSchema(requirements)), requirements)
+      const options = polish && {mode, runId: polish.runId, milestone: id, round}
+      const raw = await executeCritic(instructions.join('\n'), dir, images, verdictSchema(requirements, criteria), undefined, options)
+      const result = verdict(raw, requirements, criteria)
       await save(path.join(relative, 'critic_round_' + round + '.json'), result)
       return result
     } catch (e) { throw Error(e.message + '\nReview archive: ' + archive, {cause: e}) }
-  }, docsRoot)
+  }, docsRoot, polish)
+}
+
+async function latestRound(dir) {
+  const rounds = (await fs.readdir(dir)).filter(name => /^round_\d+$/.test(name)).map(name => Number(name.slice(6)))
+  return rounds.length ? Math.max(...rounds) : undefined
 }
 
 async function reviewOnly(id) {
   const dir = path.join('qa_shots', id)
   // The runner creates round archives only after all four gates pass.
-  const rounds = (await fs.readdir(dir)).filter(name => /^round_\d+$/.test(name))
-    .map(name => Number(name.slice(6)))
-  assert(rounds.length, 'No evidence archived after all four gates for ' + id)
-  const last = Math.max(...rounds)
+  const last = await latestRound(dir)
+  assert(last !== undefined, 'No evidence archived after all four gates for ' + id)
   const previous = path.join(dir, 'round_' + last)
   const report = await json(path.join(previous, 'report.json'))
-  const result = await review(id, report.requirements, last + 1, previous)
+  const storedFeedback = await json(path.join(previous, 'feedback.json')).catch(e => {
+    if (e.code !== 'ENOENT') throw e
+  })
+  let polish
+  if (storedFeedback !== undefined) {
+    const {polish: context} = await json(path.join(previous, 'review_index.json'))
+    const feedback = validateFeedback(storedFeedback)
+    const {baselineRound, runId} = context
+    assert(baselineRound === undefined || (Number.isSafeInteger(baselineRound) && baselineRound >= 0 && baselineRound < last),
+      'Invalid polish baseline round')
+    polish = {feedback, baselineRound, runId}
+  }
+  const result = await review(id, report.requirements, last + 1, {previous, polish})
   console.log(JSON.stringify(result, null, 2))
-  if (!result.ship) process.exitCode = 1
+  if (!result.ship || result.feedback?.some(item => item.status === 'unresolved')) process.exitCode = 1
 }
-async function run(id, { fromGates = false } = {}) {
+async function run(id, {fromGates = false, humanFeedback} = {}) {
   const { maxGateRepairs, maxCriticRepairs, critic: {isolation} } = cfg
-  const maxTotalRounds = maxGateRepairs + maxCriticRepairs + 1
+  const maxRepairs = humanFeedback ? Math.min(cfg.polish.maxRepairs, maxGateRepairs + maxCriticRepairs) : maxGateRepairs + maxCriticRepairs
+  const maxTotalRounds = maxRepairs + 1
   const plan = await checkContracts()
   const frozen = new Map(await Promise.all(contracts.map(async name => [name, await read(name)])))
   const dir = 'qa_shots/' + id
   const started = Date.now()
-  try {
-    await fs.rename(dir, dir + '-before-' + started)
-  } catch (e) { if (e.code !== 'ENOENT') throw e }
-  await fs.mkdir(dir)
+  let polish
+  if (humanFeedback) {
+    await fs.mkdir(dir, {recursive: true})
+    const baselineRound = await latestRound(dir)
+    polish = {feedback: humanFeedback, baselineRound, runId: id + '-' + started}
+  } else {
+    try { await fs.rename(dir, dir + '-before-' + started) }
+    catch (e) { if (e.code !== 'ENOENT') throw e }
+    await fs.mkdir(dir)
+  }
+  const firstRound = (polish?.baselineRound ?? -1) + 1
+  const mode = polish ? 'polish' : 'milestone'
   const stats = { milestone: id, startedAt: new Date(started).toISOString(), fromGates, maxGateRepairs, maxCriticRepairs, maxTotalRounds, isolation, gateFailures: 0, gateRepairs: 0, criticRepairs: 0, repairRounds: 0, verdicts: [], ship: false }
+  const input = []
+  if (polish) {
+    const snapshot = JSON.stringify(humanFeedback, null, 2) + '\n'
+    const feedbackHash = createHash('sha256').update(snapshot).digest('hex')
+    Object.assign(stats, {action: 'polish', runId: polish.runId, baselineRound: polish.baselineRound, firstRound,
+      feedbackHash, maxPolishRepairs: cfg.polish.maxRepairs, idleTimeoutMs: cfg.polish.idleTimeoutMs, maxWallClockMs: cfg.polish.maxWallClockMs})
+    input.push('Human playtest feedback', snapshot)
+    if (polish.baselineRound !== undefined) input.push('Baseline review archive ' + dir + '/round_' + polish.baselineRound)
+    console.log(id, 'polish starts at round', firstRound)
+  }
   let feedback = ''
   try {
-    for (let round = 0; round < maxTotalRounds; round++) {
-      stats.repairRounds = round
-      if (fromGates && round === 0) {
+    for (let attempt = 0; attempt < maxTotalRounds; attempt++) {
+      const round = firstRound + attempt
+      stats.repairRounds = attempt
+      if (fromGates && attempt === 0) {
         console.log(id, 'round', round, '(--from-gates: skipping builder, running gates)')
       } else {
         console.log(id, 'builder round', round)
-        await buildMilestone([await prompt('builder'), id, feedback].join('\n'), frozen)
+        const options = polish && {mode, runId: polish.runId, milestone: id, round}
+        const instructions = ['Mode: ' + mode, await prompt('builder'), id, ...input, feedback].join('\n')
+        await buildMilestone(instructions, frozen, options)
       }
       feedback = ''
       for (const args of [['typecheck'], ['build'], ['check:arch'], ['verify', '--', id]]) {
@@ -398,28 +453,43 @@ async function run(id, { fromGates = false } = {}) {
         try { await execute({cmd: 'npm', args: ['run', ...args], stream: true, label: 'npm run ' + args.join(' '), captureStdout: false}) }
         catch (e) { stats.gateFailures++; feedback = 'npm run ' + args.join(' ') + '\n' + e.message; break }
       }
-      if (feedback) {
-        if (stats.gateRepairs >= maxGateRepairs) throw Error('Gate repair budget exhausted\n' + feedback)
-        stats.gateRepairs++
-      } else {
-        const result = await review(id, plan.milestones[id].requirements, round)
+      const failedGate = Boolean(feedback)
+      if (!failedGate) {
+        console.log(id, 'critic round', round)
+        const result = await review(id, plan.milestones[id].requirements, round, {polish})
         stats.verdicts.push({ round, buildDigest: (await json(dir + '/round_' + round + '/report.json')).buildDigest, ...result })
-        if (result.ship) { stats.ship = true; return }
-        feedback = JSON.stringify(Object.groupBy(result.blockers, b => b.owner_dir))
-        if (stats.criticRepairs >= maxCriticRepairs) throw Error('Critic repair budget exhausted\n' + feedback)
-        stats.criticRepairs++
+        const unresolved = result.feedback?.filter(item => item.status === 'unresolved') ?? []
+        if (result.ship && !unresolved.length) {
+          stats.ship = true
+          if (polish) {
+            stats.outcome = result.feedback.some(item => item.status === 'needs_playtest') ? 'needs_playtest' : 'ready_for_approval'
+            console.log(id, 'polish', stats.outcome)
+          }
+          return
+        }
+        const blockers = Object.groupBy(result.blockers, b => b.owner_dir)
+        feedback = JSON.stringify(polish ? {blockers, feedback: unresolved} : blockers)
       }
+      const repairKey = failedGate ? 'gateRepairs' : 'criticRepairs'
+      const repairLimit = failedGate ? maxGateRepairs : maxCriticRepairs
+      if (stats[repairKey] >= repairLimit) throw Error((failedGate ? 'Gate' : 'Critic') + ' repair budget exhausted\n' + feedback)
+      if (polish && attempt >= maxRepairs) throw Error('Polish repair budget exhausted\n' + feedback)
+      stats[repairKey]++
       console.error(feedback)
     }
     throw Error('Max total rounds exhausted (' + maxTotalRounds + ')')
-  } catch (e) { stats.error = e.message; throw e }
-  finally {
+  } catch (e) {
+    stats.error = e.message
+    if (polish) stats.outcome = 'blocked'
+    throw e
+  } finally {
     stats.elapsedMs = Date.now() - started
     await appendTelemetry(stats)
   }
 }
 async function dryRun() {
   console.log('Role timeouts (ms)', JSON.stringify(Object.fromEntries(timeouts.map(([name]) => [name, cfg[name]]))))
+  console.log('Polish limits', JSON.stringify(cfg.polish))
   const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'gca-smoke-'))
   try {
     const dir = path.join(fixture, 'qa_shots/M1')
@@ -428,13 +498,23 @@ async function dryRun() {
     await save(path.join(dir, 'report.json'), {milestone: 'M1', passed: true, requirements: {'REQ-01': 'The marker changes.'},
       snapshots: [{initial: {marker: 0}}, {step: 2, assertion: {requirement_id: 'REQ-01', path: 'marker', op: 'changed'}, state: {marker: 1}}],
       captures: [{file: 'sample.png', requirements: ['REQ-01']}], shots: ['sample.png']})
+    await fs.mkdir(path.join(dir, 'round_0'))
+    for (const file of ['report.json', 'sample.png']) await fs.copyFile(path.join(dir, file), path.join(dir, 'round_0', file))
+    const feedback = validateFeedback({items: [
+      {id: 'FB-01', note: 'Make the marker visible.', expected: 'A marker is visible in the frame.', evidence: {shots: ['sample.png']}},
+      {id: 'FB-02', note: 'The action feels abrupt.', expected: 'The transition feels smooth.'}
+    ]})
+    assert.throws(() => validateFeedback({items: [feedback.items[0], feedback.items[0]]}), /Duplicate feedback ID/)
     await withEvidence(fixture, 'M1', async (cwd, images, indexFile) => {
       const index = await json(path.join(cwd, indexFile))
       assert.equal(index.requirements['REQ-01'].assertions[0].actual, 1)
       assert.deepEqual(index.requirements['REQ-01'].shots, ['sample.png'])
       assert.deepEqual(index.shots, ['qa_shots/M1/sample.png'])
       assert.deepEqual(index.referenceImages, await listReferenceImages(root))
-      assert.deepEqual(images, [...index.shots, ...index.referenceImages])
+      assert.deepEqual(index.polish.baseline.shots, ['baseline/sample.png'])
+      assert.deepEqual(index.polish.evidence, ['qa_shots/M1/sample.png', 'assertion:2'])
+      assert.deepEqual(await json(path.join(cwd, index.polish.feedbackFile)), feedback)
+      assert.deepEqual(images, [...index.shots, ...index.referenceImages, ...index.polish.baseline.shots])
       for (const file of index.referenceImages) {
         assert(index.files.includes(file), 'Reference missing from evidence inventory: ' + file)
         const [original, copied] = await Promise.all([fs.readFile(file), fs.readFile(path.join(cwd, file))])
@@ -448,9 +528,14 @@ async function dryRun() {
         console.log(role, JSON.stringify([cli.cmd, ...cli.args]), cli.input ? '(stdin)' : '')
       }
       const sample = {ship: true, summary: 'Evidence checked', scores: Object.fromEntries(axes.map(axis => [axis, 1])), blockers: []}
-      const output = 'Review complete\n```json\n' + JSON.stringify(sample) + '\n```\n'
+      const criteria = {ids: feedback.items.map(item => item.id), evidence: index.polish.evidence}
+      const result = {...sample, feedback: [
+        {id: 'FB-01', status: 'resolved', evidence: [index.shots[0]], detail: 'Marker visible in the current capture.'},
+        {id: 'FB-02', status: 'needs_playtest', evidence: [], detail: 'Repeat the action and check transition feel.'}
+      ]}
+      const output = 'Review complete\n```json\n' + JSON.stringify(result) + '\n```\n'
       for (const mode of ['tmpdir', 'bwrap']) {
-        let checks = 'repo=$1; shift; for image do test -r "$image"; done; test -r docs/GAME_BRIEF.md && test ! -e src'
+        let checks = 'repo=$1; shift; for image do test -r "$image"; done; test -r qa_shots/M1/feedback.json && test -r baseline/report.json && test -r docs/GAME_BRIEF.md && test ! -e src'
         if (mode === 'bwrap') checks += ' && test ! -e "$repo" && test ! -e /proc/1/root"$repo"'
         const probe = await isolated('sh', ['-ec', checks + ' && cat', 'probe', root, ...images], cwd, mode)
         let raw
@@ -461,12 +546,13 @@ async function dryRun() {
           console.log('bwrap probe unavailable on this host: ' + e.message)
           continue
         }
-        assert.deepEqual(verdict(raw, {}), sample)
-        console.log(mode + ' evidence and fenced verdict OK')
+        assert.deepEqual(verdict(raw, {}, criteria), result)
+        console.log(mode + ' polish evidence and fenced verdict OK')
       }
       assert.deepEqual(verdict('Response: ' + JSON.stringify(sample) + ' (end)', {}), sample)
       assert.throws(() => verdict('{"ship": true}', {}))
-    }, root)
+      assert.throws(() => verdict(JSON.stringify({...result, feedback: result.feedback.slice(1)}), {}, criteria), /Missing feedback results/)
+    }, root, {feedback, baselineRound: 0, runId: 'dry-run'})
   } finally { await fs.rm(fixture, {recursive: true, force: true}) }
   assert.deepEqual(parseCommand(['run', 'M1']), {action: 'run', id: 'M1', fromGates: false})
   assert.deepEqual(parseCommand(['run', 'M2', '--from-gates']), {action: 'run', id: 'M2', fromGates: true})
@@ -475,6 +561,9 @@ async function dryRun() {
   assert.throws(() => parseCommand(['run', '--from-gates']))
   assert.throws(() => parseCommand(['review', 'M1', '--from-gates']))
   assert.deepEqual(parseCommand(['review', 'M1']), {action: 'review', id: 'M1'})
+  assert.deepEqual(parseCommand(['polish', 'M4', 'feedback.json']), {action: 'polish', id: 'M4', feedbackFile: 'feedback.json'})
+  assert.throws(() => parseCommand(['polish', 'M1']))
+  assert.throws(() => parseCommand(['polish', 'M5', 'feedback.json']))
   assert.deepEqual(parseCommand(['doctor', 'critic']), {action: 'doctor', id: 'critic'})
   await probeProcessLimits()
   console.log('Dry run OK')
@@ -511,6 +600,9 @@ function parseCommand(argv) {
   if (action === 'project' && !rest.length) return {action}
   if (action === 'doctor' && rest.length === 1 && rest[0] === 'critic') return {action, id: 'critic'}
   if (action === 'review' && rest.length === 1 && milestones.includes(rest[0])) return {action, id: rest[0]}
+  if (action === 'polish' && rest.length === 2 && milestones.includes(rest[0]) && rest[1] && !rest[1].startsWith('-')) {
+    return {action, id: rest[0], feedbackFile: rest[1]}
+  }
   if (action === 'run') {
     let fromGates = false
     const positionals = []
@@ -544,6 +636,7 @@ async function main() {
     if (action === 'project') await project()
     else if (action === 'review') await reviewOnly(id)
     else if (action === 'doctor') await doctor(executeCritic)
+    else if (action === 'polish') await run(id, {humanFeedback: validateFeedback(await json(parsed.feedbackFile))})
     else await run(id, {fromGates: parsed.fromGates})
   }
   finally { await fs.rmdir(lock) }

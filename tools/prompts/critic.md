@@ -35,6 +35,18 @@ Score each axis from 0 to 1. A score near 0 means absent or unusable, 0.5 means 
 | spatial_layout | Compare the play view and a diagnostic view for grounding, orientation, clipping, blocked routes, scale, and framing. |
 | ui_clarity | Check required information when it is needed, including overlap, occlusion, contrast, and feedback. Judge only UI due at this milestone. |
 
-Return a single JSON object with exactly ship (boolean), summary (string), scores (the five named numeric axes), and blockers (array). In summary cite the strongest evidence, account for the active IDs, and note any non-blocking replay coverage gaps. Ship requires every axis at least 0.7 and zero blockers. A concrete hard defect blocks even with a high average score.
+Return a single JSON object with ship (boolean), summary (string), scores (the five named numeric axes), and blockers (array). In summary cite the strongest evidence, account for the active IDs, and note any non-blocking replay coverage gaps. Ship requires every axis at least 0.7 and zero blockers. A concrete hard defect blocks even with a high average score. In milestone mode these four fields are the complete response.
 
 For each blocker return exactly six nonempty strings. Use dimension for a score axis, issue_category for a concise cause class such as missing_feature, state_transition, asset_fit, layout, rendering, or ui_binding, and requirement_id for the affected active ID. requirement_id MUST exactly match a REQ-xx key in report.requirements. Never use a milestone name (M1, M2, M3, or M4). In symptom cite the specific evidence. Give fix_goal as an observable condition that the same replay can verify. Assign one owner_dir from src/types/, src/world/, src/entities/, src/systems/, src/ui/, or src/main.ts for composition. Return an empty blockers array only for a passing verdict.
+
+## Human playtest feedback in polish mode
+
+Use the five axes and `ship` to judge regression against the active milestone. Read the human feedback snapshot named by `polish.feedbackFile` in the review index. If the index lists earlier baseline evidence, compare the relevant frames or states from the same view or replay step. Inspect attached images with native vision first.
+
+Add a `feedback` array with exactly one result per feedback ID. Each result has `id`, `status`, `evidence` (an array of strings from `polish.evidence`), and `detail` (nonempty text).
+
+- Use `resolved` when current evidence shows the expected result. Cite at least one current capture or assertion and describe the visible or measured change.
+- Use `unresolved` when current evidence shows a concrete miss. Cite that evidence and state the observable correction for the Builder.
+- Use `needs_playtest` for subjective feel or insufficient evidence. Give a short manual retest with controls and the result to look for. An empty evidence array is valid for this status.
+
+Apply the Anti-Deadlock Rule to feedback. Report feedback results under their FB IDs and milestone blockers under the active REQ IDs.

@@ -13,23 +13,28 @@ export async function listReferenceImages(docsRoot) {
     .map(entry => relative + '/' + entry.name).sort()
 }
 
-export async function withEvidence(root, milestone, review, docsRoot = root) {
+export async function withEvidence(root, milestone, review, docsRoot = root, polish) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gca-evidence-'))
   try {
     const relative = 'qa_shots/' + milestone
     const files = []
-    async function copy(name, base = root) {
+    async function copy(name, {base = root, target = name, optional = false} = {}) {
       const source = path.join(base, name)
-      if (await fs.realpath(source) !== source || !(await fs.stat(source)).isFile()) throw Error('Invalid evidence: ' + name)
-      await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true })
-      await fs.copyFile(source, path.join(dir, name))
-      files.push(name)
+      try {
+        if (await fs.realpath(source) !== source || !(await fs.stat(source)).isFile()) throw Error('Invalid evidence: ' + name)
+        await fs.mkdir(path.dirname(path.join(dir, target)), {recursive: true})
+        await fs.copyFile(source, path.join(dir, target))
+      } catch (e) {
+        if (optional && e.code === 'ENOENT') return false
+        throw e
+      }
+      files.push(target)
+      return true
     }
-    await copy('docs/GAME_BRIEF.md', docsRoot)
-    try { await copy('docs/ART_AND_ASSET_SPEC.md', docsRoot) }
-    catch (e) { if (e.code !== 'ENOENT') throw e }
+    await copy('docs/GAME_BRIEF.md', {base: docsRoot})
+    await copy('docs/ART_AND_ASSET_SPEC.md', {base: docsRoot, optional: true})
     const referenceImages = await listReferenceImages(docsRoot)
-    for (const name of referenceImages) await copy(name, docsRoot)
+    for (const name of referenceImages) await copy(name, {base: docsRoot})
     await copy(relative + '/report.json')
     const report = JSON.parse(await fs.readFile(path.join(dir, relative, 'report.json')))
     if (report.milestone !== milestone || report.passed !== true || !report.shots?.length) throw Error('Missing passing evidence')
@@ -59,8 +64,33 @@ export async function withEvidence(root, milestone, review, docsRoot = root) {
     for (const capture of report.captures) {
       for (const id of capture.requirements) requirements[id].shots.push(capture.file)
     }
-    await fs.writeFile(path.join(dir, indexFile), JSON.stringify({milestone, files, shots, referenceImages, requirements}) + '\n')
-    return await review(dir, [...shots, ...referenceImages], indexFile)
+    const index = {milestone, files, shots, referenceImages, requirements}
+    const baselineImages = []
+    if (polish) {
+      const {feedback, baselineRound} = polish
+      const feedbackFile = relative + '/feedback.json'
+      await fs.writeFile(path.join(dir, feedbackFile), JSON.stringify(feedback, null, 2) + '\n')
+      files.push(feedbackFile)
+      index.polish = {feedbackFile, baselineRound, runId: polish.runId, evidence: [...shots, ...report.snapshots
+        .filter(snapshot => snapshot.assertion).map(snapshot => 'assertion:' + snapshot.step)]}
+
+      const requestedShots = new Set(feedback.items.flatMap(item => item.evidence?.shots ?? []))
+      const compare = requestedShots.size || feedback.items.some(item => item.evidence?.assertionSteps?.length)
+      if (compare && baselineRound !== undefined) {
+        const archive = relative + '/round_' + baselineRound
+        const baselineReportFile = 'baseline/report.json'
+        if (await copy(archive + '/report.json', {target: baselineReportFile, optional: true})) {
+          const baselineReport = JSON.parse(await fs.readFile(path.join(dir, baselineReportFile)))
+          for (const name of requestedShots) {
+            const file = 'baseline/' + name
+            if (baselineReport.shots?.includes(name) && await copy(archive + '/' + name, {target: file, optional: true})) baselineImages.push(file)
+          }
+          index.polish.baseline = {archive, report: baselineReportFile, shots: baselineImages}
+        }
+      }
+    }
+    await fs.writeFile(path.join(dir, indexFile), JSON.stringify(index) + '\n')
+    return await review(dir, [...shots, ...referenceImages, ...baselineImages], indexFile)
   } finally { await fs.rm(dir, { recursive: true, force: true }) }
 }
 
