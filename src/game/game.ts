@@ -1043,6 +1043,7 @@ export class Game {
       },
       /** Raycast a normalised screen point (0..1) and report what is visible there. */
       probe: (nx: number, ny: number) => {
+        this.scene.updateMatrixWorld(true);
         const ray = new THREE.Raycaster();
         ray.setFromCamera(new THREE.Vector2(nx * 2 - 1, -(ny * 2 - 1)), this.cam.camera);
         const hits = ray.intersectObjects(this.scene.children, true);
