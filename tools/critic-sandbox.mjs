@@ -13,10 +13,11 @@ export async function listReferenceImages(docsRoot) {
     .map(entry => relative + '/' + entry.name).sort()
 }
 
-export async function withEvidence(root, milestone, review, docsRoot = root, polish) {
+export async function withEvidence(root, milestone, review, docsRoot = root, polish, {source, handoff} = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gca-evidence-'))
   try {
     const relative = 'qa_shots/' + milestone
+    const evidenceRoot = path.join(root, source ?? relative)
     const files = []
     async function copy(name, {base = root, target = name, optional = false} = {}) {
       const source = path.join(base, name)
@@ -35,7 +36,7 @@ export async function withEvidence(root, milestone, review, docsRoot = root, pol
     await copy('docs/ART_AND_ASSET_SPEC.md', {base: docsRoot, optional: true})
     const referenceImages = await listReferenceImages(docsRoot)
     for (const name of referenceImages) await copy(name, {base: docsRoot})
-    await copy(relative + '/report.json')
+    await copy('report.json', {base: evidenceRoot, target: relative + '/report.json'})
     const report = JSON.parse(await fs.readFile(path.join(dir, relative, 'report.json')))
     if (report.milestone !== milestone || report.passed !== true || !report.shots?.length) throw Error('Missing passing evidence')
     const shots = []
@@ -43,7 +44,7 @@ export async function withEvidence(root, milestone, review, docsRoot = root, pol
       if (!/^[\w-]+\.png$/.test(name)) throw Error('Invalid screenshot name')
       const file = relative + '/' + name
       shots.push(file)
-      await copy(file)
+      await copy(name, {base: evidenceRoot, target: file})
     }
     const indexFile = relative + '/review_index.json'
     files.push(indexFile)
@@ -65,6 +66,10 @@ export async function withEvidence(root, milestone, review, docsRoot = root, pol
       for (const id of capture.requirements) requirements[id].shots.push(capture.file)
     }
     const index = {milestone, files, shots, referenceImages, requirements}
+    if (handoff) {
+      index.handoff = 'handoff.json'
+      await copy(handoff, {target: index.handoff})
+    }
     const baselineImages = []
     if (polish) {
       const {feedback, baselineRound} = polish

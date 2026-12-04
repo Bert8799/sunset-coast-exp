@@ -3,24 +3,20 @@ import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
+import { sha256, treeDigest, writeJson as save } from '../scripts/artifacts.mjs'
 import { milestones, validateProjection } from '../scripts/playtest.mjs'
 import { budgets, configure, detect, initConfig, polishSettings, setupHint, timeouts } from './init-config.mjs'
 import { doctor } from './critic-doctor.mjs'
 import { axes, validateFeedback, verdict, verdictSchema } from './verdict.mjs'
 import { isolated, listReferenceImages, withEvidence } from './critic-sandbox.mjs'
+import { acquireRunnerLock, evidenceSnapshot, optionalJson, readJson as json, runnerLockStatus, sourceSnapshot, stopOwnedProcesses } from './run-state.mjs'
 
 const root = await fs.realpath(fileURLToPath(new URL('..', import.meta.url)))
 process.chdir(root)
 const read = name => fs.readFile(name, 'utf8')
-const json = async name => JSON.parse(await read(name))
-const save = async (name, value) => {
-  const tmp = name + '.tmp'
-  await fs.writeFile(tmp, JSON.stringify(value, null, 2) + '\n')
-  await fs.rename(tmp, name)
-}
 const MAX_LOG_CHARS = 16_384
 const HEARTBEAT_MS = 30_000
 const NETWORK_FAILURE_LIMIT = 5
@@ -31,15 +27,18 @@ const NETWORK_FAILURES = [
   /\b(?:quota[ _-]+(?:exceeded|exhausted)|exceeded (?:your (?:current )?)?quota|insufficient_quota)\b/i
 ]
 const RETRY_CHATTER = /^(?:at\s|caused by:)|\b(?:retrying|retry attempt|reconnecting|backoff|backing off)\b/i
-const usage = 'Usage: detect | configure --projector H[:M] --builder H[:M] --critic H[:M] | init | project | run M1..M4 [--from-gates] | review M1..M4 | polish M1..M4 <feedback.json> | doctor critic | --dry-run'
+const PROVIDER_STATUS = /(?:\b(?:HTTP(?:\/\d(?:\.\d)?)?(?:[ _-]+(?:status|error))?|MaaS(?:[ _-]+error)?|status(?:[ _-]+code)?|API error|provider error)\b|["'](?:status|statusCode|status_code)["'])\s*[:=]?\s*["']?([45]\d{2})\b/i
+const CLI_ERROR_STATUS = /^\s*(?:error|request failed)\s*:\s*([45]\d{2})\b|\bMaaS\b[^\d]{1,40}([45]\d{2})\b/i
+const usage = 'Usage: detect | configure | init | project | run M1..M4 [--from-gates] | polish M1..M4 <feedback.json> [--from-gates|--rejudge] | status | report M1..M4 | resume M1..M4 | retry M1..M4 --from builder|gates|critic | build|gates|critic|regression|review M1..M4 | doctor critic | --dry-run'
 
 let cfg
-async function loadConfig(action) {
+let runnerOwner, cancelExecution, interruptSignal
+async function loadConfig(action, localOnly = false) {
   let config
   try { config = await json('gca.config.json') } catch (e) {
     if (e.code !== 'ENOENT') throw e
-    if (action === '--dry-run') {
-      console.log('Using gca.config.example.json for dry-run.')
+    if (action === '--dry-run' || localOnly) {
+      console.log('Using gca.config.example.json for ' + action + '.')
       config = await json('gca.config.example.json')
     } else if (process.stdin.isTTY) config = await initConfig({offer: true})
     else throw Error(setupHint)
@@ -113,13 +112,16 @@ function execute({
   idleTimeoutMs = 0, maxWallClockMs = 0, fastFailOnNetworkErrors = false,
   stream = false, label = cmd, captureStdout = !stream, onStarted
 }) {
+  if (interruptSignal) return Promise.reject(Object.assign(Error('Runner interrupted by ' + interruptSignal), {failureClass: 'interrupted'}))
   return new Promise((resolve, reject) => {
     const startedAt = Date.now()
-    const detached = process.platform !== 'win32' && (idleTimeoutMs > 0 || maxWallClockMs > 0 || fastFailOnNetworkErrors)
-    const child = spawn(cmd, args, {cwd, env, detached, stdio: 'pipe'})
+    const detached = process.platform !== 'win32'
+    const childEnv = runnerOwner ? {...env, GCA_RUNNER_OWNER: runnerOwner} : env
+    const child = spawn(cmd, args, {cwd, env: childEnv, detached, stdio: 'pipe'})
     let stdout = '', log = '', stderrTail = ''
-    let idleTimer, wallClockTimer, termination
+    let idleTimer, wallClockTimer, termination, launchError, descendants, cleanupError
     let networkFailures = 0
+    let providerStatus, terminalRejection
     const heartbeat = stream ? setInterval(() => {
       const elapsedSec = Math.round((Date.now() - startedAt) / 1000)
       process.stderr.write(`[${label}] running (${elapsedSec}s elapsed)\n`)
@@ -140,6 +142,7 @@ function execute({
       child.stdout.destroy()
       child.stderr.destroy()
     }
+    cancelExecution = stop
     const resetIdleTimer = () => {
       if (idleTimeoutMs <= 0 || termination) return
       clearTimeout(idleTimer)
@@ -154,6 +157,12 @@ function execute({
         process.stderr.write(`[${label}] ${compact}\n`)
       }
       if (!fastFailOnNetworkErrors || termination) return
+      const fallback = CLI_ERROR_STATUS.exec(line)
+      const status = PROVIDER_STATUS.exec(line)?.[1] ?? fallback?.[1] ?? fallback?.[2]
+      if (status) {
+        providerStatus = status
+        terminalRejection = /\b(?:error|failed|MaaS)\b/i.test(line) ? status : undefined
+      } else if (!RETRY_CHATTER.test(line.trimStart())) terminalRejection = undefined
       if (NETWORK_FAILURES.some(pattern => pattern.test(line))) {
         if (++networkFailures === NETWORK_FAILURE_LIMIT) stop('network_fast_fail',
           `${label} fast-fail: repeated network/quota errors (${NETWORK_FAILURE_LIMIT} consecutive failures)`)
@@ -177,18 +186,27 @@ function execute({
       stderrTail = appendTail(stderrTail, s)
       stderrLines?.push(s)
     })
-    child.on('error', err => { cleanup(); if (!termination) reject(err) })
-    child.stdin.on('error', e => { if (e.code !== 'EPIPE' && !termination) reject(e) })
+    child.on('error', err => { launchError = err })
+    child.stdin.on('error', e => { if (e.code !== 'EPIPE' && !termination) stop('stdin_error', e.message) })
+    child.once('exit', () => {
+      if (detached) killProcessGroup(child)
+      descendants = stopOwnedProcesses(runnerOwner).catch(e => { cleanupError = e })
+    })
     child.stdin.end(input)
-    child.on('close', (code, signal) => {
+    child.on('close', async (code, signal) => {
       cleanup()
+      if (cancelExecution === stop) cancelExecution = undefined
       stdoutLines?.flush()
       stderrLines?.flush()
+      await descendants
       const launchFailed = code !== 0 && cmd === '/usr/bin/bwrap' && /^bwrap:/m.test(stderrTail)
       if (child.pid && !launchFailed) onStarted?.()
       if (termination) return reject(Object.assign(Error(termination.diagnostic + (log ? '\n' + log : '')), {termination}))
-      if (code === 0) return resolve(stdout)
-      reject(Error(cmd + ' exited ' + (code ?? signal) + (log ? '\n' + log : '')))
+      if (launchError || cleanupError) return reject(launchError ?? cleanupError)
+      if (code === 0 && !terminalRejection) return resolve(stdout)
+      const status = code === 0 ? terminalRejection : providerStatus
+      const message = status ? `${label} provider returned HTTP ${status}` : cmd + ' exited ' + (code ?? signal)
+      reject(Object.assign(Error(message + (log ? '\n' + log : '')), status ? {failureClass: 'provider'} : {}))
     })
   })
 }
@@ -241,7 +259,7 @@ async function executeRole(role, text, cwd = root, images = [], options) {
     if (e.termination) {
       const {reason, diagnostic} = e.termination
       try {
-        const context = options?.mode === 'polish' ? {action: 'polish', milestone: options.milestone, runId: options.runId, round: options.round} : {}
+        const context = options?.runId ? {action: options.mode === 'polish' ? 'polish' : 'run', milestone: options.milestone, runId: options.runId, round: options.round} : {}
         await appendTelemetry({event: 'role_terminated', role, reason, error: diagnostic, endedAt: new Date().toISOString(), ...context})
       } catch (writeError) {
         console.error('Could not write qa_shots/telemetry.json: ' + writeError.message)
@@ -333,28 +351,25 @@ async function buildMilestone(instructions, frozen, options) {
 const executeCritic = (text, dir, images, schema, onStarted, options) =>
   executeRole('critic', text, dir, images, {...options, schema, onStarted})
 
-async function review(id, requirements, round, {previous, polish} = {}) {
+async function review(id, requirements, round, {source, polish, reuseArchive = false, handoff, checkpoint, runId} = {}) {
   const relative = path.join('qa_shots', id)
   const archive = path.join(relative, 'round_' + round)
   // Older gate archives predate document snapshots.
-  const docsRoot = previous && await fs.stat(path.join(previous, 'docs')).catch(e => {
+  const docsRoot = source && await fs.stat(path.join(source, 'docs')).catch(e => {
     if (e.code !== 'ENOENT') throw e
-  }) ? path.resolve(previous) : root
+  }) ? path.resolve(source) : root
   return withEvidence(root, id, async (dir, images, indexFile) => {
-    const report = await json(path.join(dir, relative, 'report.json'))
+    const {report, digest} = await evidenceSnapshot(path.join(dir, relative), id)
     assert.deepEqual(report.requirements, requirements, 'Verification requirements differ from the gate archive or frozen contract')
-    if (previous) {
-      for (const file of ['report.json', ...report.shots]) {
-        const current = await fs.readFile(path.join(dir, relative, file))
-        assert(current.equals(await fs.readFile(path.join(previous, file))), 'Evidence differs from gate archive: ' + file)
-      }
+    if (checkpoint) assert(digest === checkpoint.evidenceDigest, 'Evidence differs from the gate checkpoint')
+    if (!reuseArchive) {
+      const staging = await fs.mkdtemp(path.join(relative, '.archive-'))
+      try {
+        await fs.cp(path.join(dir, relative), staging, {recursive: true})
+        await fs.cp(path.join(dir, 'docs'), path.join(staging, 'docs'), {recursive: true})
+        await fs.rename(staging, archive)
+      } finally { await fs.rm(staging, {recursive: true, force: true}) }
     }
-    const staging = await fs.mkdtemp(path.join(relative, '.archive-'))
-    try {
-      await fs.cp(path.join(dir, relative), staging, {recursive: true})
-      await fs.cp(path.join(dir, 'docs'), path.join(staging, 'docs'), {recursive: true})
-      await fs.rename(staging, archive)
-    } finally { await fs.rm(staging, {recursive: true, force: true}) }
     const index = await json(path.join(dir, indexFile))
     const mode = polish ? 'polish' : 'milestone'
     const instructions = ['Mode: ' + mode, await prompt('critic'), 'Review index ' + indexFile,
@@ -365,128 +380,436 @@ async function review(id, requirements, round, {previous, polish} = {}) {
       instructions.push('Human feedback ' + index.polish.feedbackFile)
       if (index.polish.baseline) instructions.push('Earlier baseline evidence ' + JSON.stringify(index.polish.baseline))
     }
+    if (handoff) instructions.push('Read handoff.json for the task and the last failure before reviewing the evidence.')
     try {
-      const options = polish && {mode, runId: polish.runId, milestone: id, round}
+      const options = {mode, runId, milestone: id, round}
       const raw = await executeCritic(instructions.join('\n'), dir, images, verdictSchema(requirements, criteria), undefined, options)
       const result = verdict(raw, requirements, criteria)
       await save(path.join(relative, 'critic_round_' + round + '.json'), result)
       return result
     } catch (e) { throw Error(e.message + '\nReview archive: ' + archive, {cause: e}) }
-  }, docsRoot, polish)
+  }, docsRoot, polish, {source, handoff})
 }
 
+const milestoneDir = id => path.join('qa_shots', id)
+const manifestPath = id => path.join(milestoneDir(id), 'run.json')
+const roundDir = (id, round) => path.join(milestoneDir(id), 'round_' + round)
+const verdictPath = (id, round) => path.join(milestoneDir(id), 'critic_round_' + round + '.json')
+const contractFiles = () => Promise.all(contracts.map(async file => [file, await read(file)]))
+const runFiles = run => path.join(milestoneDir(run.milestone), 'runs', run.runId)
+
 async function latestRound(dir) {
-  const rounds = (await fs.readdir(dir)).filter(name => /^round_\d+$/.test(name)).map(name => Number(name.slice(6)))
+  const entries = await fs.readdir(dir).catch(e => { if (e.code === 'ENOENT') return []; throw e })
+  const rounds = entries.filter(name => /^round_\d+$/.test(name)).map(name => Number(name.slice(6)))
   return rounds.length ? Math.max(...rounds) : undefined
 }
 
-async function reviewOnly(id) {
-  const dir = path.join('qa_shots', id)
-  // The runner creates round archives only after all four gates pass.
-  const last = await latestRound(dir)
-  assert(last !== undefined, 'No evidence archived after all four gates for ' + id)
-  const previous = path.join(dir, 'round_' + last)
-  const report = await json(path.join(previous, 'report.json'))
-  const storedFeedback = await json(path.join(previous, 'feedback.json')).catch(e => {
-    if (e.code !== 'ENOENT') throw e
-  })
-  let polish
-  if (storedFeedback !== undefined) {
-    const {polish: context} = await json(path.join(previous, 'review_index.json'))
-    const feedback = validateFeedback(storedFeedback)
-    const {baselineRound, runId} = context
-    assert(baselineRound === undefined || (Number.isSafeInteger(baselineRound) && baselineRound >= 0 && baselineRound < last),
-      'Invalid polish baseline round')
-    polish = {feedback, baselineRound, runId}
+async function readRun(id) {
+  const run = await optionalJson(manifestPath(id))
+  if (run) {
+    assert(run.milestone === id && /^[\w-]+$/.test(run.runId) && run.version === 1, 'Invalid run manifest for ' + id)
+    assert(run.evidenceDir === milestoneDir(id) && Number.isSafeInteger(run.round) && run.round >= 0,
+      'Invalid evidence directory or round in ' + manifestPath(id))
+    assert(['builder', 'gates', 'critic', 'repair'].includes(run.stage), 'Unknown stage in ' + manifestPath(id))
   }
-  const result = await review(id, report.requirements, last + 1, {previous, polish})
-  console.log(JSON.stringify(result, null, 2))
-  if (!result.ship || result.feedback?.some(item => item.status === 'unresolved')) process.exitCode = 1
+  return run
 }
-async function run(id, {fromGates = false, humanFeedback} = {}) {
-  const { maxGateRepairs, maxCriticRepairs, critic: {isolation} } = cfg
-  const maxRepairs = humanFeedback ? Math.min(cfg.polish.maxRepairs, maxGateRepairs + maxCriticRepairs) : maxGateRepairs + maxCriticRepairs
-  const maxTotalRounds = maxRepairs + 1
-  const plan = await checkContracts()
-  const frozen = new Map(await Promise.all(contracts.map(async name => [name, await read(name)])))
-  const dir = 'qa_shots/' + id
+
+async function checkpoint(run, fields) {
+  const next = {...run, ...fields, updatedAt: new Date().toISOString()}
+  await save(manifestPath(run.milestone), next)
+  Object.assign(run, next)
+}
+
+async function startRun(id, {stage = 'builder', feedback, archive = false, verified = null, requirements, baselineRound, autoRepair = true} = {}) {
+  const frozen = verified?.historical ? null : await contractFiles()
+  if (frozen) validateProjection(frozen[0][1], JSON.parse(frozen[1][1]), await json('public/models/manifest.json'))
+  const initial = await sourceSnapshot(root)
+  const dir = milestoneDir(id)
   const started = Date.now()
-  let polish
-  if (humanFeedback) {
-    await fs.mkdir(dir, {recursive: true})
-    const baselineRound = await latestRound(dir)
-    polish = {feedback: humanFeedback, baselineRound, runId: id + '-' + started}
+  if (archive) {
+    await fs.rename(dir, dir + '-before-' + started).catch(e => { if (e.code !== 'ENOENT') throw e })
   } else {
-    try { await fs.rename(dir, dir + '-before-' + started) }
-    catch (e) { if (e.code !== 'ENOENT') throw e }
-    await fs.mkdir(dir)
+    const previous = await readRun(id)
+    if (previous) await save(path.join(runFiles(previous), 'run.json'), previous)
   }
-  const firstRound = (polish?.baselineRound ?? -1) + 1
-  const mode = polish ? 'polish' : 'milestone'
-  const stats = { milestone: id, startedAt: new Date(started).toISOString(), fromGates, maxGateRepairs, maxCriticRepairs, maxTotalRounds, isolation, gateFailures: 0, gateRepairs: 0, criticRepairs: 0, repairRounds: 0, verdicts: [], ship: false }
-  const input = []
-  if (polish) {
-    const snapshot = JSON.stringify(humanFeedback, null, 2) + '\n'
-    const feedbackHash = createHash('sha256').update(snapshot).digest('hex')
-    Object.assign(stats, {action: 'polish', runId: polish.runId, baselineRound: polish.baselineRound, firstRound,
-      feedbackHash, maxPolishRepairs: cfg.polish.maxRepairs, idleTimeoutMs: cfg.polish.idleTimeoutMs, maxWallClockMs: cfg.polish.maxWallClockMs})
-    input.push('Human playtest feedback', snapshot)
-    if (polish.baselineRound !== undefined) input.push('Baseline review archive ' + dir + '/round_' + polish.baselineRound)
-    console.log(id, 'polish starts at round', firstRound)
+  await fs.mkdir(dir, {recursive: true})
+  const last = await latestRound(dir)
+  const round = (last ?? -1) + 1
+  const mode = feedback ? 'polish' : 'milestone'
+  const run = {
+    version: 1, runId: [id, mode, started, randomUUID().slice(0, 8)].join('-'),
+    milestone: id, mode, stage, round, firstRound: round, status: 'ready', outcome: null,
+    failureClass: null, lastError: null, budgetsUsed: {gate: 0, critic: 0, polish: 0}, stageRetries: 0, attempt: 0,
+    limits: {gate: cfg.maxGateRepairs, critic: cfg.maxCriticRepairs, polish: feedback ? cfg.polish.maxRepairs : null},
+    sourceDigest: verified ? verified.sourceDigest : initial.digest, buildDigest: verified?.buildDigest ?? null,
+    verified, evidenceDir: dir, lastReview: null, autoRepair, startedAt: new Date(started).toISOString()
   }
-  let feedback = ''
+  const inputs = {frozen, requirements, before: initial.files, feedback: feedback ?? null,
+    baselineRound: feedback ? baselineRound ?? last : undefined}
+  await fs.mkdir(runFiles(run), {recursive: true})
+  await save(path.join(runFiles(run), 'inputs.json'), inputs)
+  await checkpoint(run, {})
+  return {run, inputs}
+}
+
+async function readInputs(run) {
+  const inputs = await json(path.join(runFiles(run), 'inputs.json'))
+  if (inputs.frozen) assert.deepEqual(await contractFiles(), inputs.frozen, 'Frozen contracts changed since this run. Restore them or start a new run.')
+  if (inputs.feedback) validateFeedback(inputs.feedback)
+  assert(inputs.baselineRound === undefined || (Number.isSafeInteger(inputs.baselineRound) && inputs.baselineRound >= 0 && inputs.baselineRound < run.round),
+    'Invalid polish baseline round')
+  return inputs
+}
+
+function errorClass(error) {
+  for (let cause = error; cause; cause = cause.cause) {
+    if (cause.failureClass) return cause.failureClass
+    if (['idle_timeout', 'wall_clock_timeout'].includes(cause.termination?.reason)) return 'timeout'
+    if (cause.termination?.reason === 'network_fast_fail') return 'provider'
+    if (cause.termination?.reason === 'interrupted') return 'interrupted'
+  }
+  return 'execution'
+}
+
+const buildChecks = [['typecheck'], ['build'], ['check:arch']]
+
+async function runCheck(args) {
+  const label = 'npm run ' + args.join(' ')
+  console.log(label)
+  try { await execute({cmd: 'npm', args: ['run', ...args], stream: true, label, captureStdout: false}) }
+  catch (e) { throw Object.assign(Error(e.message, {cause: e}), {failureClass: interruptSignal ? 'interrupted' : 'gate'}) }
+}
+
+async function runGates(id, {outDir, build = true} = {}) {
+  const verify = ['verify', '--', id]
+  if (outDir) verify.push('--out-dir', outDir)
+  for (const args of build ? [...buildChecks, verify] : [verify]) await runCheck(args)
+}
+
+async function captureGateCheckpoint(run, requirements) {
+  const before = await sourceSnapshot(root)
+  await checkpoint(run, {sourceDigest: before.digest})
+  await runGates(run.milestone)
+  const after = await sourceSnapshot(root)
+  assert.equal(after.digest, before.digest, 'Source changed during gates. Run gates again for a consistent build.')
+  const {report, digest} = await evidenceSnapshot(run.evidenceDir, run.milestone)
+  assert.deepEqual(report.requirements, requirements, 'Verification requirements differ from the frozen contract')
+  return {
+    source: run.evidenceDir, sourceDigest: after.digest, buildDigest: report.buildDigest,
+    buildDirectory: report.buildDirectory ?? 'dist', evidenceDigest: digest
+  }
+}
+
+async function verifiedSource(run, {checkBuild = true} = {}) {
+  const verified = run.verified
+  assert(verified, 'No gate checkpoint. Run gates ' + run.milestone + ' first.')
+  if (checkBuild && !verified.historical) {
+    assert.equal((await sourceSnapshot(root)).digest, verified.sourceDigest, 'Source changed after gates. Run gates ' + run.milestone + ' again.')
+    const buildDir = path.resolve(root, verified.buildDirectory)
+    assert(buildDir.startsWith(root + path.sep), 'Build directory must be inside the repository')
+    const current = await treeDigest(buildDir).catch(e => { if (e.code !== 'ENOENT') throw e })
+    assert.equal(current, verified.buildDigest, 'Build changed after gates. Run gates ' + run.milestone + ' again.')
+  }
+  // A failed Critic may already have frozen this round. Keep using that archive.
+  const archive = roundDir(run.milestone, run.round)
+  const exists = await optionalJson(path.join(archive, 'report.json'))
+  const source = exists ? archive : verified.source
+  assert(source === run.evidenceDir || /^round_\d+$/.test(path.relative(run.evidenceDir, source)), 'Invalid gate evidence path')
+  const {digest, report} = await evidenceSnapshot(source, run.milestone)
+  assert.equal(digest, verified.evidenceDigest, 'Evidence changed after gates. Run gates ' + run.milestone + ' again.')
+  return {source, report, archived: Boolean(exists)}
+}
+
+async function storedPolish(dir) {
+  const feedback = await optionalJson(path.join(dir, 'feedback.json'))
+  if (!feedback) return {}
+  const {polish} = await json(path.join(dir, 'review_index.json'))
+  assert(polish.baselineRound === undefined || (Number.isSafeInteger(polish.baselineRound) && polish.baselineRound >= 0),
+    'Invalid archived polish baseline round')
+  return {feedback: validateFeedback(feedback), baselineRound: polish.baselineRound}
+}
+
+async function historicalEvidence(id, previous, matchLatest = false) {
+  const dir = milestoneDir(id)
+  const round = await latestRound(dir)
+  const recent = !matchLatest && previous?.verified ? (await verifiedSource(previous, {checkBuild: false})).source :
+    round === undefined ? null : roundDir(id, round)
+  assert(recent, 'No archived or checkpointed evidence for ' + id + '. Run gates first.')
+  const {report, digest} = await evidenceSnapshot(recent, id)
+  if (matchLatest) {
+    const latest = await evidenceSnapshot(dir, id)
+    assert.equal(latest.digest, digest, 'Latest report or screenshots differ from the archived evidence for ' + id)
+  }
+  // A rejudge represents the captured build even if the working source has since changed.
+  const matching = previous?.verified?.evidenceDigest === digest ? previous.verified : null
+  return {requirements: report.requirements, verified: {source: recent, sourceDigest: matching?.sourceDigest ?? null,
+    buildDigest: report.buildDigest, buildDirectory: report.buildDirectory ?? 'dist', evidenceDigest: digest, historical: true}}
+}
+
+function canRepair(run, kind) {
+  return run.budgetsUsed[kind] < run.limits[kind] &&
+    (run.limits.polish === null || run.budgetsUsed.polish < run.limits.polish)
+}
+
+async function beginRepair(run) {
+  const kind = run.failureClass === 'gate' ? 'gate' : 'critic'
+  assert(canRepair(run, kind), (run.limits.polish === null ? kind + ' repair' : 'Polish repair') + ' budget exhausted')
+  const budgetsUsed = {...run.budgetsUsed}
+  budgetsUsed[kind]++
+  if (run.mode === 'polish') budgetsUsed.polish++
+  await checkpoint(run, {stage: 'builder', status: 'ready', round: Math.max(run.round, await latestRound(run.evidenceDir) ?? -1) + 1,
+    stageRetries: 0, attempt: 0, budgetsUsed, verified: null, buildDigest: null})
+}
+
+async function handoffFor(run, inputs, requirements) {
+  const handoff = path.join(runFiles(run), 'handoff.json')
+  const previous = run.lastReview === null ? undefined : roundDir(run.milestone, run.lastReview)
+  const evidence = run.stage === 'critic' ? {directory: run.evidenceDir,
+    report: path.join(run.evidenceDir, 'report.json'), reviewIndex: path.join(run.evidenceDir, 'review_index.json')} :
+    {directory: run.evidenceDir, verified: run.verified?.source, previousReview: previous}
+  const lastError = ['provider', 'timeout', 'interrupted'].includes(run.failureClass) ? run.lastError?.split('\n')[0] : run.lastError
+  await save(handoff, {
+    task: {milestone: run.milestone, mode: run.mode, requirements, feedback: inputs.feedback, baselineRound: inputs.baselineRound},
+    runId: run.runId, stage: run.stage, round: run.round, attempt: run.attempt,
+    lastError, failureClass: run.failureClass,
+    evidence
+  })
+  return handoff
+}
+
+async function evaluate(run, inputs, requirements, handoff, printVerdict) {
+  const id = run.milestone
+  const {source, archived} = await verifiedSource(run)
+  // After a crash following the atomic verdict write, adopt the completed judgment.
+  const saved = await optionalJson(verdictPath(id, run.round))
+  const polish = inputs.feedback && {feedback: inputs.feedback, baselineRound: inputs.baselineRound, runId: run.runId}
+  const result = saved ?? await review(id, requirements, run.round, {
+    source, polish, reuseArchive: archived, handoff, checkpoint: run.verified, runId: run.runId
+  })
+  if (printVerdict) console.log(JSON.stringify(result, null, 2))
+  const unresolved = result.feedback?.filter(item => item.status === 'unresolved') ?? []
+  const failure = result.ship ? unresolved.length ? 'unresolved_feedback' : null : 'critic'
+  const verified = {...run.verified, source: roundDir(id, run.round)}
+  await checkpoint(run, {lastReview: run.round, verified, buildDigest: verified.buildDigest})
+  if (failure) {
+    const findings = {blockers: Object.groupBy(result.blockers, item => item.owner_dir), feedback: unresolved}
+    throw Object.assign(Error(JSON.stringify(findings)), {failureClass: failure})
+  }
+  const outcome = result.feedback?.some(item => item.status === 'needs_playtest') ? 'needs_playtest' : 'ready_for_approval'
+  await checkpoint(run, {status: 'complete', stageRetries: 0, outcome, failureClass: null, lastError: null})
+  return result
+}
+
+async function advanceRun(run, inputs, {stopAfter, repairs = run.autoRepair} = {}) {
+  const id = run.milestone
+  const requirements = run.verified?.historical ? inputs.requirements : validateProjection(inputs.frozen[0][1],
+    JSON.parse(inputs.frozen[1][1]), await json('public/models/manifest.json')).milestones[id].requirements
+  const started = Date.now()
+  const frozen = new Map(inputs.frozen)
+  let gateFailures = 0
+  let error
+  const reviews = []
   try {
-    for (let attempt = 0; attempt < maxTotalRounds; attempt++) {
-      const round = firstRound + attempt
-      stats.repairRounds = attempt
-      if (fromGates && attempt === 0) {
-        console.log(id, 'round', round, '(--from-gates: skipping builder, running gates)')
-      } else {
-        console.log(id, 'builder round', round)
-        const options = polish && {mode, runId: polish.runId, milestone: id, round}
-        const instructions = ['Mode: ' + mode, await prompt('builder'), id, ...input, feedback].join('\n')
-        await buildMilestone(instructions, frozen, options)
+    while (true) {
+      if (interruptSignal) throw Object.assign(Error('Runner interrupted by ' + interruptSignal), {failureClass: 'interrupted'})
+      if (run.stage === 'repair') {
+        await beginRepair(run)
+        continue
       }
-      feedback = ''
-      for (const args of [['typecheck'], ['build'], ['check:arch'], ['verify', '--', id]]) {
-        console.log('npm run', ...args)
-        try { await execute({cmd: 'npm', args: ['run', ...args], stream: true, label: 'npm run ' + args.join(' '), captureStdout: false}) }
-        catch (e) { stats.gateFailures++; feedback = 'npm run ' + args.join(' ') + '\n' + e.message; break }
-      }
-      const failedGate = Boolean(feedback)
-      if (!failedGate) {
-        console.log(id, 'critic round', round)
-        const result = await review(id, plan.milestones[id].requirements, round, {polish})
-        stats.verdicts.push({ round, buildDigest: (await json(dir + '/round_' + round + '/report.json')).buildDigest, ...result })
-        const unresolved = result.feedback?.filter(item => item.status === 'unresolved') ?? []
-        if (result.ship && !unresolved.length) {
-          stats.ship = true
-          if (polish) {
-            stats.outcome = result.feedback.some(item => item.status === 'needs_playtest') ? 'needs_playtest' : 'ready_for_approval'
-            console.log(id, 'polish', stats.outcome)
-          }
+      const stage = run.stage
+      await checkpoint(run, {status: 'running', outcome: null, attempt: run.attempt + 1, runnerOwner})
+      console.log(id, stage, 'round', run.round, 'attempt', run.attempt)
+      try {
+        const handoff = await handoffFor(run, inputs, requirements)
+        if (stage === 'builder') {
+          const instructions = ['Mode: ' + run.mode, await prompt('builder'), id,
+            'Read the current task and any repair findings in ' + handoff].join('\n')
+          await buildMilestone(instructions, frozen, {mode: run.mode, runId: run.runId, milestone: id, round: run.round})
+          const {digest} = await sourceSnapshot(root)
+          await checkpoint(run, {stage: 'gates', status: 'ready', sourceDigest: digest,
+            verified: null, buildDigest: null, stageRetries: 0, attempt: 0, failureClass: null, lastError: null})
+        } else if (stage === 'gates') {
+          const verified = await captureGateCheckpoint(run, requirements)
+          assert.deepEqual(await contractFiles(), inputs.frozen, 'Frozen contracts changed during gates')
+          await checkpoint(run, {stage: 'critic', status: 'ready', sourceDigest: verified.sourceDigest,
+            verified, buildDigest: verified.buildDigest, stageRetries: 0, attempt: 0, failureClass: null, lastError: null})
+        } else {
+          const result = await evaluate(run, inputs, requirements, handoff, stopAfter === 'critic')
+          reviews.push({round: run.round, buildDigest: run.buildDigest, ...result})
+          console.log(id, run.mode, run.outcome)
           return
         }
-        const blockers = Object.groupBy(result.blockers, b => b.owner_dir)
-        feedback = JSON.stringify(polish ? {blockers, feedback: unresolved} : blockers)
+        if (stage === stopAfter) return
+      } catch (e) {
+        const failureClass = errorClass(e)
+        if (failureClass === 'gate') gateFailures++
+        const current = stage === 'builder' ? await sourceSnapshot(root) : null
+        await checkpoint(run, {status: 'failed', failureClass, lastError: e.message, outcome: 'blocked',
+          ...(current && {sourceDigest: current.digest})})
+        if (['provider', 'timeout'].includes(failureClass) && stage !== 'gates' && run.stageRetries < cfg.maxRoleRetries && !interruptSignal) {
+          console.error(id, 'retrying', stage, 'in a fresh process after', failureClass)
+          await checkpoint(run, {status: 'ready', stageRetries: run.stageRetries + 1})
+          continue
+        }
+        const kind = failureClass === 'gate' ? 'gate' : ['critic', 'unresolved_feedback'].includes(failureClass) ? 'critic' : null
+        if (kind === 'critic') reviews.push({round: run.round, buildDigest: run.buildDigest, ...await json(verdictPath(id, run.round))})
+        if (repairs && kind && canRepair(run, kind)) {
+          console.error(id, 'routing', failureClass, 'to builder repair')
+          await checkpoint(run, {stage: 'repair', status: 'ready'})
+          continue
+        }
+        if (repairs && kind) throw Error((run.mode === 'polish' ? 'Polish' : kind) + ' repair budget exhausted\n' + e.message, {cause: e})
+        throw e
       }
-      const repairKey = failedGate ? 'gateRepairs' : 'criticRepairs'
-      const repairLimit = failedGate ? maxGateRepairs : maxCriticRepairs
-      if (stats[repairKey] >= repairLimit) throw Error((failedGate ? 'Gate' : 'Critic') + ' repair budget exhausted\n' + feedback)
-      if (polish && attempt >= maxRepairs) throw Error('Polish repair budget exhausted\n' + feedback)
-      stats[repairKey]++
-      console.error(feedback)
     }
-    throw Error('Max total rounds exhausted (' + maxTotalRounds + ')')
   } catch (e) {
-    stats.error = e.message
-    if (polish) stats.outcome = 'blocked'
+    error = e.message
+    if (run.status !== 'failed') await checkpoint(run, {status: 'failed', outcome: 'blocked', failureClass: errorClass(e), lastError: error})
     throw e
   } finally {
-    stats.elapsedMs = Date.now() - started
-    await appendTelemetry(stats)
+    const {gate, critic} = run.budgetsUsed
+    try {
+      await appendTelemetry({action: run.mode === 'polish' ? 'polish' : 'run', milestone: id, runId: run.runId,
+        startedAt: run.startedAt, stage: run.stage, round: run.round, firstRound: run.firstRound,
+        maxGateRepairs: run.limits.gate, maxCriticRepairs: run.limits.critic, maxPolishRepairs: run.limits.polish,
+        maxTotalRounds: 1 + Math.min(run.limits.gate + run.limits.critic, run.limits.polish ?? Infinity),
+        isolation: cfg.critic.isolation, repairRounds: gate + critic, gateRepairs: gate, criticRepairs: critic,
+        gateFailures, verdicts: reviews, ship: run.status === 'complete', outcome: run.outcome,
+        baselineRound: inputs.baselineRound, feedbackHash: inputs.feedback && sha256(JSON.stringify(inputs.feedback, null, 2) + '\n'),
+        ...(run.mode === 'polish' && {idleTimeoutMs: cfg.polish.idleTimeoutMs, maxWallClockMs: cfg.polish.maxWallClockMs}),
+        failureClass: run.failureClass, elapsedMs: Date.now() - started, error})
+    } catch (e) { console.error('Could not write qa_shots/telemetry.json: ' + e.message) }
   }
 }
+
+async function rejudge(id, suppliedFeedback, matchLatest = false) {
+  const previous = await readRun(id)
+  const {verified, requirements} = await historicalEvidence(id, previous, matchLatest)
+  const archived = await storedPolish(verified.source)
+  const previousInputs = previous?.verified?.evidenceDigest === verified.evidenceDigest ?
+    await json(path.join(runFiles(previous), 'inputs.json')) : null
+  const feedback = suppliedFeedback ?? archived.feedback ?? previousInputs?.feedback
+  const baselineRound = archived.baselineRound ?? previousInputs?.baselineRound
+  const {run, inputs} = await startRun(id, {stage: 'critic', feedback, baselineRound, verified, requirements, autoRepair: false})
+  await advanceRun(run, inputs, {stopAfter: 'critic'})
+}
+
+async function runStage(id, stage, requireRun = false) {
+  let run = await readRun(id)
+  assert(run || !requireRun, 'No saved run for ' + id)
+  if (!run && stage === 'critic') return rejudge(id)
+  let inputs
+  if (!run) ({run, inputs} = await startRun(id, {stage}))
+  else {
+    inputs = await readInputs(run)
+    const next = (await latestRound(run.evidenceDir) ?? -1) + 1
+    let round = run.round
+    let verified = run.verified
+    if (stage === 'critic') {
+      const {source} = await verifiedSource(run)
+      verified = {...verified, source}
+      if (await optionalJson(verdictPath(id, round))) round = Math.max(next, round + 1)
+    } else {
+      if (!inputs.frozen) {
+        inputs.frozen = await contractFiles()
+        await save(path.join(runFiles(run), 'inputs.json'), inputs)
+      }
+      round = Math.max(round, next)
+      verified = null
+    }
+    await checkpoint(run, {stage, round, verified, buildDigest: verified?.buildDigest ?? null, status: 'ready',
+      outcome: null, stageRetries: 0, attempt: stage === run.stage && round === run.round ? run.attempt : 0})
+  }
+  await advanceRun(run, inputs, {stopAfter: stage, repairs: false})
+}
+
+async function resumeRun(id) {
+  const run = await readRun(id)
+  assert(run, 'No saved run for ' + id)
+  if (run.status === 'complete') {
+    console.log(JSON.stringify(runSummary(run), null, 2))
+    return
+  }
+  const inputs = await readInputs(run)
+  if (run.stage === 'critic' && run.status === 'failed' && ['critic', 'unresolved_feedback'].includes(run.failureClass)) {
+    if (run.autoRepair && canRepair(run, 'critic')) await checkpoint(run, {stage: 'repair', status: 'ready'})
+    else throw Error('Critic verdict is blocked. Use retry ' + id + ' --from critic to rejudge or build ' + id + ' for a manual repair.')
+  }
+  await advanceRun(run, inputs)
+}
+
+async function regression(id) {
+  const frozen = await contractFiles()
+  await checkContracts()
+  const directory = path.join(milestoneDir(id), 'regression', Date.now() + '-' + randomUUID().slice(0, 8))
+  await fs.mkdir(directory, {recursive: true})
+  const before = await sourceSnapshot(root)
+  const result = {milestone: id, sourceDigest: before.digest, passed: false, replays: []}
+  try {
+    for (const args of buildChecks) await runCheck(args)
+    for (const stage of milestones.slice(0, milestones.indexOf(id) + 1)) {
+      const outDir = path.join(directory, stage)
+      result.replays.push({milestone: stage, report: path.join(outDir, 'report.json'), passed: false})
+      await runGates(stage, {outDir, build: false})
+      const {report} = await evidenceSnapshot(outDir, stage)
+      Object.assign(result.replays.at(-1), {passed: true, buildDigest: report.buildDigest})
+    }
+    assert.equal((await sourceSnapshot(root)).digest, before.digest, 'Source changed during regression')
+    assert.deepEqual(await contractFiles(), frozen, 'Frozen contracts changed during regression')
+    assert(result.replays.every(replay => replay.buildDigest === result.replays[0].buildDigest), 'Build changed during regression')
+    result.passed = true
+  } catch (e) { result.error = e.message; throw e }
+  finally {
+    const file = path.join(directory, 'report.json')
+    await save(file, result)
+    console.log('Regression report ' + file)
+  }
+}
+
+function runSummary(run, lock) {
+  const {runId, milestone, mode, stage, round, attempt, status, failureClass, outcome, budgetsUsed, sourceDigest,
+    buildDigest, evidenceDir, updatedAt, lastError} = run
+  const interrupted = status === 'running' && !(lock?.active && lock.owner?.token === run.runnerOwner)
+  return {runId, milestone, mode, stage, round, attempt, status: interrupted ? 'interrupted' : status,
+    failureClass: interrupted ? 'interrupted' : failureClass, outcome, budgetsUsed, sourceDigest,
+    buildDigest, evidenceDir, updatedAt, lastError, historicalEvidence: run.verified?.historical === true}
+}
+
+async function runStatus() {
+  const [runs, lock] = await Promise.all([Promise.all(milestones.map(readRun)), runnerLockStatus('qa_shots')])
+  console.log(JSON.stringify({activeRunner: lock?.active === true ? lock.owner.pid : null,
+    runs: runs.filter(Boolean).map(run => runSummary(run, lock))}, null, 2))
+}
+
+async function reportRun(id) {
+  const run = await readRun(id)
+  const round = run ? run.lastReview : await latestRound(milestoneDir(id)) ?? null
+  const dir = run ? run.verified?.source ?? milestoneDir(id) : round === null ? milestoneDir(id) : roundDir(id, round)
+  const report = await optionalJson(path.join(dir, 'report.json'))
+  const judgement = round === null ? null : await optionalJson(verdictPath(id, round))
+  const reviewedReport = judgement && await optionalJson(path.join(roundDir(id, round), 'report.json'))
+  const inputs = run && await json(path.join(runFiles(run), 'inputs.json'))
+  const current = run && await sourceSnapshot(root)
+  const changes = run ? [...new Set([...Object.keys(inputs.before), ...Object.keys(current.files)])].sort()
+    .filter(file => inputs.before[file] !== current.files[file])
+    .map(file => ({file, kind: !inputs.before[file] ? 'added' : !current.files[file] ? 'removed' : 'modified'})) : []
+  const feedback = judgement?.feedback ?? []
+  const pendingFeedback = (inputs?.feedback?.items ?? []).filter(note => !feedback.some(item => item.id === note.id))
+  const blockers = judgement?.blockers ?? []
+  const checklist = [...blockers.map(item => ({id: item.requirement_id, check: item.fix_goal})),
+    ...feedback.filter(item => item.status !== 'resolved').map(item => ({id: item.id, check: item.detail,
+      repro: inputs?.feedback?.items.find(note => note.id === item.id)?.repro})),
+    ...pendingFeedback.map(note => ({id: note.id, check: note.expected, repro: note.repro}))]
+  if (report?.objective) checklist.unshift({check: report.objective, controls: [...new Set((report.inputs ?? []).map(input => input.down).filter(Boolean))]})
+  const screenshots = (report?.shots ?? []).filter(name => /^[\w-]+\.png$/.test(name)).map(name => path.join(dir, name))
+  const lock = await runnerLockStatus('qa_shots')
+  console.log(JSON.stringify({milestone: id, run: run ? runSummary(run, lock) : null, reviewRound: round,
+    scores: judgement?.scores ?? null, blockers, feedback, pendingFeedback, screenshots,
+    evidenceBuildDigest: report?.buildDigest, reviewedBuildDigest: reviewedReport?.buildDigest,
+    currentSourceDigest: current?.digest, changes, playtestChecklist: checklist}, null, 2))
+}
+
 async function dryRun() {
   console.log('Role timeouts (ms)', JSON.stringify(Object.fromEntries(timeouts.map(([name]) => [name, cfg[name]]))))
   console.log('Polish limits', JSON.stringify(cfg.polish))
@@ -504,6 +827,8 @@ async function dryRun() {
       {id: 'FB-01', note: 'Make the marker visible.', expected: 'A marker is visible in the frame.', evidence: {shots: ['sample.png']}},
       {id: 'FB-02', note: 'The action feels abrupt.', expected: 'The transition feels smooth.'}
     ]})
+    const handoff = 'qa_shots/M1/handoff-input.json'
+    await save(path.join(fixture, handoff), {stage: 'critic', round: 1, lastError: 'Critic provider returned HTTP 400'})
     assert.throws(() => validateFeedback({items: [feedback.items[0], feedback.items[0]]}), /Duplicate feedback ID/)
     await withEvidence(fixture, 'M1', async (cwd, images, indexFile) => {
       const index = await json(path.join(cwd, indexFile))
@@ -514,6 +839,7 @@ async function dryRun() {
       assert.deepEqual(index.polish.baseline.shots, ['baseline/sample.png'])
       assert.deepEqual(index.polish.evidence, ['qa_shots/M1/sample.png', 'assertion:2'])
       assert.deepEqual(await json(path.join(cwd, index.polish.feedbackFile)), feedback)
+      assert.equal((await json(path.join(cwd, index.handoff))).lastError, 'Critic provider returned HTTP 400')
       assert.deepEqual(images, [...index.shots, ...index.referenceImages, ...index.polish.baseline.shots])
       for (const file of index.referenceImages) {
         assert(index.files.includes(file), 'Reference missing from evidence inventory: ' + file)
@@ -535,7 +861,7 @@ async function dryRun() {
       ]}
       const output = 'Review complete\n```json\n' + JSON.stringify(result) + '\n```\n'
       for (const mode of ['tmpdir', 'bwrap']) {
-        let checks = 'repo=$1; shift; for image do test -r "$image"; done; test -r qa_shots/M1/feedback.json && test -r baseline/report.json && test -r docs/GAME_BRIEF.md && test ! -e src'
+        let checks = 'repo=$1; shift; for image do test -r "$image"; done; test -r qa_shots/M1/feedback.json && test -r baseline/report.json && test -r docs/GAME_BRIEF.md && test -r handoff.json && test ! -e src'
         if (mode === 'bwrap') checks += ' && test ! -e "$repo" && test ! -e /proc/1/root"$repo"'
         const probe = await isolated('sh', ['-ec', checks + ' && cat', 'probe', root, ...images], cwd, mode)
         let raw
@@ -552,7 +878,7 @@ async function dryRun() {
       assert.deepEqual(verdict('Response: ' + JSON.stringify(sample) + ' (end)', {}), sample)
       assert.throws(() => verdict('{"ship": true}', {}))
       assert.throws(() => verdict(JSON.stringify({...result, feedback: result.feedback.slice(1)}), {}, criteria), /Missing feedback results/)
-    }, root, {feedback, baselineRound: 0, runId: 'dry-run'})
+    }, root, {feedback, baselineRound: 0, runId: 'dry-run'}, {handoff})
   } finally { await fs.rm(fixture, {recursive: true, force: true}) }
   assert.deepEqual(parseCommand(['run', 'M1']), {action: 'run', id: 'M1', fromGates: false})
   assert.deepEqual(parseCommand(['run', 'M2', '--from-gates']), {action: 'run', id: 'M2', fromGates: true})
@@ -562,6 +888,9 @@ async function dryRun() {
   assert.throws(() => parseCommand(['review', 'M1', '--from-gates']))
   assert.deepEqual(parseCommand(['review', 'M1']), {action: 'review', id: 'M1'})
   assert.deepEqual(parseCommand(['polish', 'M4', 'feedback.json']), {action: 'polish', id: 'M4', feedbackFile: 'feedback.json'})
+  assert.deepEqual(parseCommand(['polish', 'M4', 'feedback.json', '--rejudge']),
+    {action: 'polish', id: 'M4', feedbackFile: 'feedback.json', rejudge: true})
+  assert.deepEqual(parseCommand(['retry', 'M4', '--from', 'critic']), {action: 'retry', id: 'M4', stage: 'critic'})
   assert.throws(() => parseCommand(['polish', 'M1']))
   assert.throws(() => parseCommand(['polish', 'M5', 'feedback.json']))
   assert.deepEqual(parseCommand(['doctor', 'critic']), {action: 'doctor', id: 'critic'})
@@ -598,10 +927,17 @@ function parseCommand(argv) {
   if (action === 'init' && !rest.length) return {action}
   if (action === '--dry-run' && !rest.length) return {action}
   if (action === 'project' && !rest.length) return {action}
+  if (action === 'status' && !rest.length) return {action}
   if (action === 'doctor' && rest.length === 1 && rest[0] === 'critic') return {action, id: 'critic'}
-  if (action === 'review' && rest.length === 1 && milestones.includes(rest[0])) return {action, id: rest[0]}
-  if (action === 'polish' && rest.length === 2 && milestones.includes(rest[0]) && rest[1] && !rest[1].startsWith('-')) {
-    return {action, id: rest[0], feedbackFile: rest[1]}
+  if (['review', 'report', 'resume', 'build', 'gates', 'critic', 'regression'].includes(action) &&
+      rest.length === 1 && milestones.includes(rest[0])) return {action, id: rest[0]}
+  if (action === 'retry' && rest.length === 3 && milestones.includes(rest[0]) && rest[1] === '--from' &&
+      ['builder', 'gates', 'critic'].includes(rest[2])) return {action, id: rest[0], stage: rest[2]}
+  if (action === 'polish' && [2, 3].includes(rest.length) && milestones.includes(rest[0]) && rest[1] && !rest[1].startsWith('-')) {
+    const flag = rest[2]
+    assert(flag === undefined || ['--from-gates', '--rejudge'].includes(flag), usage)
+    return {action, id: rest[0], feedbackFile: rest[1],
+      ...(flag === '--from-gates' && {fromGates: true}), ...(flag === '--rejudge' && {rejudge: true})}
   }
   if (action === 'run') {
     let fromGates = false
@@ -627,19 +963,44 @@ async function main() {
   if (action === 'detect') return console.log(JSON.stringify(await detect()))
   if (action === 'configure') return configure(parsed.rest)
   if (action === 'init') return initConfig()
-  cfg = await loadConfig(action)
+  if (action === 'status') return runStatus()
+  if (action === 'report') return reportRun(id)
+  const localOnly = ['gates', 'regression'].includes(action) || (action === 'retry' && parsed.stage === 'gates')
+  cfg = await loadConfig(action, localOnly)
   if (action === '--dry-run') return dryRun()
   await fs.mkdir('qa_shots', {recursive: true})
-  const lock = 'qa_shots/.runner-lock'
-  await fs.mkdir(lock)
+  const lock = await acquireRunnerLock('qa_shots')
+  runnerOwner = lock.token
+  const signals = ['SIGINT', 'SIGTERM'].map(signal => [signal, () => {
+    interruptSignal ??= signal
+    cancelExecution?.('interrupted', 'Runner interrupted by ' + signal)
+  }])
+  for (const [signal, handler] of signals) process.on(signal, handler)
   try {
     if (action === 'project') await project()
-    else if (action === 'review') await reviewOnly(id)
+    else if (action === 'review') await rejudge(id, undefined, true)
     else if (action === 'doctor') await doctor(executeCritic)
-    else if (action === 'polish') await run(id, {humanFeedback: validateFeedback(await json(parsed.feedbackFile))})
-    else await run(id, {fromGates: parsed.fromGates})
+    else if (action === 'resume') await resumeRun(id)
+    else if (action === 'retry') await runStage(id, parsed.stage, true)
+    else if (action === 'regression') await regression(id)
+    else if (['build', 'gates', 'critic'].includes(action)) await runStage(id, action === 'build' ? 'builder' : action)
+    else {
+      const feedback = action === 'polish' ? validateFeedback(await json(parsed.feedbackFile)) : undefined
+      if (parsed.rejudge) await rejudge(id, feedback)
+      else {
+        const stage = parsed.fromGates ? 'gates' : 'builder'
+        const {run, inputs} = await startRun(id, {stage, feedback, archive: action === 'run', autoRepair: !(feedback && parsed.fromGates)})
+        if (parsed.fromGates) console.log(id, 'round', run.round, '(--from-gates: skipping builder, running gates)')
+        await advanceRun(run, inputs)
+      }
+    }
+  } finally {
+    try { await lock.release() } finally {
+      runnerOwner = undefined
+      for (const [signal, handler] of signals) process.off(signal, handler)
+    }
   }
-  finally { await fs.rmdir(lock) }
 }
 
 try { await main() } catch (e) { console.error(e.message); process.exitCode = 1 }
+if (interruptSignal) process.exitCode = interruptSignal === 'SIGINT' ? 130 : 143

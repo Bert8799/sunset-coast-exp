@@ -1,30 +1,20 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { createServer, preview } from 'vite'
 import { chromium } from 'playwright'
 import { milestones, validatePlan } from './playtest.mjs'
+import { treeDigest, writeJson } from './artifacts.mjs'
 
-async function buildDigest(directory) {
-  const hash = createHash('sha256')
-  for (const name of (await fs.readdir(directory, {recursive: true})).sort()) {
-    const file = path.join(directory, name)
-    if ((await fs.stat(file)).isFile()) {
-      const contentHash = createHash('sha256').update(await fs.readFile(file)).digest()
-      hash.update(name).update('\0').update(contentHash)
-    }
-  }
-  return hash.digest('hex')
-}
-
-const id = process.argv[2]
+const [id, ...options] = process.argv.slice(2)
 const smoke = id === 'dryrun'
 assert(smoke || milestones.includes(id), 'Expected dryrun or M1..M4')
+assert(!options.length || (options.length === 2 && options[0] === '--out-dir' && options[1]),
+  'Usage: verify <dryrun|M1..M4> [--out-dir <directory>]')
 const stage = smoke ? { objective: 'Browser smoke test', steps: [] } :
   validatePlan(JSON.parse(await fs.readFile('contracts/playtest.json'))).milestones[id]
-const dir = 'qa_shots/' + id
+const dir = options[1] ?? 'qa_shots/' + id
 await fs.mkdir(dir, { recursive: true })
 const report = { milestone: id, objective: stage.objective, requirements: stage.requirements ?? {}, inputs: [], snapshots: [], captures: [], shots: [], errors: [], passed: false }
 let browser, server
@@ -35,7 +25,9 @@ try {
     await server.listen()
   } else {
     server = await preview({ preview: bind })
-    report.buildDigest = await buildDigest(path.resolve(server.config.root, server.config.build.outDir))
+    const directory = path.resolve(server.config.root, server.config.build.outDir)
+    report.buildDirectory = path.relative(process.cwd(), directory)
+    report.buildDigest = await treeDigest(directory)
   }
   browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
   const page = await browser.newPage()
@@ -102,8 +94,9 @@ try {
   report.errors.push(e.message)
   throw e
 } finally {
-  await fs.writeFile(dir + '/report.json', JSON.stringify(report, null, 2))
-  await browser?.close()
-  await server?.close()
+  try { await writeJson(path.join(dir, 'report.json'), report) }
+  finally {
+    try { await browser?.close() } finally { await server?.close() }
+  }
 }
 console.log(dir + '/report.json OK')

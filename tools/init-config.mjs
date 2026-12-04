@@ -10,7 +10,11 @@ import { createInterface } from 'node:readline/promises'
 
 const presets = ['codex', 'agy', 'opencode', 'dsh']
 const roles = ['projector', 'builder', 'critic']
-export const budgets = [['maxGateRepairs', 'max-gate-repairs', 2, 5], ['maxCriticRepairs', 'max-critic-repairs', 1, 3]]
+export const budgets = [
+  ['maxGateRepairs', 'max-gate-repairs', 2, 5],
+  ['maxCriticRepairs', 'max-critic-repairs', 1, 3],
+  ['maxRoleRetries', 'max-role-retries', 1, 3]
+]
 // Node timers coerce delays above this limit to 1 ms.
 const maxTimerDelayMs = 2_147_483_647
 export const timeouts = [

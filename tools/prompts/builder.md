@@ -32,6 +32,8 @@ Read `docs/GAME_BRIEF.md`, `contracts/DESIGN_CONTRACT.md`, and the active milest
 ## Verification and evidence discipline
 
 - Pass `npm run typecheck`, `npm run build`, and `npm run check:arch`. Leave milestone browser verification and its evidence to the runner.
+- Finish with all self-check servers, watchers, and other background jobs stopped. Bound self-check server invocations with a timeout or explicitly shut them down and wait for exit.
+- On a retry, use the task, error, and evidence paths in the supplied handoff file. Inspect the current source before editing because the previous attempt may have left useful changes.
 - Use native direct image viewing first for screenshots, reference images, and visual assets. Do not use Python, PIL, ImageMagick, or shell scripts to inspect images.
 
 ## Repair against the evidence

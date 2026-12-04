@@ -5,6 +5,7 @@
   "maxProjectRepairs": 2,
   "maxGateRepairs": 2,
   "maxCriticRepairs": 1,
+  "maxRoleRetries": 1,
   "idleTimeoutMs": 600000,
   "maxWallClockMs": 2700000,
   "polish": { "idleTimeoutMs": 300000, "maxWallClockMs": 1350000, "maxRepairs": 1 }

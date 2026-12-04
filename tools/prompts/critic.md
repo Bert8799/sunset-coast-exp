@@ -2,6 +2,8 @@
 
 Start with `review_index.json` and use its file list as the evidence inventory. Read the brief and any listed art specification. The `shots` array names rendered game screenshots. The `referenceImages` array names ground-truth visual references. Inspect the attachments with native vision first. If the harness accepts paths only, open the listed images with its native viewer. Do not invoke Python, PIL, ImageMagick, or external shell scripts to inspect, crop, or diff images. Stay inside the evidence directory, including in tmpdir mode. Read each active requirement alongside its source intent in the brief. For M4 also check the brief for omissions.
 
+When supplied, read `handoff.json` for the current task and the previous attempt's error. Judge the recorded evidence for this round.
+
 ## Photo-grounded visual comparison
 
 When `referenceImages` contains photos, compare the relevant renders side by side with the real references. Call out specific differences in material texture, silhouettes, lighting and contact shadows, depth, and environmental detail that undermine the brief's intended look. Check for flat untextured slabs, placeholder boxes, harsh plastic shading, missing structural detail, and barren voids. Cite the reference and rendered filenames and name the visible defect. Base visual scores on those comparisons and the brief's intended style.
