@@ -65,7 +65,8 @@ export async function withEvidence(root, milestone, review, docsRoot = root, pol
     for (const capture of report.captures) {
       for (const id of capture.requirements) requirements[id].shots.push(capture.file)
     }
-    const index = {milestone, files, shots, referenceImages, requirements}
+    const sharedRequirements = (report.sharedRequirements ?? []).filter(id => Object.hasOwn(requirements, id))
+    const index = {milestone, files, shots, referenceImages, requirements, sharedRequirements}
     if (handoff) {
       index.handoff = 'handoff.json'
       await copy(handoff, {target: index.handoff})

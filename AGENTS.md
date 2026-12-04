@@ -21,5 +21,5 @@ This repository contains one 3D game, its shared assets, and a local production 
 ## Shared workflow rules
 
 - The Projector publishes the contracts. The Builder owns game source. Verification records evidence from the production simulation, and the Critic reviews the isolated evidence.
-- Keep published acceptance criteria frozen during milestone work and polish. Ground findings in actual captures and observed state. Preserve the evidence and route repairs to the owning role.
+- During polish, the Projector updates acceptance criteria for feedback marked `updateContract`. The Builder, verifier, and Critic then use the same published criteria. Ground findings in actual captures and observed state. Preserve the evidence and route repairs to the owning role.
 - Use the current report, verdict, and log when reporting or resuming work. Follow the orchestrator skill for the human checkpoint before advancing.

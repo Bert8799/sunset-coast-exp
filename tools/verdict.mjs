@@ -18,11 +18,13 @@ export function validateFeedback(feedback) {
   for (const item of feedback.items) {
     assert(isRecord(item) && typeof item.id === 'string' && /^FB-(?:0[1-9]|[1-9]\d+)$/.test(item.id),
       'Expected feedback IDs such as FB-01')
-    const {id, note, expected, repro, evidence} = item
+    const {id, note, expected, repro, evidence, updateContract} = item
     assert(!ids.has(id), 'Duplicate feedback ID: ' + id)
     ids.add(id)
-    assert(Object.keys(item).every(key => ['id', 'note', 'expected', 'repro', 'evidence'].includes(key)), id + ': unexpected feedback field')
+    assert(Object.keys(item).every(key => ['id', 'note', 'expected', 'repro', 'evidence', 'updateContract'].includes(key)),
+      id + ': unexpected feedback field')
     assert(hasText(note) && hasText(expected), id + ': note and expected are required')
+    assert(updateContract === undefined || typeof updateContract === 'boolean', id + ': updateContract must be a boolean')
     assert(repro === undefined || hasText(repro), id + ': repro must be nonempty text')
     if (evidence === undefined) continue
     assert(isRecord(evidence) && Object.keys(evidence).every(key => ['shots', 'assertionSteps'].includes(key)),

@@ -62,6 +62,12 @@ export function validatePlan(plan) {
   return plan
 }
 
+export function sharedRequirementIds(plan, id) {
+  const otherMilestones = Object.entries(plan.milestones).filter(([milestone]) => milestone !== id)
+  return Object.keys(plan.milestones[id].requirements).filter(requirement =>
+    otherMilestones.some(([, milestone]) => Object.hasOwn(milestone.requirements, requirement)))
+}
+
 // Validate the same bindings during projection and before production.
 export function validateProjection(design, plan, manifest) {
   validatePlan(plan)

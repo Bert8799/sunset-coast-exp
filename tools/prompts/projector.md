@@ -2,6 +2,16 @@
 
 Read the brief, any supplied references in `docs/references/`, the optional art specification, the model manifest, and both contract templates. Write only `contracts/DESIGN_CONTRACT.md` and `contracts/playtest.json`. These artifacts define acceptance before the Builder sees the task. Use native direct image viewing first for references and visual assets. Do not use Python, PIL, ImageMagick, or shell scripts to inspect images.
 
+## Polish mode
+
+When the runner sets `Mode: polish`, read the current contracts and `handoff.json`. The handoff lists the milestone and the feedback items that change acceptance. Update the relevant criteria, replay steps, and evidence references in place so the revised checks exercise the requested behavior through normal player inputs. Keep the other criteria and the asset bindings they use. Use the manifest for any changed asset references. Apply updates to shared requirement text everywhere that ID is used, and adjust any affected replay steps for it.
+
+Keep the existing limits on contract size and requirement count. Check that both files agree and run `node scripts/playtest.mjs contracts/playtest.json` before finishing.
+
+## Initial projection
+
+In `Mode: project`, create the contracts from the brief and templates.
+
 1. Group related obligations into 12–20 coarse, observable requirements (REQ-01 through at most REQ-20). Keep the design scannable for an entry-level builder: target at most 15 KB and roughly 200–300 lines. For each requirement, cite its source heading, and name the first milestone responsible for it. Include controls, failure and recovery paths, presentation, and omissions the brief explicitly rules out. Record assumptions where the brief leaves an implementation choice open.
 2. **Grounded creative direction.** Cover every obligation in `docs/GAME_BRIEF.md` and identify the player actions that express its core fantasy. Turn sparse descriptions into distinct, connected sub-zones with recognizable landmarks and clear routes. Give each zone a purpose, an ambient rhythm suited to its setting, and something worth discovering on approach. Specify the camera, motion, particle, or sound cues that make discoveries and core actions immediately readable, using the feedback channels that fit the brief. Add **2–4 low-risk `[Creative+]` enhancements** that reinforce the core fantasy and draw on the visual references when supplied. For each enhancement, name its source heading, trigger or location, and observable result in a capture or replay. Mark every addition with `[Creative+]` in the requirement register. Keep total requirements `<= 20` and the design contract `<= 15 KB`. Require no new external assets beyond `manifest.json` and honor every explicit exclusion in the brief.
 3. **Visual grammar from references.** Open and inspect any photos in `docs/references/` with native vision. Cite the source filenames in `contracts/DESIGN_CONTRACT.md` and turn the observations into buildable rules. State where each rule applies, how to achieve it with supplied assets or procedural detail, and what a named gameplay or diagnostic view should show.

@@ -15,6 +15,9 @@ const milestone = {objective: 'Observe the marker.', requirements, steps: [
   {advance: 1}, {assert: {requirement_id: 'REQ-01', path: 'marker', op: 'changed'}},
   {view: 'side'}, {shot: {name: 'side', requirements: ['REQ-01']}}
 ]}
+const contractFeedback = {id: 'FB-01', note: 'Raise the activation threshold.',
+  expected: 'The marker exceeds one after activation.', updateContract: true}
+const visualFeedback = {id: 'FB-02', note: 'The label blends into the background.', expected: 'The label is readable.'}
 
 async function fixture(t, config = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gca-resume-test-'))
@@ -22,18 +25,22 @@ async function fixture(t, config = {}) {
   const file = name => path.join(dir, name)
   const read = name => fs.readFile(file(name), 'utf8')
   const json = async name => JSON.parse(await read(name))
+  const jsonLines = async name => (await read(name)).trim().split('\n').map(JSON.parse)
   const write = (name, value) => fs.writeFile(file(name), typeof value === 'string' ? value : JSON.stringify(value))
   for (const name of ['tools', 'scripts']) await fs.cp(path.join(repo, name), file(name), {recursive: true})
-  for (const name of ['bin', 'contracts', 'docs', 'public/models', 'src']) await fs.mkdir(file(name), {recursive: true})
+  for (const name of ['bin', 'contracts/templates', 'docs', 'public/models', 'src']) await fs.mkdir(file(name), {recursive: true})
   await write('contracts/DESIGN_CONTRACT.md', 'REQ-01\n')
   await write('contracts/playtest.json', {version: 2, assets: [], milestones: Object.fromEntries(
     ['M1', 'M2', 'M3', 'M4'].map(id => [id, milestone]))})
+  for (const name of ['DESIGN_CONTRACT.md', 'playtest.json']) {
+    await fs.copyFile(file('contracts/' + name), file('contracts/templates/' + name))
+  }
   await write('docs/GAME_BRIEF.md', 'Observe the marker.\n')
   await write('public/models/manifest.json', {models: []})
   await write('src/main.ts', 'export const marker = 1\n')
   await write('settings.json', {})
   const role = name => ({command: process.execPath, args: [file('probe.mjs'), name], stdin: true})
-  await write('gca.config.json', {builder: role('builder'), critic: {...role('critic'), isolation: 'tmpdir'},
+  await write('gca.config.json', {projector: role('projector'), builder: role('builder'), critic: {...role('critic'), isolation: 'tmpdir'},
     idleTimeoutMs: 10000, maxWallClockMs: 10000, ...config})
   await write('bin/npm', '#!' + process.execPath + '\nimport(' + JSON.stringify(file('probe.mjs')) + ')\n')
   await fs.chmod(file('bin/npm'), 0o755)
@@ -47,7 +54,7 @@ async function fixture(t, config = {}) {
     return {stdout: result.stdout, stderr: result.stderr}
   }
   return {file, read, json, write, launch, run, state: () => json('qa_shots/M4/run.json'),
-    calls: async () => (await read('calls.jsonl')).trim().split('\n').map(JSON.parse)}
+    calls: () => jsonLines('calls.jsonl'), handoffs: () => jsonLines('handoffs.jsonl')}
 }
 
 async function probe() {
@@ -63,11 +70,37 @@ async function probe() {
   const calls = (await fs.readFile(at('calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
   const count = calls.filter(call => call.action === action).length
   const {treeDigest} = await import('./scripts/artifacts.mjs')
-  if (action === 'builder' || action === 'critic') {
+  let task
+  if (['projector', 'builder', 'critic'].includes(action)) {
     let prompt = ''
     for await (const chunk of process.stdin.setEncoding('utf8')) prompt += chunk
-    const handoff = action === 'critic' ? 'handoff.json' : /in (qa_shots\/[^\n]+\/handoff\.json)/.exec(prompt)?.[1]
-    if (handoff) await fs.appendFile(at('handoffs.jsonl'), (await fs.readFile(handoff, 'utf8')).trim().replaceAll('\n', '') + '\n')
+    const handoff = action === 'builder' ? /in (qa_shots\/[^\n]+\/handoff\.json)/.exec(prompt)?.[1] : 'handoff.json'
+    if (handoff) {
+      const data = await fs.readFile(handoff, 'utf8').then(JSON.parse, e => { if (e.code !== 'ENOENT') throw e })
+      if (data) {
+        task = data.task
+        await fs.appendFile(at('handoffs.jsonl'), JSON.stringify(data) + '\n')
+      }
+    }
+  }
+  if (action === 'projector') {
+    if (!task) {
+      for (const name of ['DESIGN_CONTRACT.md', 'playtest.json']) {
+        await fs.copyFile('contracts/templates/' + name, 'contracts/' + name)
+      }
+    } else {
+      const plan = JSON.parse(await fs.readFile('contracts/playtest.json', 'utf8'))
+      const design = await fs.readFile('contracts/DESIGN_CONTRACT.md', 'utf8')
+      const expected = task.feedback.items[0].expected
+      for (const milestone of Object.values(plan.milestones)) {
+        milestone.requirements['REQ-01'] = expected
+        Object.assign(milestone.steps.find(step => step.assert).assert, {op: 'gt', value: 1})
+      }
+      if (settings.invalidProjection) plan.version = 0
+      await fs.writeFile('contracts/playtest.json', JSON.stringify(plan))
+      await fs.writeFile('contracts/DESIGN_CONTRACT.md', design.replace(/^REQ-01.*$/m, 'REQ-01 ' + expected))
+    }
+    return
   }
   if (action === 'builder' && settings.sidecar) {
     const code = 'const fs = require("node:fs"); fs.writeFileSync(process.argv[1], "started"); setTimeout(() => fs.writeFileSync(process.argv[2], "bad"), 700)'
@@ -104,13 +137,17 @@ async function probe() {
   } else if (action === 'verify') {
     const id = args[2]
     const dir = args[3] === '--out-dir' ? args[4] : 'qa_shots/' + id
+    const {sharedRequirementIds} = await import('./scripts/playtest.mjs')
+    const plan = JSON.parse(await fs.readFile('contracts/playtest.json', 'utf8'))
+    const stage = plan.milestones[id]
     await fs.mkdir(dir, {recursive: true})
     await fs.writeFile(dir + '/marker.png', 'fixture frame for ' + id)
     await fs.writeFile(dir + '/report.json', JSON.stringify({milestone: id, passed: true,
       buildDigest: await treeDigest('dist'), buildDirectory: 'dist', shots: ['marker.png'],
-      requirements: {'REQ-01': 'The marker changes.'}, objective: 'Observe the marker.', inputs: [{down: 'W'}],
-      captures: [{file: 'marker.png', requirements: ['REQ-01']}], snapshots: [{step: 4, state: {marker: 2},
-        assertion: {requirement_id: 'REQ-01', path: 'marker', op: 'gt', value: 0}}]}))
+      requirements: stage.requirements, sharedRequirements: sharedRequirementIds(plan, id),
+      objective: stage.objective, inputs: [{down: 'W'}],
+      captures: [{file: 'marker.png', requirements: Object.keys(stage.requirements)}],
+      snapshots: [{step: 4, state: {marker: 2}, assertion: stage.steps.find(step => step.assert).assert}]}))
   }
 }
 
@@ -221,8 +258,89 @@ test('an unresolved feedback result spends one shared repair and restarts Builde
   assert.deepEqual(run.budgetsUsed, {gate: 0, critic: 1, polish: 1})
   assert.equal(run.round, 1)
   assert.equal(run.outcome, 'needs_playtest')
-  assert.equal((await f.calls()).filter(c => c.action === 'builder').length, 2)
-  assert.match(await f.read('handoffs.jsonl'), /"failureClass": "unresolved_feedback"/)
+  const calls = await f.calls()
+  assert.equal(calls.filter(c => c.action === 'builder').length, 2)
+  assert.equal(calls.filter(c => c.action === 'projector').length, 0)
+  const repair = (await f.handoffs()).find(h => h.stage === 'builder' && h.round === 1)
+  assert.equal(repair?.failureClass, 'unresolved_feedback')
+})
+
+test('project publishes validated initial contracts', async t => {
+  const f = await fixture(t)
+  for (const name of ['DESIGN_CONTRACT.md', 'playtest.json']) await fs.unlink(f.file('contracts/' + name))
+  f.run(['project'])
+  assert.deepEqual((await f.calls()).map(c => c.action), ['projector'])
+  assert.equal(await f.read('contracts/DESIGN_CONTRACT.md'), await f.read('contracts/templates/DESIGN_CONTRACT.md'))
+  assert.deepEqual(await f.json('contracts/playtest.json'), await f.json('contracts/templates/playtest.json'))
+})
+
+test('mixed feedback shares one Builder pass and uses revised criteria after resume', async t => {
+  const f = await fixture(t, {polish: {maxRepairs: 0}})
+  const plan = await f.json('contracts/playtest.json')
+  plan.milestones.M2.requirements['REQ-02'] = 'The early menu is visible.'
+  plan.milestones.M2.steps[1].shot.requirements.push('REQ-02')
+  await f.write('contracts/playtest.json', plan)
+  await f.write('contracts/DESIGN_CONTRACT.md', 'REQ-01\nREQ-02\n')
+  f.run(['run', 'M4', '--from-gates'])
+  const firstReview = await f.json('qa_shots/M4/round_0/review_index.json')
+  assert.deepEqual(firstReview.sharedRequirements, ['REQ-01'])
+  assert.deepEqual(Object.keys(firstReview.requirements), ['REQ-01'])
+  const firstCalls = (await f.calls()).length
+
+  const feedback = {items: [contractFeedback, visualFeedback]}
+  await f.write('feedback.json', feedback)
+  await f.write('settings.json', {gateFailure: true})
+  f.run(['polish', 'M4', 'feedback.json'], 1)
+  assert.equal((await f.state()).stage, 'gates')
+
+  await f.write('settings.json', {})
+  f.run(['resume', 'M4'])
+  const calls = (await f.calls()).slice(firstCalls).map(c => c.action)
+  assert.deepEqual(calls, ['projector', 'builder', 'typecheck', 'typecheck', 'build', 'check:arch', 'verify', 'critic'])
+  const handoffs = await f.handoffs()
+  assert.deepEqual(handoffs.find(h => h.stage === 'projector').task.feedback.items, [contractFeedback])
+  assert.deepEqual(handoffs.find(h => h.stage === 'builder').task.feedback, feedback)
+  assert.equal(handoffs.find(h => h.stage === 'builder').task.requirements['REQ-01'], contractFeedback.expected)
+  const review = await f.json('qa_shots/M4/round_1/review_index.json')
+  assert.deepEqual(review.sharedRequirements, ['REQ-01'])
+  assert.equal(review.requirements['REQ-01'].criterion, contractFeedback.expected)
+  assert.equal(review.requirements['REQ-01'].assertions[0].expected, 1)
+  assert.deepEqual(await f.json('qa_shots/M4/round_1/feedback.json'), feedback)
+  assert.deepEqual(await f.json('qa_shots/M4/round_0/review_index.json'), firstReview)
+  assert.deepEqual((await f.json('contracts/playtest.json')).milestones.M2.requirements,
+    {'REQ-01': contractFeedback.expected, 'REQ-02': 'The early menu is visible.'})
+  assert.deepEqual(JSON.parse(f.run(['report', 'M4']).stdout).changes.map(change => change.file),
+    ['contracts/DESIGN_CONTRACT.md', 'contracts/playtest.json'])
+})
+
+test('an invalid polish draft stays unpublished and resume can finish a saved revision', async t => {
+  const f = await fixture(t, {maxProjectRepairs: 0})
+  const designPath = 'contracts/DESIGN_CONTRACT.md'
+  const planPath = 'contracts/playtest.json'
+  const before = await f.read(designPath)
+  const plan = await f.json(planPath)
+  await f.write('feedback.json', {items: [contractFeedback]})
+  await f.write('settings.json', {invalidProjection: true})
+  const {stderr} = f.run(['polish', 'M4', 'feedback.json', '--from-gates'], 1)
+  assert.match(stderr, /Expected traceable playtest version 2/)
+  const run = await f.state()
+  assert.equal(run.stage, 'projector')
+  assert.equal((await f.calls()).length, 1)
+  assert.equal(await f.read(designPath), before)
+  assert.deepEqual(await f.json(planPath), plan)
+
+  // Model an interruption after the validated draft was saved and its first file was published.
+  const file = 'qa_shots/M4/runs/' + run.runId + '/inputs.json'
+  const inputs = await f.json(file)
+  for (const stage of Object.values(plan.milestones)) stage.requirements['REQ-01'] = contractFeedback.expected
+  const design = 'REQ-01 ' + contractFeedback.expected + '\n'
+  await f.write(file, {...inputs, projected: [[designPath, design], [planPath, JSON.stringify(plan)]]})
+  await f.write(designPath, design)
+  f.run(['resume', 'M4'])
+  assert.equal((await f.state()).runId, run.runId)
+  assert.equal((await f.state()).status, 'complete')
+  assert.deepEqual(await f.json(planPath), plan)
+  assert.deepEqual((await f.calls()).map(c => c.action), ['projector', 'typecheck', 'build', 'check:arch', 'verify', 'critic'])
 })
 
 test('regression builds once and keeps the current milestone directory intact', async t => {

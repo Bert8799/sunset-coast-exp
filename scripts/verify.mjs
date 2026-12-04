@@ -4,7 +4,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { createServer, preview } from 'vite'
 import { chromium } from 'playwright'
-import { milestones, validatePlan } from './playtest.mjs'
+import { milestones, sharedRequirementIds, validatePlan } from './playtest.mjs'
 import { treeDigest, writeJson } from './artifacts.mjs'
 
 const [id, ...options] = process.argv.slice(2)
@@ -12,11 +12,13 @@ const smoke = id === 'dryrun'
 assert(smoke || milestones.includes(id), 'Expected dryrun or M1..M4')
 assert(!options.length || (options.length === 2 && options[0] === '--out-dir' && options[1]),
   'Usage: verify <dryrun|M1..M4> [--out-dir <directory>]')
-const stage = smoke ? { objective: 'Browser smoke test', steps: [] } :
-  validatePlan(JSON.parse(await fs.readFile('contracts/playtest.json'))).milestones[id]
+const plan = smoke ? null : validatePlan(JSON.parse(await fs.readFile('contracts/playtest.json')))
+const stage = plan?.milestones[id] ?? {objective: 'Browser smoke test', steps: []}
 const dir = options[1] ?? 'qa_shots/' + id
 await fs.mkdir(dir, { recursive: true })
-const report = { milestone: id, objective: stage.objective, requirements: stage.requirements ?? {}, inputs: [], snapshots: [], captures: [], shots: [], errors: [], passed: false }
+const report = {milestone: id, objective: stage.objective, requirements: stage.requirements ?? {},
+  sharedRequirements: plan ? sharedRequirementIds(plan, id) : [],
+  inputs: [], snapshots: [], captures: [], shots: [], errors: [], passed: false}
 let browser, server
 try {
   const bind = { host: '127.0.0.1', port: 0 }

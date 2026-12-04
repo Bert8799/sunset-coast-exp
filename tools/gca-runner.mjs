@@ -270,11 +270,45 @@ async function executeRole(role, text, cwd = root, images = [], options) {
 }
 const prompt = role => read('tools/prompts/' + role + '.md')
 const contracts = ['contracts/DESIGN_CONTRACT.md', 'contracts/playtest.json']
-async function checkContracts(base = root) {
-  return validateProjection(await read(path.join(base, contracts[0])), await json(path.join(base, contracts[1])), await json('public/models/manifest.json'))
+const contractFiles = () => Promise.all(contracts.map(async file => [file, await read(file)]))
+
+async function checkContracts(files) {
+  return validateProjection(files[0][1], JSON.parse(files[1][1]), await json('public/models/manifest.json'))
 }
 
-async function project() {
+async function publishContracts(draft, current) {
+  const previous = new Map(current ?? await Promise.all(contracts.map(async file => [
+    file, await read(file).catch(e => { if (e.code !== 'ENOENT') throw e; return null })
+  ])))
+  const changed = draft.filter(([file, contents]) => contents !== previous.get(file))
+  try {
+    for (const [file, contents] of changed) {
+      await fs.writeFile(file + '.new', contents)
+      await fs.rename(file + '.new', file)
+    }
+  } catch (error) {
+    for (const [file] of changed) {
+      await fs.rm(file + '.new', {force: true})
+      const original = previous.get(file)
+      if (original === null) await fs.rm(file, {force: true})
+      else await fs.writeFile(file, original)
+    }
+    throw error
+  }
+}
+
+async function projectionSource(inputs) {
+  const current = await contractFiles()
+  assert(current.every(([, text], i) => text === inputs.frozen[i][1] || text === inputs.projected?.[i][1]),
+    'Contracts changed since this polish started. Restore them or start a new polish run.')
+  return current
+}
+
+async function project(run, inputs, handoff) {
+  if (inputs?.projected) {
+    await publishContracts(inputs.projected, await projectionSource(inputs))
+    return inputs.projected
+  }
   const staging = await fs.mkdtemp(path.join(os.tmpdir(), 'gca-project-'))
   let removeStaging = true
   try {
@@ -285,12 +319,24 @@ async function project() {
     const references = await listReferenceImages(root)
     if (references.length) await fs.mkdir(path.join(staging, 'docs/references'))
     for (const file of references) await fs.copyFile(file, path.join(staging, file))
-    const instructions = await prompt('projector')
+    if (inputs) {
+      for (const [file, contents] of inputs.frozen) await fs.writeFile(path.join(staging, file), contents)
+      await fs.copyFile(handoff, path.join(staging, 'handoff.json'))
+    }
+    const instructions = ['Mode: ' + (run?.mode ?? 'project'), await prompt('projector')].join('\n')
+    const options = run && {mode: run.mode, milestone: run.milestone, runId: run.runId, round: run.round}
+    let draft
     let feedback = ''
     for (let round = 0; ; round++) {
-      await executeRole('projector', instructions + feedback, staging, references)
+      await executeRole('projector', instructions + feedback, staging, references, options)
       try {
-        await checkContracts(staging)
+        draft = await Promise.all(contracts.map(async file => {
+          const output = path.join(staging, file)
+          assert.equal(await fs.realpath(output), output, 'Expected a regular projection output')
+          assert((await fs.stat(output)).isFile(), 'Expected a regular projection output')
+          return [file, await read(output)]
+        }))
+        await checkContracts(draft)
         break
       } catch (e) {
         if (round >= cfg.maxProjectRepairs) throw e
@@ -298,24 +344,15 @@ async function project() {
         console.error('Projection repair ' + (round + 1) + '/' + cfg.maxProjectRepairs + ': ' + e.message)
       }
     }
-    const previous = new Map()
-    try {
-      for (const file of contracts) {
-        try { previous.set(file, await read(file)) }
-        catch (e) { if (e.code !== 'ENOENT') throw e; previous.set(file, null) }
-        const output = path.join(staging, file)
-        assert.equal(await fs.realpath(output), output, 'Expected a regular projection output')
-        await fs.copyFile(output, file + '.new')
-        await fs.rename(file + '.new', file)
-      }
-    } catch (e) {
-      for (const [file, contents] of previous) {
-        await fs.rm(file + '.new', {force: true})
-        if (contents === null) await fs.rm(file, {force: true})
-        else await fs.writeFile(file, contents)
-      }
-      throw e
+    let previous
+    if (inputs) {
+      previous = await projectionSource(inputs)
+      // Record the validated pair before replacing either file so resume can finish publication.
+      await save(path.join(runFiles(run), 'inputs.json'), {...inputs, projected: draft})
+      inputs.projected = draft
     }
+    await publishContracts(draft, previous)
+    return draft
   } catch (error) {
     try {
       const archive = await fs.mkdtemp('qa_shots/project-failed-' + Date.now() + '-')
@@ -395,7 +432,6 @@ const milestoneDir = id => path.join('qa_shots', id)
 const manifestPath = id => path.join(milestoneDir(id), 'run.json')
 const roundDir = (id, round) => path.join(milestoneDir(id), 'round_' + round)
 const verdictPath = (id, round) => path.join(milestoneDir(id), 'critic_round_' + round + '.json')
-const contractFiles = () => Promise.all(contracts.map(async file => [file, await read(file)]))
 const runFiles = run => path.join(milestoneDir(run.milestone), 'runs', run.runId)
 
 async function latestRound(dir) {
@@ -410,7 +446,7 @@ async function readRun(id) {
     assert(run.milestone === id && /^[\w-]+$/.test(run.runId) && run.version === 1, 'Invalid run manifest for ' + id)
     assert(run.evidenceDir === milestoneDir(id) && Number.isSafeInteger(run.round) && run.round >= 0,
       'Invalid evidence directory or round in ' + manifestPath(id))
-    assert(['builder', 'gates', 'critic', 'repair'].includes(run.stage), 'Unknown stage in ' + manifestPath(id))
+    assert(['projector', 'builder', 'gates', 'critic', 'repair'].includes(run.stage), 'Unknown stage in ' + manifestPath(id))
   }
   return run
 }
@@ -421,9 +457,10 @@ async function checkpoint(run, fields) {
   Object.assign(run, next)
 }
 
-async function startRun(id, {stage = 'builder', feedback, archive = false, verified = null, requirements, baselineRound, autoRepair = true} = {}) {
+async function startRun(id, {stage = 'builder', afterProjection, feedback, archive = false, verified = null,
+  requirements, baselineRound, autoRepair = true} = {}) {
   const frozen = verified?.historical ? null : await contractFiles()
-  if (frozen) validateProjection(frozen[0][1], JSON.parse(frozen[1][1]), await json('public/models/manifest.json'))
+  if (frozen) await checkContracts(frozen)
   const initial = await sourceSnapshot(root)
   const dir = milestoneDir(id)
   const started = Date.now()
@@ -445,7 +482,7 @@ async function startRun(id, {stage = 'builder', feedback, archive = false, verif
     sourceDigest: verified ? verified.sourceDigest : initial.digest, buildDigest: verified?.buildDigest ?? null,
     verified, evidenceDir: dir, lastReview: null, autoRepair, startedAt: new Date(started).toISOString()
   }
-  const inputs = {frozen, requirements, before: initial.files, feedback: feedback ?? null,
+  const inputs = {frozen, afterProjection, requirements, before: initial.files, feedback: feedback ?? null,
     baselineRound: feedback ? baselineRound ?? last : undefined}
   await fs.mkdir(runFiles(run), {recursive: true})
   await save(path.join(runFiles(run), 'inputs.json'), inputs)
@@ -455,8 +492,15 @@ async function startRun(id, {stage = 'builder', feedback, archive = false, verif
 
 async function readInputs(run) {
   const inputs = await json(path.join(runFiles(run), 'inputs.json'))
-  if (inputs.frozen) assert.deepEqual(await contractFiles(), inputs.frozen, 'Frozen contracts changed since this run. Restore them or start a new run.')
   if (inputs.feedback) validateFeedback(inputs.feedback)
+  if (run.stage === 'projector') {
+    assert(inputs.frozen && ['builder', 'gates'].includes(inputs.afterProjection) &&
+      inputs.feedback?.items.some(item => item.updateContract), 'Invalid saved polish projection')
+    await projectionSource(inputs)
+  } else if (inputs.frozen) {
+    assert.deepEqual(await contractFiles(), inputs.projected ?? inputs.frozen,
+      'Frozen contracts changed since this run. Restore them or start a new run.')
+  }
   assert(inputs.baselineRound === undefined || (Number.isSafeInteger(inputs.baselineRound) && inputs.baselineRound >= 0 && inputs.baselineRound < run.round),
     'Invalid polish baseline round')
   return inputs
@@ -569,8 +613,10 @@ async function handoffFor(run, inputs, requirements) {
     report: path.join(run.evidenceDir, 'report.json'), reviewIndex: path.join(run.evidenceDir, 'review_index.json')} :
     {directory: run.evidenceDir, verified: run.verified?.source, previousReview: previous}
   const lastError = ['provider', 'timeout', 'interrupted'].includes(run.failureClass) ? run.lastError?.split('\n')[0] : run.lastError
+  const feedback = run.stage === 'projector' ?
+    {items: inputs.feedback.items.filter(item => item.updateContract)} : inputs.feedback
   await save(handoff, {
-    task: {milestone: run.milestone, mode: run.mode, requirements, feedback: inputs.feedback, baselineRound: inputs.baselineRound},
+    task: {milestone: run.milestone, mode: run.mode, requirements, feedback, baselineRound: inputs.baselineRound},
     runId: run.runId, stage: run.stage, round: run.round, attempt: run.attempt,
     lastError, failureClass: run.failureClass,
     evidence
@@ -603,10 +649,9 @@ async function evaluate(run, inputs, requirements, handoff, printVerdict) {
 
 async function advanceRun(run, inputs, {stopAfter, repairs = run.autoRepair} = {}) {
   const id = run.milestone
-  const requirements = run.verified?.historical ? inputs.requirements : validateProjection(inputs.frozen[0][1],
-    JSON.parse(inputs.frozen[1][1]), await json('public/models/manifest.json')).milestones[id].requirements
+  let frozen = inputs.projected ?? inputs.frozen
+  let requirements = run.verified?.historical ? inputs.requirements : (await checkContracts(frozen)).milestones[id].requirements
   const started = Date.now()
-  const frozen = new Map(inputs.frozen)
   let gateFailures = 0
   let error
   const reviews = []
@@ -622,7 +667,12 @@ async function advanceRun(run, inputs, {stopAfter, repairs = run.autoRepair} = {
       console.log(id, stage, 'round', run.round, 'attempt', run.attempt)
       try {
         const handoff = await handoffFor(run, inputs, requirements)
-        if (stage === 'builder') {
+        if (stage === 'projector') {
+          frozen = await project(run, inputs, handoff)
+          requirements = (await checkContracts(frozen)).milestones[id].requirements
+          await checkpoint(run, {stage: inputs.afterProjection, status: 'ready', stageRetries: 0, attempt: 0,
+            failureClass: null, lastError: null})
+        } else if (stage === 'builder') {
           const instructions = ['Mode: ' + run.mode, await prompt('builder'), id,
             'Read the current task and any repair findings in ' + handoff].join('\n')
           await buildMilestone(instructions, frozen, {mode: run.mode, runId: run.runId, milestone: id, round: run.round})
@@ -631,7 +681,7 @@ async function advanceRun(run, inputs, {stopAfter, repairs = run.autoRepair} = {
             verified: null, buildDigest: null, stageRetries: 0, attempt: 0, failureClass: null, lastError: null})
         } else if (stage === 'gates') {
           const verified = await captureGateCheckpoint(run, requirements)
-          assert.deepEqual(await contractFiles(), inputs.frozen, 'Frozen contracts changed during gates')
+          assert.deepEqual(await contractFiles(), frozen, 'Frozen contracts changed during gates')
           await checkpoint(run, {stage: 'critic', status: 'ready', sourceDigest: verified.sourceDigest,
             verified, buildDigest: verified.buildDigest, stageRetries: 0, attempt: 0, failureClass: null, lastError: null})
         } else {
@@ -702,6 +752,7 @@ async function runStage(id, stage, requireRun = false) {
   let inputs
   if (!run) ({run, inputs} = await startRun(id, {stage}))
   else {
+    assert(run.stage !== 'projector', 'Use resume ' + id + ' to finish the pending Projector step.')
     inputs = await readInputs(run)
     const next = (await latestRound(run.evidenceDir) ?? -1) + 1
     let round = run.round
@@ -741,7 +792,7 @@ async function resumeRun(id) {
 
 async function regression(id) {
   const frozen = await contractFiles()
-  await checkContracts()
+  await checkContracts(frozen)
   const directory = path.join(milestoneDir(id), 'regression', Date.now() + '-' + randomUUID().slice(0, 8))
   await fs.mkdir(directory, {recursive: true})
   const before = await sourceSnapshot(root)
@@ -794,6 +845,11 @@ async function reportRun(id) {
   const changes = run ? [...new Set([...Object.keys(inputs.before), ...Object.keys(current.files)])].sort()
     .filter(file => inputs.before[file] !== current.files[file])
     .map(file => ({file, kind: !inputs.before[file] ? 'added' : !current.files[file] ? 'removed' : 'modified'})) : []
+  if (inputs?.projected && run.stage !== 'projector') {
+    inputs.projected.forEach(([file, contents], i) => {
+      if (contents !== inputs.frozen[i][1]) changes.push({file, kind: 'modified'})
+    })
+  }
   const feedback = judgement?.feedback ?? []
   const pendingFeedback = (inputs?.feedback?.items ?? []).filter(note => !feedback.some(item => item.id === note.id))
   const blockers = judgement?.blockers ?? []
@@ -989,7 +1045,9 @@ async function main() {
       if (parsed.rejudge) await rejudge(id, feedback)
       else {
         const stage = parsed.fromGates ? 'gates' : 'builder'
-        const {run, inputs} = await startRun(id, {stage, feedback, archive: action === 'run', autoRepair: !(feedback && parsed.fromGates)})
+        const afterProjection = feedback?.items.some(item => item.updateContract) ? stage : undefined
+        const {run, inputs} = await startRun(id, {stage: afterProjection ? 'projector' : stage, afterProjection,
+          feedback, archive: action === 'run', autoRepair: !(feedback && parsed.fromGates)})
         if (parsed.fromGates) console.log(id, 'round', run.round, '(--from-gates: skipping builder, running gates)')
         await advanceRun(run, inputs)
       }

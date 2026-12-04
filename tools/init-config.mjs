@@ -72,7 +72,7 @@ function preset(command, role, model) {
       return {command, args: [...args, '-'], stdin: true, ...(critic && {imageFlag: '-i'})}
     }
     case 'agy':
-      return {command, args: [...(critic ? [] : ['--mode', 'accept-edits']), ...modelArgs, '-p', '{prompt}']}
+      return {command, args: [...modelArgs, '-p', '{prompt}']}
     case 'opencode':
       return {command, args: ['--standalone', 'run', ...modelArgs, ...(critic ? ['{images}'] : []), '{prompt}'], ...(critic && {imageFlag: '-f'})}
     case 'dsh':

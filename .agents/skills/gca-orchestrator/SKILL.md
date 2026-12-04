@@ -22,7 +22,7 @@ Use `node tools/gca-runner.mjs status` to locate the active stage. When asked to
 
 When the user submits plain-language playtest notes, convert them into a feedback file for the current milestone. The user never has to write or format JSON. Save the document as `qa_shots/<Mx>/feedback-<unique-id>.json`. Consult previous feedback files and review archives for that milestone. Keep the ID for a repeated or refined issue and assign the next unused ID (`FB-01`, `FB-02`, and so on) to each new issue.
 
-Write an `items` array with one item per requested change. Each item has `id`, `note`, and `expected`, with an optional `repro` string. Include optional `evidence.shots` with screenshot filenames or `evidence.assertionSteps` with positive replay step numbers when the recorded evidence applies. Preserve the user's intended change and any subjective feel they want to retest.
+Write an `items` array with one item per requested change. Each item has `id`, `note`, and `expected`, with an optional `repro` string. Include optional `evidence.shots` with screenshot filenames or `evidence.assertionSteps` with positive replay step numbers when the recorded evidence applies. Preserve the user's intended change and any subjective feel they want to retest. Set `updateContract: true` on items that change what the game must do to pass acceptance. Include the requested new behavior in `expected`.
 
 Validate the document with the runner's feedback validator before launching a role.
 
@@ -34,7 +34,7 @@ node --input-type=module -e '
 ' "$gca_feedback_file"
 ```
 
-Show a brief summary of the feedback IDs and intended changes, then invoke `node tools/gca-runner.mjs polish <Mx> <feedback.json>` with logging. The runner handles any repairs within its polish budget. Report the result and retest steps at the checkpoint. New user feedback starts another polish command for the same milestone. Use `--from-gates` for current source that only needs gates and a judgment. Use `--rejudge` for a new judgment on saved evidence.
+Show a brief summary of the feedback IDs and intended changes, then invoke `node tools/gca-runner.mjs polish <Mx> <feedback.json>` with logging. Polish sends marked items to the Projector, then gives the complete batch to the Builder and Critic. The runner handles any repairs within its polish budget. Report the result and retest steps at the checkpoint. New user feedback starts another polish command for the same milestone. Use `--from-gates` when the source is ready for the requested changes. Use `--rejudge` for a new judgment on saved evidence.
 
 ## Stream commands to a log
 

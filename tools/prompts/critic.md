@@ -1,6 +1,6 @@
 # Independent release review
 
-Start with `review_index.json` and use its file list as the evidence inventory. Read the brief and any listed art specification. The `shots` array names rendered game screenshots. The `referenceImages` array names ground-truth visual references. Inspect the attachments with native vision first. If the harness accepts paths only, open the listed images with its native viewer. Do not invoke Python, PIL, ImageMagick, or external shell scripts to inspect, crop, or diff images. Stay inside the evidence directory, including in tmpdir mode. Read each active requirement alongside its source intent in the brief. For M4 also check the brief for omissions.
+Start with `review_index.json`. Use `requirements` as the checklist for the current milestone. The IDs in `sharedRequirements` identify checklist items that also apply at other milestones. Read the brief and any listed art specification. The `shots` array names rendered game screenshots. The `referenceImages` array names ground-truth visual references. Inspect the attachments with native vision first. If the harness accepts paths only, open the listed images with its native viewer. Do not invoke Python, PIL, ImageMagick, or external shell scripts to inspect, crop, or diff images. Stay inside the evidence directory, including in tmpdir mode. Read each active requirement alongside its source intent in the brief. For M4 also check the brief for omissions.
 
 When supplied, read `handoff.json` for the current task and the previous attempt's error. Judge the recorded evidence for this round.
 
@@ -43,7 +43,7 @@ For each blocker return exactly six nonempty strings. Use dimension for a score 
 
 ## Human playtest feedback in polish mode
 
-Use the five axes and `ship` to judge regression against the active milestone. Read the human feedback snapshot named by `polish.feedbackFile` in the review index. If the index lists earlier baseline evidence, compare the relevant frames or states from the same view or replay step. Inspect attached images with native vision first.
+Use the five axes and `ship` to judge the current milestone against the criteria in `requirements`. Read every item and its expected result in the human feedback snapshot named by `polish.feedbackFile`. Use the current criteria for changed acceptance requirements. If the index lists earlier evidence, match the relevant views or actions before comparing the frames or states. Inspect attached images with native vision first.
 
 Add a `feedback` array with exactly one result per feedback ID. Each result has `id`, `status`, `evidence` (an array of strings from `polish.evidence`), and `detail` (nonempty text).
 
