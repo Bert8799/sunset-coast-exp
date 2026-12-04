@@ -155,12 +155,12 @@ export const CAR_SPECS: Record<CarId, CarSpec> = {
     id: 'police',
     path: '/models/car_police.glb',
     label: '警车',
-    accel: 12.5,
-    maxSpeed: 30.5,
-    reverseSpeed: 8.5,
-    brake: 22,
-    steerRate: 1.72,
-    grip: 7.6,
+    accel: 16.5,
+    maxSpeed: 33.5,
+    reverseSpeed: 9.5,
+    brake: 24,
+    steerRate: 1.95,
+    grip: 8.2,
     driftGrip: 1.45,
     wheelBase: 2.77,
     wheelRadius: 0.36,
@@ -180,7 +180,41 @@ export const PLAYER = {
   decel: 34,
   /** Seconds to fade between locomotion clips. */
   blend: 0.18,
+  jumpSpeed: 5.8,
+  gravity: 19,
 };
+
+export interface ServiceDef {
+  id: 'dealer' | 'lawyer';
+  x: number;
+  z: number;
+  price: number;
+  label: string;
+  color: number;
+  radius: number;
+}
+
+/** Money sinks: a car lot and a lawyer who makes warrants disappear. */
+export const SERVICES: ServiceDef[] = [
+  {
+    id: 'dealer',
+    x: 76.6,
+    z: 34,
+    price: 1200,
+    label: '引擎改装（+12% 动力）',
+    color: 0x8be9fd,
+    radius: 4.5,
+  },
+  {
+    id: 'lawyer',
+    x: 76.6,
+    z: -12,
+    price: 500,
+    label: '贿赂警方（清除通缉）',
+    color: 0xc792ea,
+    radius: 4.5,
+  },
+];
 
 export const CAMERA = {
   /** Distance behind the player while on foot. */

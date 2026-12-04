@@ -10,6 +10,9 @@ export class Player {
   yaw = 0;
   visible = true;
   speed = 0;
+  private velY = 0;
+  private grounded = true;
+  private groundY = 0;
 
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
@@ -60,6 +63,8 @@ export class Player {
   spawnAt(x: number, z: number, yaw = 0): void {
     this.pos.set(x, groundHeightAt(x, z), z);
     this.vel.set(0, 0);
+    this.velY = 0;
+    this.grounded = true;
     this.yaw = yaw;
     this.speed = 0;
     this.sync();
@@ -69,6 +74,17 @@ export class Player {
   setVisible(v: boolean): void {
     this.visible = v;
     this.root.visible = v;
+  }
+
+  /** Space on foot: a short hop so curbs and hoods feel traversable. */
+  jump(): void {
+    if (!this.grounded) return;
+    this.grounded = false;
+    this.velY = PLAYER.jumpSpeed;
+  }
+
+  get airborne(): boolean {
+    return !this.grounded;
   }
 
   update(dt: number, moveX: number, moveZ: number, run: boolean, colliders: ColliderWorld): void {
@@ -96,7 +112,19 @@ export class Player {
       }
     }
 
-    this.pos.y = groundHeightAt(this.pos.x, this.pos.z);
+    this.groundY = groundHeightAt(this.pos.x, this.pos.z);
+    if (this.grounded) {
+      this.pos.y = this.groundY;
+    } else {
+      this.velY -= PLAYER.gravity * dt;
+      this.pos.y += this.velY * dt;
+      if (this.pos.y <= this.groundY) {
+        this.pos.y = this.groundY;
+        this.velY = 0;
+        this.grounded = true;
+        this.bobPhase = 0;
+      }
+    }
     this.speed = Math.hypot(this.vel.x, this.vel.y);
 
     if (this.speed > 0.35) {
@@ -137,6 +165,8 @@ export class Player {
   placeBeside(x: number, z: number, yaw: number): void {
     this.pos.set(x, groundHeightAt(x, z), z);
     this.vel.set(0, 0);
+    this.velY = 0;
+    this.grounded = true;
     this.yaw = yaw;
     this.speed = 0;
     this.sync();

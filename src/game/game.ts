@@ -10,13 +10,14 @@ import { Pedestrian, TrafficCar } from './ai.ts';
 import { GameAudio } from './audio.ts';
 import { ChaseCamera } from './camera.ts';
 import { SkidMarks, SmokeTrail } from './effects.ts';
-import { GAMEPLAY, PLAYER, WORLD, type CarId } from './constants.ts';
+import { GAMEPLAY, PLAYER, SERVICES, WORLD, type CarId } from './constants.ts';
 import { Hud } from './hud.ts';
 import { Input } from './input.ts';
 import { clamp } from './math.ts';
 import { Missions } from './missions.ts';
 import { Player } from './player.ts';
 import { PoliceUnit } from './police.ts';
+import { ServicePoints } from './shops.ts';
 import { Vehicle, loadCarModel, makeVehicle, preloadCars } from './vehicles.ts';
 import { World } from './world.ts';
 
@@ -56,6 +57,7 @@ export class Game {
   player!: Player;
   hud!: Hud;
   missions!: Missions;
+  services!: ServicePoints;
   skids!: SkidMarks;
   smoke!: SmokeTrail;
 
@@ -75,6 +77,9 @@ export class Game {
   private bustedSequence = 0;
   private decayTimer = 0;
   private stepDist = 0;
+  private combo = 0;
+  private lastPurchase = 'none';
+  private upgrade = 0;
   private policeHitCooldown = 0;
   private playerModel: THREE.Object3D | null = null;
   private playerClips: THREE.AnimationClip[] = [];
@@ -124,6 +129,7 @@ export class Game {
       this.pickDropCandidates(),
       GAMEPLAY.missionTime,
     );
+    this.services = new ServicePoints(this.scene, SERVICES);
 
     // Audio unlock + pointer-lock hint management.
     const unlock = (): void => {
@@ -146,7 +152,8 @@ export class Game {
     this.cam.reset(this.player.pos, this.player.yaw);
     this.hud.setCash(this.cash);
     this.hud.setStars(this.wanted);
-    this.hud.subtitle('鼠标转动视角 · WASD 移动 · 靠近车辆按 F 上车', 6);
+    this.hud.subtitle('鼠标转视角 · WASD 移动 · F 上下车 · 空格跳跃', 5);
+    this.hud.toast('接单赚钱 → 蓝色光柱买车 / 紫色光柱买通警察', 'info');
 
     this.installDebugApi();
     this.loadingEl.remove();
@@ -300,7 +307,7 @@ export class Game {
 
   private update(dt: number): void {
     const down = new Set<string>();
-    for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyR', 'Space', 'ShiftLeft', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+    for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyR', 'Space', 'ShiftLeft', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
       if (this.input.isDown(code)) down.add(code);
     }
     const pressed = (code: string): boolean => down.has(code) && !this.lastDown.has(code);
@@ -314,6 +321,8 @@ export class Game {
 
     if (!lockInput && pressed('KeyF')) this.toggleVehicle();
     if (!lockInput && pressed('KeyR') && this.playerCar) this.resetCar();
+    if (!lockInput && pressed('KeyE')) this.tryPurchase();
+    if (!lockInput && pressed('Space') && this.mode === 'walk') this.player.jump();
 
     const look = this.input.consumeLook();
     const camYaw = this.cam.yaw;
@@ -395,6 +404,7 @@ export class Game {
     this.updateProps(dt);
     this.updateWanted(dt, target);
     this.updateMission(dt, focus);
+    this.services.update(dt);
     this.updateCamera(dt, focus, look);
     this.updateHud(dt, focus);
     this.updateAudio();
@@ -420,7 +430,10 @@ export class Game {
     this.hud.setTimer(this.missions.active ? this.missions.timeLeft : null);
     this.hud.setSpeed((this.playerCar?.speed ?? this.player.speed) * 3.6, this.mode === 'drive');
 
-    if (this.mode === 'walk') {
+    const service = this.mode === 'walk' ? this.services.nearest(this.player.pos.x, this.player.pos.z) : null;
+    if (service) {
+      this.hud.setPrompt(`${service.label} $${service.price}`, 'E');
+    } else if (this.mode === 'walk') {
       const near = this.nearestEnterable();
       if (near) {
         const label = near.driver === 'ai' ? '抢车' : '上车';
@@ -512,6 +525,76 @@ export class Game {
     return best;
   }
 
+  /** Teleport a cruiser to a road node near the player (rubber-banding). */
+  private relocatePolice(unit: PoliceUnit): void {
+    const target = this.mode === 'drive' && this.playerCar ? this.playerCar.pos : this.player.pos;
+    let best: { x: number; z: number } | null = null;
+    let bestD = Infinity;
+    for (const n of this.world.nodes) {
+      const d = Math.hypot(n.x - target.x, n.z - target.z);
+      if (d > 26 && d < 48 && d < bestD) {
+        bestD = d;
+        best = n;
+      }
+    }
+    if (!best) return;
+    unit.vehicle.placeAt(
+      best.x + 3,
+      best.z + 3,
+      Math.atan2(target.x - best.x, target.z - best.z),
+    );
+    unit.vehicle.sirenOn = true;
+    unit.resetRoute();
+  }
+
+  /** Stand on a service pad and press E. */
+  private tryPurchase(): void {
+    if (this.mode !== 'walk') {
+      this.lastPurchase = 'not-walking';
+      return;
+    }
+    const svc = this.services.nearest(this.player.pos.x, this.player.pos.z);
+    if (!svc) {
+      this.lastPurchase = 'no-service';
+      return;
+    }
+    if (svc.id === 'lawyer' && this.wanted === 0) {
+      this.hud.toast('你没有被通缉', 'info');
+      return;
+    }
+    if (this.cash < svc.price) {
+      this.hud.toast(`现金不足 · 需 $${svc.price}`, 'bad');
+      this.audio.blip(220, 0.2);
+      return;
+    }
+    this.lastPurchase = 'bought:' + svc.id;
+    this.cash -= svc.price;
+    this.hud.setCash(this.cash);
+    if (svc.id === 'lawyer') {
+      this.setWanted(0);
+      this.hud.toast('通缉已清除', 'good');
+      this.audio.blip(920, 0.14);
+      return;
+    }
+    if (this.upgrade >= 3) {
+      this.lastPurchase = 'max-upgrade';
+      this.cash += svc.price;
+      this.hud.setCash(this.cash);
+      this.hud.toast('引擎已是满级', 'info');
+      return;
+    }
+    this.upgrade++;
+    if (this.playerCar) this.applyUpgrades(this.playerCar);
+    this.hud.toast(`引擎改装 Lv.${this.upgrade} · 动力 +12%`, 'good');
+    this.audio.blip(980, 0.16);
+  }
+
+  /** Garage tuning applies to whatever the player drives. */
+  private applyUpgrades(v: Vehicle): void {
+    v.power = 1 + this.upgrade * 0.12;
+    v.topSpeed = 1 + this.upgrade * 0.06;
+  }
+
   private nearestEnterable(): Vehicle | null {
     let best: Vehicle | null = null;
     let bestD = GAMEPLAY.enterRadius;
@@ -554,6 +637,7 @@ export class Game {
       if (idx >= 0) this.parked.splice(idx, 1);
     }
     v.driver = 'player';
+    this.applyUpgrades(v);
     this.playerCar = v;
     this.mode = 'drive';
     this.player.setVisible(false);
@@ -716,6 +800,18 @@ export class Game {
     }
 
     const near = this.nearestPoliceDistance(target);
+    for (const unit of this.police) {
+      const d = Math.hypot(unit.vehicle.pos.x - target.x, unit.vehicle.pos.z - target.z);
+      if (unit.relocateRequest) {
+        unit.relocateRequest = false;
+        this.relocatePolice(unit);
+      } else if (d > 120) {
+        unit.farTime += dt;
+        if (unit.farTime > 4) this.relocatePolice(unit);
+      } else {
+        unit.farTime = 0;
+      }
+    }
     if (near > GAMEPLAY.wantedRadius) {
       this.decayTimer += dt;
       if (this.decayTimer > GAMEPLAY.wantedDecay) {
@@ -744,12 +840,18 @@ export class Game {
       this.hud.toast('接单成功 · 35 秒内送达', 'info');
       this.audio.blip(760, 0.12);
     } else if (event === 'drop') {
-      this.cash += GAMEPLAY.missionReward;
+      this.combo += 1;
+      const reward = GAMEPLAY.missionReward + 100 * Math.min(this.combo - 1, 4);
+      this.cash += reward;
       this.hud.setCash(this.cash);
-      this.hud.toast(`+$${GAMEPLAY.missionReward}`, 'good');
+      this.hud.toast(
+        this.combo > 1 ? `+$${reward} · 连送 x${this.combo}` : `+$${reward}`,
+        'good',
+      );
       this.audio.blip(980, 0.16);
       if (this.wanted > 0) this.setWanted(this.wanted - 1);
     } else if (event === 'timeout') {
+      this.combo = 0;
       this.hud.toast('送货超时', 'bad');
       this.audio.blip(220, 0.3);
     }
@@ -762,8 +864,13 @@ export class Game {
   private setWanted(n: number): void {
     const next = clamp(n, 0, GAMEPLAY.maxStars);
     if (next === this.wanted) return;
+    const rising = next > this.wanted;
     this.wanted = next;
     this.hud.setStars(next);
+    if (rising && next > 0) {
+      this.hud.toast(`通缉 ${next} 星 · 警车正在赶来`, 'bad');
+      this.audio.blip(330, 0.18);
+    }
   }
 
   private busted(): void {
@@ -773,6 +880,7 @@ export class Game {
     this.bustedSequence = 2.4;
     this.bustedTimer = 0;
     this.decayTimer = 0;
+    this.combo = 0;
     this.busts++;
     this.missions.cancel();
     this.audio.blip(150, 0.6);
@@ -795,13 +903,14 @@ export class Game {
   private spawnPolice(target: THREE.Vector3): void {
     const source = this.policeModel;
     if (!source) return;
+    // Spawn close enough that they are a threat, far enough to see them coming.
     const ranked = this.world.nodes
       .map((n) => ({ n, d: Math.hypot(n.x - target.x, n.z - target.z) }))
-      .filter((o) => o.d > 50 && o.d < 135)
-      .sort((a, b) => b.d - a.d);
+      .filter((o) => o.d > 32 && o.d < 78)
+      .sort((a, b) => a.d - b.d);
     const fallback = this.world.nodes
       .map((n) => ({ n, d: Math.hypot(n.x - target.x, n.z - target.z) }))
-      .sort((a, b) => b.d - a.d);
+      .sort((a, b) => a.d - b.d);
     const pool = ranked.length > 0 ? ranked : fallback;
     const entry = pool[this.police.length % pool.length];
     if (!entry) return;
@@ -859,6 +968,11 @@ export class Game {
         frames: this.frames,
         elapsed: this.elapsed,
         stars: this.wanted,
+        combo: this.combo,
+        lastPurchase: this.lastPurchase,
+        upgrade: this.upgrade,
+        airborne: this.player.airborne,
+        playerY: Math.round(this.player.pos.y * 100) / 100,
       }),
       setKey: (code: string, down: boolean) => this.input.setKey(code, down),
       releaseAll: () => this.input.releaseAll(),
@@ -943,6 +1057,26 @@ export class Game {
           .near(x, z, radius)
           .map((b) => ({ kind: b.kind, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ })),
       missionDrop: () => (this.missions.active ? this.missions.drop : null),
+      services: () => SERVICES.map((s) => ({ id: s.id, x: s.x, z: s.z, price: s.price })),
+      buy: () => this.tryPurchase(),
+      debugKeys: () => ({
+        e: this.input.isDown('KeyE'),
+        lastE: this.lastDown.has('KeyE'),
+        mode: this.mode,
+        lock: this.bustedSequence > 0,
+        reason: this.lastPurchase,
+      }),
+      jump: () => this.player.jump(),
+      policeDist: () => {
+        const target = this.mode === 'drive' && this.playerCar ? this.playerCar.pos : this.player.pos;
+        return this.police.map((p) =>
+          Math.round(Math.hypot(p.vehicle.pos.x - target.x, p.vehicle.pos.z - target.z)),
+        );
+      },
+      addCash: (n: number) => {
+        this.cash = Math.max(0, this.cash + n);
+        this.hud.setCash(this.cash);
+      },
     };
     (window as unknown as { __game: typeof api }).__game = api;
     (window as unknown as { __gameState: () => unknown }).__gameState = () => api.state();

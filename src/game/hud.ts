@@ -144,12 +144,13 @@ export class Hud {
     this.cashPanel.classList.toggle('flash', count > 0);
   }
 
-  setPrompt(text: string | null): void {
+  setPrompt(text: string | null, key = 'F'): void {
     if (!text) {
       this.promptEl.classList.remove('show');
       return;
     }
-    this.promptEl.innerHTML = `<kbd>F</kbd>${text}`;
+    const html = `<kbd>${key}</kbd>${text}`;
+    if (this.promptEl.innerHTML !== html) this.promptEl.innerHTML = html;
     this.promptEl.classList.add('show');
   }
 

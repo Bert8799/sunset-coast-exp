@@ -411,6 +411,112 @@ check('delivery pays $500', s9.cash === 500 && s9.missionActive === false, {
   drop,
 });
 
+// 8b. delivery combo escalates the payout
+await evaluate('window.__game.teleport(0, 18, 0)');
+await tick(0.4);
+const drop2 = JSON.parse(await evaluate('JSON.stringify(window.__game.missionDrop())')) ?? { x: 0, z: -18 };
+await evaluate(`window.__game.teleport(${drop2.x}, ${drop2.z}, 0)`);
+await tick(0.4);
+const comboState = await state();
+check('second delivery pays a combo bonus', comboState.cash === 1100 && comboState.combo === 2, {
+  cash: comboState.cash,
+  combo: comboState.combo,
+  drop2,
+});
+
+// 8c. money sinks: buy a car at the lot
+await evaluate('window.__game.wanted(0)');
+await tick(3);
+const services = JSON.parse(await evaluate('JSON.stringify(window.__game.services())'));
+const dealer = services.find((s) => s.id === 'dealer');
+const lawyer = services.find((s) => s.id === 'lawyer');
+await evaluate('window.__game.addCash(3000)');
+const cashBeforeDealer = (await state()).cash;
+const upgradeBefore = (await state()).upgrade;
+await evaluate(`window.__game.teleport(${dealer.x}, ${dealer.z}, 0)`);
+await tick(0.25);
+const dealerPrompt = await evaluate("document.getElementById('hud-prompt').innerText");
+await key('KeyE', true);
+const keysAfterDown = await evaluate('JSON.stringify(window.__game.debugKeys())');
+await tick(0.06);
+const keysAfterTick = await evaluate('JSON.stringify(window.__game.debugKeys())');
+await key('KeyE', false);
+await tick(0.15);
+await tick(0.4);
+const afterDealer = await state();
+const upgradeAfter = (await state()).upgrade;
+check(
+  'garage sells an engine upgrade for $1200',
+  afterDealer.cash === cashBeforeDealer - 1200 && upgradeAfter === upgradeBefore + 1,
+  { prompt: dealerPrompt, cash: [cashBeforeDealer, afterDealer.cash], upgrade: [upgradeBefore, upgradeAfter], reason: afterDealer.lastPurchase, keysAfterDown, keysAfterTick },
+);
+
+// 8d. the lawyer clears the wanted level for $500
+await evaluate('window.__game.wanted(2)');
+await tick(0.2);
+const cashBeforeLawyer = (await state()).cash;
+await evaluate(`window.__game.teleport(${lawyer.x}, ${lawyer.z}, 0)`);
+await tick(0.25);
+await key('KeyE', true);
+await tick(0.06);
+await key('KeyE', false);
+await tick(0.15);
+await tick(0.3);
+const afterLawyer = await state();
+check(
+  'lawyer clears the wanted level for $500',
+  afterLawyer.wanted === 0 && afterLawyer.cash === cashBeforeLawyer - 500,
+  { before: cashBeforeLawyer, after: afterLawyer.cash, wanted: afterLawyer.wanted },
+);
+
+// 8e. Space jumps on foot
+await evaluate('window.__game.teleport(74, 14, 0)');
+await tick(3);
+const beforeJump = await state();
+await key('Space', true);
+await tick(0.06);
+await key('Space', false);
+await tick(0.18);
+const midJump = await state();
+await tick(1.4);
+const afterJump = await state();
+check(
+  'Space jumps on foot and lands',
+  midJump.airborne === true && midJump.playerY > 0.3 && afterJump.airborne === false && afterJump.playerY < 0.2,
+  { beforeY: beforeJump.playerY, midY: midJump.playerY, afterY: afterJump.playerY },
+);
+
+// 8f. police actually reach a stationary suspect
+await evaluate('window.__game.wanted(0)');
+await tick(0.2);
+await evaluate('window.__game.teleport(74, 14, 0)');
+await tick(0.3);
+await evaluate('window.__game.wanted(1)');
+const arrival = [];
+let reached = false;
+for (let i = 0; i < 12; i++) {
+  await tick(0.75);
+  const d = JSON.parse(await evaluate('JSON.stringify(window.__game.policeDist())'));
+  const min = d.length > 0 ? Math.min(...d) : 999;
+  arrival.push(min);
+  if (min < 9) {
+    reached = true;
+    break;
+  }
+}
+check('a cruiser reaches the suspect in under 9s', reached, { arrival });
+
+// 8g. hovering the mouse keeps working after the busted overlay
+const finalLookBefore = await evaluate('window.__game.camYaw()');
+await evaluate('window.__game.look(-160, 0)');
+await tick(0.1);
+const finalLookAfter = await evaluate('window.__game.camYaw()');
+check('look input still responds late in the session', Math.abs(finalLookAfter - finalLookBefore) > 0.2, {
+  before: finalLookBefore,
+  after: finalLookAfter,
+});
+
+
 // 9. hero screenshots
 await evaluate('window.__game.teleport(96, 8, 1.35)');
 await tick(0.5);

@@ -59,6 +59,9 @@ export class Vehicle {
   /** Set by the AI to remember the patrol route. */
   routeIndex = 0;
   reversed = false;
+  /** Tuning multipliers bought at the garage. */
+  power = 1;
+  topSpeed = 1;
 
   private readonly wheels: Wheels = { front: [], rear: [] };
   private wheelSpin = 0;
@@ -228,8 +231,8 @@ export class Vehicle {
     // --- engine & brakes -----------------------------------------------
     const throttle = clamp(input.throttle, -1, 1);
     if (throttle > 0.01) {
-      const headroom = 1 - clamp(vf / spec.maxSpeed, 0, 1.05);
-      vf += spec.accel * throttle * headroom * dt;
+      const headroom = 1 - clamp(vf / (spec.maxSpeed * this.topSpeed), 0, 1.05);
+      vf += spec.accel * this.power * throttle * headroom * dt;
     } else if (throttle < -0.01) {
       if (vf > 0.4) {
         vf = Math.max(0, vf - spec.brake * -throttle * dt);
@@ -249,7 +252,8 @@ export class Vehicle {
     vr *= Math.exp(-grip * dt);
 
     // --- yaw -----------------------------------------------------------
-    const speedFactor = clamp(Math.abs(vf) / 6.5, 0, 1) * (1 - clamp(Math.abs(vf) / spec.maxSpeed, 0, 1) * 0.42);
+    const topSpeed = spec.maxSpeed * this.topSpeed;
+    const speedFactor = clamp(Math.abs(vf) / 6.5, 0, 1) * (1 - clamp(Math.abs(vf) / topSpeed, 0, 1) * 0.42);
     const spinSign = vf >= 0 ? 1 : -1;
     let yawRate = this.steer * spec.steerRate * speedFactor * spinSign;
     if (input.handbrake && Math.abs(vf) > 3) {

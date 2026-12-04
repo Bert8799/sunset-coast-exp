@@ -10,6 +10,8 @@ export function driveTowards(
   targetX: number,
   targetZ: number,
   aggressiveness = 1,
+  /** Minimum throttle kept through a sharp corner (police corner recklessly). */
+  cornerFloor = 0.12,
 ): VehicleInput {
   const dx = targetX - vehicle.pos.x;
   const dz = targetZ - vehicle.pos.z;
@@ -17,9 +19,11 @@ export function driveTowards(
   const desired = Math.atan2(dx, dz);
   const delta = wrapAngle(desired - vehicle.yaw);
   const steer = clamp(delta * 2.1, -1, 1);
-  const sharp = clamp(1 - Math.abs(delta) / 1.25, 0.12, 1);
+  const sharp = clamp(1 - Math.abs(delta) / 1.25, cornerFloor, 1);
   let throttle = dist < 7 ? 0.32 : sharp * aggressiveness;
-  if (Math.abs(delta) > 1.0 && vehicle.speed > 11) throttle = Math.min(throttle, 0.15);
+  if (Math.abs(delta) > 1.0 && vehicle.speed > 11) {
+    throttle = Math.min(throttle, Math.max(cornerFloor, 0.15));
+  }
   return { throttle, steer, handbrake: false };
 }
 
