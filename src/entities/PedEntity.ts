@@ -59,7 +59,9 @@ export class PedEntity {
       const visual = SkeletonUtils.clone(gltf.scene);
       visual.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
-        object.castShadow = true;
+        // Pedestrians keep their cheap ground-contact disc; skipping the
+        // directional shadow caster keeps 20 skinned clones off the shadow pass.
+        object.castShadow = false;
         object.receiveShadow = true;
         object.frustumCulled = true;
         const materials = Array.isArray(object.material)

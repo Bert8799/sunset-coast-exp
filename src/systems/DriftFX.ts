@@ -118,6 +118,12 @@ export class DriftFX {
     this.entity.spawnGeyser(x, y, z);
   }
 
+  /** Small dust/scuff burst for a vehicle-pedestrian or vehicle-vehicle hit. */
+  spawnImpact(x: number, y: number, z: number, vx: number, vz: number): void {
+    this.entity.puffDust(x, y + 0.12, z, vx * 0.8, vz * 0.8);
+    this.entity.puffDust(x, y + 0.24, z, vx * 0.45, vz * 0.45);
+  }
+
   dispose(): void {
     this.entity.dispose();
   }

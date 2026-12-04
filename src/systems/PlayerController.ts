@@ -1,5 +1,6 @@
 import type {
   InputState,
+  PedAccess,
   PlayerAnim,
   PlayerSnapshot,
   VehicleAccess,
@@ -35,6 +36,7 @@ export class PlayerController {
     private readonly entity: PlayerEntity,
     private readonly world: WorldQuery,
     private readonly vehicles: VehicleAccess,
+    private readonly peds: PedAccess,
   ) {
     this.teleport(-4, 0);
   }
@@ -239,13 +241,16 @@ export class PlayerController {
     x: number;
     z: number;
   } {
-    if (!this.collides(toX, toZ)) return { x: toX, z: toZ };
-    if (!this.collides(toX, fromZ)) return { x: toX, z: fromZ };
-    if (!this.collides(fromX, toZ)) return { x: fromX, z: toZ };
+    // If a panicking pedestrian has already overlapped the player, ignore ped
+    // blocking for this step so the capsule can slide free instead of freezing.
+    const ignorePeds = this.peds.playerBlocked(fromX, fromZ, PLAYER_RADIUS);
+    if (!this.collides(toX, toZ, ignorePeds)) return { x: toX, z: toZ };
+    if (!this.collides(toX, fromZ, ignorePeds)) return { x: toX, z: fromZ };
+    if (!this.collides(fromX, toZ, ignorePeds)) return { x: fromX, z: toZ };
     return { x: fromX, z: fromZ };
   }
 
-  private collides(x: number, z: number): boolean {
+  private collides(x: number, z: number, ignorePeds: boolean): boolean {
     const feet = this.world.heightAt(x, z);
     const head = feet + 1.75;
     for (const collider of this.world.colliders) {
@@ -259,6 +264,7 @@ export class PlayerController {
         return true;
       }
     }
-    return this.vehicles.playerBlocked(x, z, PLAYER_RADIUS);
+    return this.vehicles.playerBlocked(x, z, PLAYER_RADIUS) ||
+      (!ignorePeds && this.peds.playerBlocked(x, z, PLAYER_RADIUS));
   }
 }

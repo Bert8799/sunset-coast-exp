@@ -15,8 +15,35 @@ export type PropId = 'prop_hydrant' | 'prop_crate';
 export interface VehicleThreat {
   x: number;
   z: number;
+  yaw: number;
+  width: number;
+  length: number;
+  vx: number;
+  vz: number;
   speed: number;
   police: boolean;
+}
+
+/** A vehicle-pedestrian contact surfaced to the composition root. */
+export interface PedImpact {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  speed: number;
+}
+
+/** A vehicle-vehicle contact surfaced to the composition root. */
+export interface VehicleCrash {
+  x: number;
+  z: number;
+  impactSpeed: number;
+}
+
+/** Read-only pedestrian surface used by the walking controller. */
+export interface PedAccess {
+  playerBlocked(x: number, z: number, radius: number): boolean;
+  consumeImpacts(): PedImpact[];
 }
 
 /** Ground footprint used for on-foot separation from parked/driving cars. */
@@ -115,6 +142,8 @@ export interface MissionSnapshot {
   active: boolean;
   timeLeft: number;
   completedCount: number;
+  checkpointIndex: number;
+  checkpointTotal: number;
 }
 
 export interface HudSnapshot {
@@ -155,7 +184,7 @@ export interface GameSnapshot {
   camera: CameraSnapshot;
   vehicle: VehicleSnapshot;
   carjack: { ejectedCount: number };
-  peds: { panickingCount: number };
+  peds: { panickingCount: number; hitCount: number };
   props: { destroyedCount: number };
   wanted: WantedSnapshot;
   police: { activePursuers: number; nearestDistance: number };
@@ -220,6 +249,8 @@ export interface VehicleAccess {
   activePursuers(): number;
   consumeCarjack(): VehicleEnterResult | null;
   consumePropHits(): PropHit[];
+  consumeCrashes(): VehicleCrash[];
+  consumeLightToggle(): boolean | null;
 }
 
 export interface PointerDelta {

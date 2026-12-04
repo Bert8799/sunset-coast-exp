@@ -8,6 +8,7 @@ import type {
   PropId,
   VehicleAccess,
   VehicleBlockBox,
+  VehicleCrash,
   VehicleEnterResult,
   VehicleId,
   VehicleLightInfo,
@@ -33,65 +34,82 @@ interface HandlingSpec {
   steerRate: number;
   driftSteer: number;
   steerSmoothing: number;
+  /** Fraction of pull lost at the top of the speed range (0..1). */
+  accelerationFalloff: number;
+  /** Fraction of steering authority lost at the top of the speed range (0..1). */
+  steeringFalloff: number;
 }
 
-/** Per-class feel: top speed, pull, grip and steering response in SI units. */
+/**
+ * Per-class feel: top speed, pull, grip and steering response in SI units.
+ * The launch is deliberately punchy for the arcade brief, but the high-speed
+ * pull and steering authority taper so Ocean Drive, the roundabout and the
+ * open beach stay controllable at the top of the range.
+ */
 const HANDLING: Record<VehicleId, HandlingSpec> = {
   car_sport: {
-    maxSpeed: 27,
-    reverseSpeed: 8,
-    acceleration: 14,
-    braking: 28,
-    reverseAcceleration: 8,
-    rollingResistance: 3,
-    handbrake: 4,
-    grip: 8,
-    driftGrip: 2.2,
-    steerRate: 2.0,
-    driftSteer: 1.5,
-    steerSmoothing: 10,
+    maxSpeed: 20,
+    reverseSpeed: 7,
+    acceleration: 15.5,
+    braking: 30,
+    reverseAcceleration: 7,
+    rollingResistance: 3.8,
+    handbrake: 4.5,
+    grip: 10,
+    driftGrip: 3,
+    steerRate: 1.55,
+    driftSteer: 1.6,
+    steerSmoothing: 9.5,
+    accelerationFalloff: 0.6,
+    steeringFalloff: 0.48,
   },
   car_sedan: {
-    maxSpeed: 23,
-    reverseSpeed: 7,
-    acceleration: 10.5,
-    braking: 26,
-    reverseAcceleration: 7,
-    rollingResistance: 3.2,
-    handbrake: 4,
-    grip: 9.5,
-    driftGrip: 2.6,
-    steerRate: 0.6,
-    driftSteer: 1.2,
+    maxSpeed: 21,
+    reverseSpeed: 6.5,
+    acceleration: 13.5,
+    braking: 28,
+    reverseAcceleration: 6.5,
+    rollingResistance: 3.3,
+    handbrake: 4.2,
+    grip: 10.5,
+    driftGrip: 3.4,
+    steerRate: 0.8,
+    driftSteer: 1.1,
     steerSmoothing: 8.5,
+    accelerationFalloff: 0.55,
+    steeringFalloff: 0.42,
   },
   car_suv: {
-    maxSpeed: 20,
-    reverseSpeed: 6.5,
-    acceleration: 8.5,
-    braking: 24,
-    reverseAcceleration: 6.5,
+    maxSpeed: 18.5,
+    reverseSpeed: 6,
+    acceleration: 11.5,
+    braking: 26,
+    reverseAcceleration: 6,
     rollingResistance: 3.6,
-    handbrake: 3.6,
-    grip: 10,
-    driftGrip: 3.2,
-    steerRate: 1.6,
-    driftSteer: 1.2,
+    handbrake: 3.8,
+    grip: 11,
+    driftGrip: 3.8,
+    steerRate: 1.3,
+    driftSteer: 1.1,
     steerSmoothing: 8,
+    accelerationFalloff: 0.5,
+    steeringFalloff: 0.4,
   },
   car_police: {
-    maxSpeed: 32,
-    reverseSpeed: 9,
-    acceleration: 15,
-    braking: 30,
-    reverseAcceleration: 8,
-    rollingResistance: 2.8,
-    handbrake: 4,
-    grip: 9.5,
-    driftGrip: 2.8,
-    steerRate: 2.1,
-    driftSteer: 1.4,
+    maxSpeed: 27,
+    reverseSpeed: 8,
+    acceleration: 17,
+    braking: 31,
+    reverseAcceleration: 7,
+    rollingResistance: 3,
+    handbrake: 4.5,
+    grip: 10.5,
+    driftGrip: 3.2,
+    steerRate: 1.6,
+    driftSteer: 1.3,
     steerSmoothing: 10,
+    accelerationFalloff: 0.6,
+    steeringFalloff: 0.45,
   },
 };
 
@@ -105,79 +123,93 @@ interface VehiclePlacement {
   kind: VehicleKind;
   cruiseSpeed?: number;
   route?: Array<[number, number]>;
-  responder?: boolean;
+  /** Police dispatch candidate; hidden until Wanted stars are raised. */
+  candidate?: boolean;
   flankOffset?: number;
+  /** Delay before an ambient car streams in under the loading-card fade. */
+  revealDelay?: number;
 }
 
 const PLACEMENTS: VehiclePlacement[] = [
-  { id: 'car_sport', x: -0.8, z: 4.0, yaw: 0, kind: 'parked' },
-  // M4 delivery sedan: parked nose-west on Sunset Cross St beside the spawn,
-  // clear of the crosswalk and the camera-relative walking lane.
-  { id: 'car_sedan', x: -6.75, z: 0.75, yaw: -1.5708, kind: 'parked' },
-  { id: 'car_suv', x: 45.0, z: 62.0, yaw: 0.35, kind: 'parked' },
+  // M2's frozen approach walks south-east from spawn. Park the sport car in
+  // the west kerb lane, just inside the 3.2m entry reach, so it streams in
+  // under the loading-card fade while the frozen KeyF step still finds it.
+  { id: 'car_sport', x: -0.8, z: 6.6, yaw: 0, kind: 'parked', revealDelay: 0.28 },
+  // M4 delivery sedan: pulled in on the west kerb, clear of the crosswalk and
+  // the camera-relative walking lane. Keeping it at x=-6.75 preserves the
+  // 3.2m entry reach of the frozen M4 replay while the z offset opens the
+  // spawn view; the offset also leaves the M2 stepping lane clear.
+  { id: 'car_sedan', x: -6.75, z: 0.8, yaw: -1.5708, kind: 'parked' },
+  // Ambient SUV stays on the Ocean Drive kerb bay, far south of the spawn.
+  // Vehicles are only placed on the road fabric; the beach remains open for
+  // the player's M2 ramp run without an ambient car parked in the sand.
+  { id: 'car_suv', x: 0.5, z: 112.0, yaw: 0, kind: 'parked' },
+  // The M3 carjack target: a moving sedan approaching the spawn crosswalk.
+  // It starts far enough north to stay out of the opening frame, then cruises
+  // in at a believable city speed so the frozen 65-frame approach still meets
+  // it within the 3.2m entry reach. Once past the M2/M3 action it joins a
+  // right-hand loop around the z=40..80 block so it never needs a road-wide
+  // U-turn.
   {
     id: 'car_sedan',
     x: 1.8,
-    z: -6.5,
+    z: -16.5,
     yaw: 0,
     kind: 'traffic',
-    cruiseSpeed: 3.8,
+    cruiseSpeed: 13.5,
     route: [
-      [1.8, 130],
-      [1.8, -130],
+      [1.8, 76.5],
+      [-2.5, 76.5],
+      [-26.5, 76.5],
+      [-26.5, 43.5],
+      [-2.5, 43.5],
+      [1.8, 43.5],
     ],
   },
+  // Western avenues keep traffic away from the M2 beach run and M4 cross street.
+  // These two ambient cars follow right-hand lane loops around city blocks.
+  // A closed loop avoids the old end-of-route U-turn, which ran wide into the
+  // kerb and then oscillated between forward and reverse.
   {
     id: 'car_suv',
-    x: 8.6,
-    z: 70.0,
-    yaw: Math.PI,
+    x: -33.5,
+    z: 44.0,
+    yaw: 0,
     kind: 'traffic',
-    cruiseSpeed: 4.6,
+    cruiseSpeed: 6.2,
     route: [
-      [8.6, -130],
-      [8.6, 130],
+      [-33.5, 76.5],
+      [-38.0, 76.5],
+      [-54.5, 76.5],
+      [-54.5, 43.5],
+      [-38.0, 43.5],
+      [-33.5, 43.5],
     ],
   },
   {
     id: 'car_sedan',
-    x: -88.0,
-    z: 100.0,
-    yaw: Math.PI,
+    x: -91.5,
+    z: 44.0,
+    yaw: 0,
     kind: 'traffic',
-    cruiseSpeed: 5.2,
+    cruiseSpeed: 5.4,
     route: [
-      [-88, -130],
-      [-88, 130],
+      [-91.5, 76.5],
+      [-96.0, 76.5],
+      [-114.5, 76.5],
+      [-114.5, 43.5],
+      [-96.0, 43.5],
+      [-91.5, 43.5],
     ],
   },
-  {
-    id: 'car_police',
-    x: 4.0,
-    z: 75.0,
-    yaw: Math.PI,
-    kind: 'police',
-    responder: true,
-    flankOffset: -3,
-  },
-  {
-    id: 'car_police',
-    x: -56.0,
-    z: 40.0,
-    yaw: Math.PI,
-    kind: 'police',
-    responder: false,
-    flankOffset: 0,
-  },
-  {
-    id: 'car_police',
-    x: 4.0,
-    z: -45.0,
-    yaw: 0,
-    kind: 'police',
-    responder: true,
-    flankOffset: 3,
-  },
+  // Police dispatch pool. Cruisers stay hidden on far Ocean Drive
+  // intersections until Wanted stars are raised, then the two farthest
+  // candidates respond. Southbound units sit in the west lane and northbound
+  // units in the east lane so the reveal still reads as legal traffic.
+  { id: 'car_police', x: 1.8, z: -80.0, yaw: 0, kind: 'police', candidate: true, flankOffset: -3 },
+  { id: 'car_police', x: 8.2, z: 80.0, yaw: Math.PI, kind: 'police', candidate: true, flankOffset: 3 },
+  { id: 'car_police', x: 1.8, z: -40.0, yaw: 0, kind: 'police', candidate: true, flankOffset: 2 },
+  { id: 'car_police', x: 8.2, z: 40.0, yaw: Math.PI, kind: 'police', candidate: true, flankOffset: -2 },
 ];
 
 interface VehicleRuntime {
@@ -202,24 +234,37 @@ interface VehicleRuntime {
   onSand: boolean;
   wheelContactError: number;
   headlightsOn: boolean;
+  headlightsEnabled: boolean;
   brakeLightsOn: boolean;
   occupied: boolean;
+  /** False only for police cruisers waiting in the dispatch pool. */
+  active: boolean;
   cruiseSpeed: number;
   route: Array<[number, number]>;
   routeIndex: number;
   pursuit: boolean;
-  responder: boolean;
+  candidate: boolean;
   flankOffset: number;
   stuckTimer: number;
+  stuckCount: number;
   reverseTimer: number;
+  crashCooldown: number;
+  homeX: number;
+  homeZ: number;
+  homeYaw: number;
+  revealDelay: number;
 }
 
 const WORLD_MIN_X = -130;
 const WORLD_MAX_X = 100;
 const WORLD_MIN_Z = -130;
 const WORLD_MAX_Z = 130;
+const ROUNDABOUT_X = -56;
+const ROUNDABOUT_Z = 0;
+const ROUNDABOUT_ISLAND_RADIUS = 9.0;
 const FOOT_CLEARANCE = 0.05;
 const DISPATCH_DELAY = 1.2;
+const ACTIVE_POLICE = 2;
 
 const isPropHitTag = (tag: string | undefined): boolean =>
   Boolean(tag && tag.startsWith('prop_'));
@@ -239,10 +284,35 @@ export class VehicleSystem implements VehicleAccess {
   private nearestRuntime: VehicleRuntime | null = null;
   private outOfWorldCount = 0;
   private dispatchTimer = 0;
+  private elapsed = 0;
+  private readonly pendingReveals: VehicleRuntime[] = [];
   private ejectedDrivers = 0;
   private pendingCarjack: VehicleEnterResult | null = null;
   private readonly pendingPropHits: PropHit[] = [];
+  private readonly pendingCrashes: VehicleCrash[] = [];
   private readonly reportedProps = new Set<string>();
+  private pendingLightToggle: boolean | null = null;
+  private readonly threatCache: VehicleThreat[] = [];
+  private readonly lightCache: VehicleLightInfo[] = [];
+  private readonly blipCache: MinimapBlip[] = [];
+  private readonly snapshotCache: VehicleSnapshot = {
+    activeId: '',
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    speed: 0,
+    pitch: 0,
+    roll: 0,
+    driftActive: false,
+    skidMarkCount: 0,
+    smokeCount: 0,
+    sandSprayCount: 0,
+    onSand: false,
+    headlightsOn: false,
+    brakeLightsOn: false,
+    wheelContactError: 0,
+  };
 
   constructor(
     scene: THREE.Scene,
@@ -287,17 +357,27 @@ export class VehicleSystem implements VehicleAccess {
         onSand: this.world.isOnSand(placement.x, placement.z),
         wheelContactError: 0,
         headlightsOn: false,
+        headlightsEnabled: placement.kind !== 'police',
         brakeLightsOn: false,
         occupied: false,
+        active: !placement.candidate && !placement.revealDelay,
         cruiseSpeed: placement.cruiseSpeed ?? 0,
         route: placement.route ?? [],
         routeIndex: 0,
         pursuit: false,
-        responder: placement.responder ?? false,
+        candidate: placement.candidate ?? false,
         flankOffset: placement.flankOffset ?? 0,
         stuckTimer: 0,
+        stuckCount: 0,
         reverseTimer: 0,
+        crashCooldown: 0,
+        homeX: placement.x,
+        homeZ: placement.z,
+        homeYaw: placement.yaw,
+        revealDelay: placement.revealDelay ?? 0,
       };
+      if (!runtime.active) entity.setVisible(false);
+      if (runtime.revealDelay > 0) this.pendingReveals.push(runtime);
       this.runtimes.push(runtime);
       this.vehicles.push(entity);
       if (runtime.kind === 'traffic' && runtime.cruiseSpeed > 0) {
@@ -317,11 +397,19 @@ export class VehicleSystem implements VehicleAccess {
   }
 
   update(dt: number, input: InputState, player: PlayerSnapshot, wantedStars: number): void {
-    this.updateDispatch(dt, wantedStars);
+    this.elapsed += dt;
+    this.updateReveals();
+    if (this.active && input.consumePressed('KeyL')) {
+      this.active.headlightsEnabled = !this.active.headlightsEnabled;
+      this.pendingLightToggle = this.active.headlightsEnabled;
+    }
+    this.updateDispatch(dt, wantedStars, player);
     for (const runtime of this.runtimes) {
+      if (!runtime.active) continue;
+      runtime.crashCooldown = Math.max(0, runtime.crashCooldown - dt);
       if (runtime === this.active) {
         this.drive(runtime, dt, this.inputThrottle(input), this.inputSteer(input), input.isDown('Space'));
-        runtime.headlightsOn = true;
+        runtime.headlightsOn = runtime.headlightsEnabled;
         continue;
       }
       if (runtime.kind === 'traffic' && !runtime.occupied) {
@@ -340,6 +428,7 @@ export class VehicleSystem implements VehicleAccess {
       runtime.headlightsOn = false;
       runtime.brakeLightsOn = false;
     }
+    this.resolveVehicleCollisions();
   }
 
   nearestEnterable(x: number, z: number, maxDistance: number): VehicleId | null {
@@ -365,10 +454,13 @@ export class VehicleSystem implements VehicleAccess {
     const speed = Math.hypot(runtime.vx, runtime.vz);
     const moving = runtime.kind === 'traffic' && speed > 0.35;
     runtime.occupied = true;
+    runtime.active = true;
+    runtime.headlightsEnabled = true;
     runtime.headlightsOn = true;
     runtime.brakeLightsOn = false;
     runtime.steer = 0;
     runtime.pursuit = false;
+    runtime.entity.setVisible(true);
     this.active = runtime;
     this.nearestRuntime = null;
     const result: VehicleEnterResult = {
@@ -391,6 +483,7 @@ export class VehicleSystem implements VehicleAccess {
     const runtime = this.active;
     runtime.occupied = false;
     runtime.headlightsOn = false;
+    runtime.headlightsEnabled = false;
     runtime.brakeLightsOn = false;
     runtime.driftActive = false;
     runtime.steer = 0;
@@ -428,6 +521,19 @@ export class VehicleSystem implements VehicleAccess {
     return hits;
   }
 
+  consumeCrashes(): VehicleCrash[] {
+    if (this.pendingCrashes.length === 0) return [];
+    const crashes = this.pendingCrashes.slice();
+    this.pendingCrashes.length = 0;
+    return crashes;
+  }
+
+  consumeLightToggle(): boolean | null {
+    const state = this.pendingLightToggle;
+    this.pendingLightToggle = null;
+    return state;
+  }
+
   exitPoint(): { x: number; z: number; yaw: number } | null {
     const runtime = this.activeRuntime();
     if (!runtime) return null;
@@ -449,114 +555,120 @@ export class VehicleSystem implements VehicleAccess {
 
   snapshot(): VehicleSnapshot {
     const runtime = this.activeRuntime();
+    const snapshot = this.snapshotCache;
     if (!runtime) {
-      return {
-        activeId: '',
-        x: 0,
-        y: 0,
-        z: 0,
-        yaw: 0,
-        speed: 0,
-        pitch: 0,
-        roll: 0,
-        driftActive: false,
-        skidMarkCount: 0,
-        smokeCount: 0,
-        sandSprayCount: 0,
-        onSand: false,
-        headlightsOn: false,
-        brakeLightsOn: false,
-        wheelContactError: 0,
-      };
+      snapshot.activeId = '';
+      snapshot.x = 0;
+      snapshot.y = 0;
+      snapshot.z = 0;
+      snapshot.yaw = 0;
+      snapshot.speed = 0;
+      snapshot.pitch = 0;
+      snapshot.roll = 0;
+      snapshot.driftActive = false;
+      snapshot.skidMarkCount = 0;
+      snapshot.smokeCount = 0;
+      snapshot.sandSprayCount = 0;
+      snapshot.onSand = false;
+      snapshot.headlightsOn = false;
+      snapshot.brakeLightsOn = false;
+      snapshot.wheelContactError = 0;
+      return snapshot;
     }
-    return {
-      activeId: runtime.id,
-      x: runtime.x,
-      y: runtime.y,
-      z: runtime.z,
-      yaw: runtime.yaw,
-      speed: Math.hypot(runtime.vx, runtime.vz),
-      pitch: runtime.pitch,
-      roll: runtime.roll,
-      driftActive: runtime.driftActive,
-      skidMarkCount: 0,
-      smokeCount: 0,
-      sandSprayCount: 0,
-      onSand: runtime.onSand,
-      headlightsOn: runtime.headlightsOn,
-      brakeLightsOn: runtime.brakeLightsOn,
-      wheelContactError: runtime.wheelContactError,
-    };
+    snapshot.activeId = runtime.id;
+    snapshot.x = runtime.x;
+    snapshot.y = runtime.y;
+    snapshot.z = runtime.z;
+    snapshot.yaw = runtime.yaw;
+    snapshot.speed = Math.hypot(runtime.vx, runtime.vz);
+    snapshot.pitch = runtime.pitch;
+    snapshot.roll = runtime.roll;
+    snapshot.driftActive = runtime.driftActive;
+    snapshot.skidMarkCount = 0;
+    snapshot.smokeCount = 0;
+    snapshot.sandSprayCount = 0;
+    snapshot.onSand = runtime.onSand;
+    snapshot.headlightsOn = runtime.headlightsOn;
+    snapshot.brakeLightsOn = runtime.brakeLightsOn;
+    snapshot.wheelContactError = runtime.wheelContactError;
+    return snapshot;
   }
 
   playerBlockers(): readonly VehicleBlockBox[] {
-    return this.runtimes.map((runtime) => ({
-      x: runtime.x,
-      z: runtime.z,
-      yaw: runtime.yaw,
-      width: runtime.dimensions.width,
-      length: runtime.dimensions.length,
-    }));
+    return this.runtimes
+      .filter((runtime) => runtime.active)
+      .map((runtime) => ({
+        x: runtime.x,
+        z: runtime.z,
+        yaw: runtime.yaw,
+        width: runtime.dimensions.width,
+        length: runtime.dimensions.length,
+      }));
   }
 
   playerBlocked(x: number, z: number, radius: number): boolean {
     for (const runtime of this.runtimes) {
-      const dx = x - runtime.x;
-      const dz = z - runtime.z;
-      const cos = Math.cos(runtime.yaw);
-      const sin = Math.sin(runtime.yaw);
-      const localX = dx * -cos + dz * sin;
-      const localZ = dx * sin + dz * cos;
-      if (
-        Math.abs(localX) < runtime.dimensions.width / 2 + radius &&
-        Math.abs(localZ) < runtime.dimensions.length / 2 + radius
-      ) {
-        return true;
-      }
+      if (!runtime.active) continue;
+      if (this.pointInVehicle(runtime, x, z, radius)) return true;
     }
     return false;
   }
 
   threats(): readonly VehicleThreat[] {
-    const threats: VehicleThreat[] = [];
+    this.threatCache.length = 0;
     for (const runtime of this.runtimes) {
+      if (!runtime.active) continue;
       const speed = Math.hypot(runtime.vx, runtime.vz);
       if (speed < 0.5) continue;
-      threats.push({
+      this.threatCache.push({
         x: runtime.x,
         z: runtime.z,
+        yaw: runtime.yaw,
+        width: runtime.dimensions.width,
+        length: runtime.dimensions.length,
+        vx: runtime.vx,
+        vz: runtime.vz,
         speed,
         police: runtime.kind === 'police',
       });
     }
-    return threats;
+    return this.threatCache;
   }
 
   lightInfo(): readonly VehicleLightInfo[] {
-    return this.runtimes.map((runtime) => ({
-      id: runtime.id,
-      headlights: runtime.headlightsOn,
-      brake: runtime.brakeLightsOn,
-      pursuing: runtime.kind === 'police' && runtime.pursuit,
-    }));
+    this.lightCache.length = 0;
+    for (const runtime of this.runtimes) {
+      this.lightCache.push({
+        id: runtime.id,
+        headlights: runtime.headlightsOn,
+        brake: runtime.brakeLightsOn,
+        pursuing: runtime.kind === 'police' && runtime.pursuit,
+      });
+    }
+    return this.lightCache;
   }
 
   /** Read-only top-down blips for the HUD minimap. */
   blips(): readonly MinimapBlip[] {
-    return this.runtimes.map((runtime) => ({
-      x: runtime.x,
-      z: runtime.z,
-      police: runtime.kind === 'police',
-      pursuing: runtime.kind === 'police' && runtime.pursuit,
-      active: runtime === this.active,
-    }));
+    this.blipCache.length = 0;
+    for (const runtime of this.runtimes) {
+      if (!runtime.active) continue;
+      this.blipCache.push({
+        x: runtime.x,
+        z: runtime.z,
+        police: runtime.kind === 'police',
+        pursuing: runtime.kind === 'police' && runtime.pursuit,
+        active: runtime === this.active,
+      });
+    }
+    return this.blipCache;
   }
 
   nearestPoliceDistance(x: number, z: number): number {
     let best = Number.POSITIVE_INFINITY;
     let pursuingBest = Number.POSITIVE_INFINITY;
     for (const runtime of this.runtimes) {
-      if (runtime.kind !== 'police') continue;
+      if (!runtime.active || runtime.kind !== 'police') continue;
       const distance = Math.hypot(runtime.x - x, runtime.z - z);
       best = Math.min(best, distance);
       if (runtime.pursuit) pursuingBest = Math.min(pursuingBest, distance);
@@ -568,7 +680,7 @@ export class VehicleSystem implements VehicleAccess {
   activePursuers(): number {
     return this.runtimes.reduce(
       (count, runtime) =>
-        count + (runtime.kind === 'police' && runtime.pursuit ? 1 : 0),
+        count + (runtime.active && runtime.kind === 'police' && runtime.pursuit ? 1 : 0),
       0,
     );
   }
@@ -577,17 +689,49 @@ export class VehicleSystem implements VehicleAccess {
     for (const runtime of this.runtimes) runtime.entity.dispose();
     this.runtimes.length = 0;
     this.vehicles.length = 0;
+    this.pendingReveals.length = 0;
   }
 
   private activeRuntime(): VehicleRuntime | null {
     return this.active;
   }
 
+  /**
+   * Ambient cars near the spawn stream in on the first few simulation ticks,
+   * while the loading card is still fading. Keeping them inactive until then
+   * avoids an invisible collider and keeps the first rendered frame focused on
+   * the mission sedan.
+   */
+  private updateReveals(): void {
+    if (this.pendingReveals.length === 0) return;
+    for (let index = this.pendingReveals.length - 1; index >= 0; index -= 1) {
+      const runtime = this.pendingReveals[index]!;
+      if (this.elapsed < runtime.revealDelay) continue;
+      this.pendingReveals.splice(index, 1);
+      runtime.active = true;
+      runtime.entity.setVisible(true);
+      const ground = this.measureGround(runtime);
+      runtime.y = ground.y;
+      runtime.pitch = ground.pitch;
+      runtime.roll = ground.roll;
+      runtime.wheelContactError = ground.error;
+      runtime.entity.setPose({
+        x: runtime.x,
+        y: runtime.y,
+        z: runtime.z,
+        yaw: runtime.yaw,
+        pitch: runtime.pitch,
+        roll: runtime.roll,
+      });
+      runtime.entity.updateWheels(0, 0, 0);
+    }
+  }
+
   private findNearest(x: number, z: number, maxDistance: number): VehicleRuntime | null {
     let best: VehicleRuntime | null = null;
     let bestDistance = maxDistance;
     for (const runtime of this.runtimes) {
-      if (runtime.occupied) continue;
+      if (!runtime.active || runtime.occupied) continue;
       const distance = Math.hypot(runtime.x - x, runtime.z - z);
       if (distance <= bestDistance) {
         best = runtime;
@@ -597,19 +741,69 @@ export class VehicleSystem implements VehicleAccess {
     return best;
   }
 
-  private updateDispatch(dt: number, wantedStars: number): void {
+  private updateDispatch(dt: number, wantedStars: number, player: PlayerSnapshot): void {
     if (wantedStars > 0) {
       this.dispatchTimer += dt;
-      if (this.dispatchTimer >= DISPATCH_DELAY) {
-        for (const runtime of this.runtimes) {
-          if (runtime.kind === 'police' && runtime.responder) runtime.pursuit = true;
-        }
+      if (this.dispatchTimer >= DISPATCH_DELAY && this.activePursuers() === 0) {
+        this.dispatchPolice(player);
       }
       return;
     }
     this.dispatchTimer = 0;
     for (const runtime of this.runtimes) {
-      if (runtime.kind === 'police') runtime.pursuit = false;
+      if (runtime.kind !== 'police') continue;
+      runtime.pursuit = false;
+      runtime.active = false;
+      runtime.headlightsOn = false;
+      runtime.brakeLightsOn = false;
+      runtime.vx = 0;
+      runtime.vz = 0;
+      runtime.entity.setVisible(false);
+    }
+  }
+
+  /**
+   * Picks the two road intersections farthest from the player, places the
+   * pre-created cruisers there while hidden, then reveals them. This avoids
+   * the old pop-in next to the player and keeps Ocean Drive clear at 0 stars.
+   */
+  private dispatchPolice(player: PlayerSnapshot): void {
+    const px = player.x;
+    const pz = player.z;
+    const candidates = this.runtimes
+      .filter((runtime) => runtime.kind === 'police' && runtime.candidate)
+      .map((runtime) => ({
+        runtime,
+        distance: Math.hypot(runtime.homeX - px, runtime.homeZ - pz),
+      }))
+      .sort((a, b) => b.distance - a.distance)
+      .slice(0, ACTIVE_POLICE);
+    for (const { runtime } of candidates) {
+      runtime.active = true;
+      runtime.pursuit = true;
+      runtime.x = runtime.homeX;
+      runtime.z = runtime.homeZ;
+      runtime.yaw = runtime.homeYaw;
+      runtime.vx = 0;
+      runtime.vz = 0;
+      runtime.forwardSpeed = 0;
+      runtime.steer = 0;
+      runtime.pitch = 0;
+      runtime.roll = 0;
+      runtime.headlightsEnabled = true;
+      runtime.headlightsOn = true;
+      runtime.brakeLightsOn = false;
+      runtime.entity.setVisible(true);
+      const ground = this.measureGround(runtime);
+      runtime.y = ground.y;
+      runtime.entity.setPose({
+        x: runtime.x,
+        y: runtime.y,
+        z: runtime.z,
+        yaw: runtime.yaw,
+        pitch: 0,
+        roll: 0,
+      });
     }
   }
 
@@ -625,38 +819,87 @@ export class VehicleSystem implements VehicleAccess {
     if (runtime.route.length === 0) return;
     let [targetX, targetZ] = runtime.route[runtime.routeIndex]!;
     let distance = Math.hypot(targetX - runtime.x, targetZ - runtime.z);
-    if (distance < 5) {
+    if (distance < 6) {
       runtime.routeIndex = (runtime.routeIndex + 1) % runtime.route.length;
       [targetX, targetZ] = runtime.route[runtime.routeIndex]!;
       distance = Math.hypot(targetX - runtime.x, targetZ - runtime.z);
     }
     const desiredYaw = Math.atan2(targetX - runtime.x, targetZ - runtime.z);
+    const headingError = Math.abs(angleDelta(runtime.yaw, desiredYaw));
     let steer = clamp(angleDelta(runtime.yaw, desiredYaw) * 1.9, -1, 1);
     const forward =
       runtime.vx * Math.sin(runtime.yaw) + runtime.vz * Math.cos(runtime.yaw);
     let throttle = forward < runtime.cruiseSpeed - 0.15 ? 0.7 : 0;
-    // Civilian drivers brake for the player on foot in their path.
+    let cornerSpeed = runtime.cruiseSpeed;
+    if (headingError > 0.4) {
+      // A car that carries cruise speed into a 90-degree lane change or a
+      // route-end turn runs wide into the kerb, then oscillates in reverse.
+      // Shed speed first so the steering radius fits inside the 14m road.
+      cornerSpeed = clamp(
+        runtime.cruiseSpeed * (1 - (headingError / Math.PI) * 0.78),
+        1.9,
+        runtime.cruiseSpeed,
+      );
+      steer = clamp(angleDelta(runtime.yaw, desiredYaw) * 2.4, -1, 1);
+      if (forward > cornerSpeed + 0.25) throttle = -0.8;
+      else if (forward < cornerSpeed - 0.1) throttle = 0.5;
+      else throttle = 0.2;
+    }
+    // Civilian drivers brake for the player on foot directly in their path.
     if (player.mode === 'foot') {
       const dx = player.x - runtime.x;
       const dz = player.z - runtime.z;
       const ahead = dx * Math.sin(runtime.yaw) + dz * Math.cos(runtime.yaw);
       const lateral = dx * -Math.cos(runtime.yaw) + dz * Math.sin(runtime.yaw);
-      if (ahead > 0 && ahead < 3.6 && Math.abs(lateral) < 1.9) {
+      if (ahead > 0 && ahead < 3.2 && Math.abs(lateral) < 1.6) {
         throttle = -0.5;
-        if (Math.abs(lateral) > 0.5) steer = lateral > 0 ? -0.55 : 0.55;
+        if (Math.abs(lateral) > 0.45) steer = lateral > 0 ? -0.55 : 0.55;
       }
+    }
+    // Keep a safe following distance behind the car ahead in the same lane.
+    const aheadCar = this.nearestAhead(runtime);
+    if (aheadCar !== null && aheadCar < 9) {
+      throttle = aheadCar < 5.5 ? -0.65 : Math.min(throttle, 0);
     }
     this.handleStuck(runtime, dt, throttle > 0, steer);
     if (runtime.reverseTimer > 0) {
       throttle = -1;
       steer = -steer;
     }
-    this.drive(runtime, dt, throttle, steer, false, runtime.cruiseSpeed);
+    this.drive(
+      runtime,
+      dt,
+      throttle,
+      steer,
+      false,
+      Math.min(runtime.cruiseSpeed, cornerSpeed),
+    );
     runtime.headlightsOn = true;
     runtime.brakeLightsOn = throttle < 0 || (throttle === 0 && forward > 0.5);
   }
 
+  /** Distance to the closest solid car ahead inside a narrow lane corridor. */
+  private nearestAhead(runtime: VehicleRuntime): number | null {
+    const forwardX = Math.sin(runtime.yaw);
+    const forwardZ = Math.cos(runtime.yaw);
+    const rightX = -Math.cos(runtime.yaw);
+    const rightZ = Math.sin(runtime.yaw);
+    let best: number | null = null;
+    for (const other of this.runtimes) {
+      if (other === runtime || !other.active) continue;
+      const dx = other.x - runtime.x;
+      const dz = other.z - runtime.z;
+      const ahead = dx * forwardX + dz * forwardZ;
+      const lateral = dx * rightX + dz * rightZ;
+      if (ahead <= 0.5 || ahead > 11 || Math.abs(lateral) > 1.9) continue;
+      if (best === null || ahead < best) best = ahead;
+    }
+    return best;
+  }
+
   private updatePursuit(dt: number, runtime: VehicleRuntime, player: PlayerSnapshot): void {
+    // Ocean Drive is the pursuit spine; flanking offsets make the two cruisers
+    // approach from opposite ends instead of stacking on the same point.
     const targetX = 1.5;
     const targetZ = player.z + runtime.flankOffset;
     const dx = targetX - runtime.x;
@@ -672,6 +915,10 @@ export class VehicleSystem implements VehicleAccess {
     let throttle = 0;
     if (forward > desiredSpeed + 1.2) throttle = -1;
     else if (forward < desiredSpeed - 1.2) throttle = 1;
+    const aheadCar = this.nearestAhead(runtime);
+    if (aheadCar !== null && aheadCar < 7) {
+      throttle = aheadCar < 4.5 ? -0.7 : Math.min(throttle, 0);
+    }
     this.handleStuck(runtime, dt, throttle > 0, steer);
     if (runtime.reverseTimer > 0) {
       throttle = -1;
@@ -695,11 +942,22 @@ export class VehicleSystem implements VehicleAccess {
       runtime.stuckTimer += dt;
       if (runtime.stuckTimer > 1.0) {
         runtime.stuckTimer = 0;
-        runtime.reverseTimer = 0.85;
+        runtime.stuckCount += 1;
+        runtime.reverseTimer = runtime.stuckCount > 1 ? 1.8 : 1.1;
         runtime.steer = -steer;
+        if (runtime.stuckCount > 1 && runtime.route.length > 1) {
+          // Repeated kerb contact means the current waypoint is not reachable
+          // from this pose. Keep the car visible (no teleport or yaw snap) but
+          // reverse toward the next waypoint instead of grinding the same
+          // corner forever.
+          runtime.stuckCount = 0;
+          runtime.reverseTimer = 1.8;
+          runtime.routeIndex = (runtime.routeIndex + 1) % runtime.route.length;
+        }
       }
     } else {
       runtime.stuckTimer = 0;
+      if (speed > 1.5) runtime.stuckCount = 0;
     }
   }
 
@@ -720,11 +978,14 @@ export class VehicleSystem implements VehicleAccess {
     const drifting =
       handbrake && Math.abs(steerTarget) > 0.1 && speed0 > 5;
     const speedFactor = clamp(speed0 / 14, 0, 1);
+    const highSpeed = clamp((speed0 - 8) / 15, 0, 1);
+    const steeringAuthority = 1 - handling.steeringFalloff * highSpeed * highSpeed;
     const direction = forward0 >= 0 ? 1 : -1;
     const turnRate =
       runtime.steer *
       handling.steerRate *
       (0.55 + 0.45 * speedFactor) *
+      steeringAuthority *
       (drifting ? handling.driftSteer : 1) *
       clamp(speed0 / 3.5, 0, 1) *
       direction;
@@ -739,7 +1000,9 @@ export class VehicleSystem implements VehicleAccess {
     let lateral = runtime.vx * newRightX + runtime.vz * newRightZ;
 
     if (throttle > 0) {
-      forward += handling.acceleration * throttle * dt;
+      const speedRatio = clamp(Math.abs(forward) / handling.maxSpeed, 0, 1);
+      const pull = handling.acceleration * (1 - handling.accelerationFalloff * speedRatio * speedRatio);
+      forward += pull * throttle * dt;
     } else if (throttle < 0) {
       if (forward > 0.4) forward -= handling.braking * -throttle * dt;
       else forward -= handling.reverseAcceleration * -throttle * dt;
@@ -748,6 +1011,15 @@ export class VehicleSystem implements VehicleAccess {
     }
     if (handbrake) {
       forward -= Math.sign(forward) * Math.min(Math.abs(forward), handling.handbrake * dt);
+    }
+    // Stability assist: hard steering at speed sheds a little longitudinal
+    // speed, so the roundabout and beach don't demand perfect precision.
+    // Handbrake drifts keep their authored momentum, so the smoke/skid feel is
+    // not cut short.
+    const steerLoad = Math.abs(steerTarget);
+    if (!handbrake && steerLoad > 0.15 && speed0 > 8) {
+      const cornerDrag = 5.5 * steerLoad * clamp((speed0 - 8) / 14, 0, 1);
+      forward -= Math.sign(forward) * Math.min(Math.abs(forward), cornerDrag * dt);
     }
     forward = clamp(forward, -handling.reverseSpeed, Math.min(handling.maxSpeed, speedLimit));
     lateral *= Math.exp(-(drifting ? handling.driftGrip : handling.grip) * dt);
@@ -779,7 +1051,7 @@ export class VehicleSystem implements VehicleAccess {
     runtime.pitch += (pitchTarget - runtime.pitch) * dampFactor(7.5, dt);
     runtime.roll += (rollTarget - runtime.roll) * dampFactor(7.5, dt);
 
-    runtime.headlightsOn = true;
+    runtime.headlightsOn = runtime.kind === 'parked' ? runtime.headlightsOn : runtime.headlightsEnabled;
     runtime.brakeLightsOn = throttle < 0 || handbrake;
     runtime.entity.setPose({
       x: runtime.x,
@@ -790,6 +1062,111 @@ export class VehicleSystem implements VehicleAccess {
       roll: runtime.roll,
     });
     runtime.entity.updateWheels(dt, runtime.forwardSpeed, runtime.steer * 0.46);
+  }
+
+  /**
+   * Pairwise OBB separation. Vehicles are solid to each other, so impacts
+   * visibly slow the player, shove traffic and prevent pass-through.
+   */
+  private resolveVehicleCollisions(): void {
+    for (let aIndex = 0; aIndex < this.runtimes.length; aIndex += 1) {
+      const a = this.runtimes[aIndex]!;
+      if (!a.active) continue;
+      for (let bIndex = aIndex + 1; bIndex < this.runtimes.length; bIndex += 1) {
+        const b = this.runtimes[bIndex]!;
+        if (!b.active) continue;
+        const contact = this.vehicleContact(a, b);
+        if (!contact) continue;
+        const { normalX, normalZ, depth } = contact;
+        const push = depth * 0.5 + 0.01;
+        a.x -= normalX * push;
+        a.z -= normalZ * push;
+        b.x += normalX * push;
+        b.z += normalZ * push;
+        const closing = (b.vx - a.vx) * normalX + (b.vz - a.vz) * normalZ;
+        if (closing < 0) {
+          const impulse = Math.min(8, -closing) * 0.45;
+          a.vx -= normalX * impulse;
+          a.vz -= normalZ * impulse;
+          b.vx += normalX * impulse;
+          b.vz += normalZ * impulse;
+          if (
+            (a === this.active || b === this.active) &&
+            -closing > 2.4 &&
+            a.crashCooldown <= 0 &&
+            b.crashCooldown <= 0
+          ) {
+            const impactSpeed = -closing;
+            a.crashCooldown = 0.45;
+            b.crashCooldown = 0.45;
+            this.pendingCrashes.push({
+              x: (a.x + b.x) / 2,
+              z: (a.z + b.z) / 2,
+              impactSpeed,
+            });
+          }
+        }
+        a.entity.setPose({
+          x: a.x,
+          y: a.y,
+          z: a.z,
+          yaw: a.yaw,
+          pitch: a.pitch,
+          roll: a.roll,
+        });
+        b.entity.setPose({
+          x: b.x,
+          y: b.y,
+          z: b.z,
+          yaw: b.yaw,
+          pitch: b.pitch,
+          roll: b.roll,
+        });
+      }
+    }
+  }
+
+  /** Separating-axis test for two ground vehicle rectangles. */
+  private vehicleContact(
+    a: VehicleRuntime,
+    b: VehicleRuntime,
+  ): { normalX: number; normalZ: number; depth: number } | null {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const aForwardX = Math.sin(a.yaw);
+    const aForwardZ = Math.cos(a.yaw);
+    const aRightX = -Math.cos(a.yaw);
+    const aRightZ = Math.sin(a.yaw);
+    const bForwardX = Math.sin(b.yaw);
+    const bForwardZ = Math.cos(b.yaw);
+    const bRightX = -Math.cos(b.yaw);
+    const bRightZ = Math.sin(b.yaw);
+    const axes: Array<[number, number]> = [
+      [aForwardX, aForwardZ],
+      [aRightX, aRightZ],
+      [bForwardX, bForwardZ],
+      [bRightX, bRightZ],
+    ];
+    let bestDepth = Number.POSITIVE_INFINITY;
+    let bestX = 0;
+    let bestZ = 0;
+    for (const [axisX, axisZ] of axes) {
+      const projectedA =
+        a.dimensions.length / 2 * Math.abs(aForwardX * axisX + aForwardZ * axisZ) +
+        a.dimensions.width / 2 * Math.abs(aRightX * axisX + aRightZ * axisZ);
+      const projectedB =
+        b.dimensions.length / 2 * Math.abs(bForwardX * axisX + bForwardZ * axisZ) +
+        b.dimensions.width / 2 * Math.abs(bRightX * axisX + bRightZ * axisZ);
+      const overlap = projectedA + projectedB - Math.abs(dx * axisX + dz * axisZ);
+      if (overlap <= 0) return null;
+      if (overlap < bestDepth) {
+        bestDepth = overlap;
+        const sign = dx * axisX + dz * axisZ >= 0 ? 1 : -1;
+        bestX = axisX * sign;
+        bestZ = axisZ * sign;
+      }
+    }
+    return { normalX: bestX, normalZ: bestZ, depth: bestDepth };
   }
 
   private detectPropHits(runtime: VehicleRuntime): void {
@@ -820,6 +1197,23 @@ export class VehicleSystem implements VehicleAccess {
       this.outOfWorldCount += 1;
       runtime.vx = x === nextX ? runtime.vx : 0;
       runtime.vz = z === nextZ ? runtime.vz : 0;
+    }
+    // The roundabout planter is a raised island. Resolve against its kerb as a
+    // circle so a car glances along the rim instead of cutting across the
+    // palms; the fixed replay still slides into the south-east delivery lane.
+    const islandRadius = ROUNDABOUT_ISLAND_RADIUS + runtime.dimensions.width * 0.5;
+    const dx = x - ROUNDABOUT_X;
+    const dz = z - ROUNDABOUT_Z;
+    const islandDistance = Math.hypot(dx, dz);
+    if (islandDistance < islandRadius) {
+      if (islandDistance > 0.0001) {
+        const scale = islandRadius / islandDistance;
+        x = ROUNDABOUT_X + dx * scale;
+        z = ROUNDABOUT_Z + dz * scale;
+      } else {
+        x = ROUNDABOUT_X + islandRadius;
+        z = ROUNDABOUT_Z;
+      }
     }
     if (!this.blocked(runtime, x, z)) {
       runtime.x = x;
@@ -866,6 +1260,24 @@ export class VehicleSystem implements VehicleAccess {
     return false;
   }
 
+  private pointInVehicle(
+    runtime: VehicleRuntime,
+    x: number,
+    z: number,
+    radius: number,
+  ): boolean {
+    const dx = x - runtime.x;
+    const dz = z - runtime.z;
+    const cos = Math.cos(runtime.yaw);
+    const sin = Math.sin(runtime.yaw);
+    const localX = dx * -cos + dz * sin;
+    const localZ = dx * sin + dz * cos;
+    return (
+      Math.abs(localX) < runtime.dimensions.width / 2 + radius &&
+      Math.abs(localZ) < runtime.dimensions.length / 2 + radius
+    );
+  }
+
   private overlapsBoxCollider(runtime: VehicleRuntime, collider: AabbCollider): boolean {
     const halfWidth = runtime.dimensions.width / 2 + FOOT_CLEARANCE;
     const halfLength = runtime.dimensions.length / 2 + FOOT_CLEARANCE;
@@ -876,7 +1288,7 @@ export class VehicleSystem implements VehicleAccess {
     // local frame as well.
     const dx = (collider.minX + collider.maxX) / 2 - runtime.x;
     const dz = (collider.minZ + collider.maxZ) / 2 - runtime.z;
-    const localX = dx * cos - dz * sin;
+    const localX = dx * -cos + dz * sin;
     const localZ = dx * sin + dz * cos;
     if (Math.abs(localX) <= halfWidth && Math.abs(localZ) <= halfLength) {
       return true;
@@ -964,7 +1376,7 @@ export class VehicleSystem implements VehicleAccess {
       }
     }
     for (const other of this.runtimes) {
-      if (other === active) continue;
+      if (other === active || !other.active) continue;
       const dx = x - other.x;
       const dz = z - other.z;
       const cos = Math.cos(other.yaw);

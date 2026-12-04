@@ -23,14 +23,18 @@ const VALID_VIEWS = new Set<ReviewView>([
   'pursuit_overhead',
 ]);
 
-const FOLLOW_DISTANCE = 6.0;
-const DRIVING_DISTANCE = 7.3;
+const FOLLOW_DISTANCE = 7.0;
+const DRIVING_DISTANCE = 7.9;
 const FOLLOW_FOV = 56;
 const DRIVING_FOV = 58;
+const FOLLOW_HEIGHT = 1.58;
+const DRIVING_HEIGHT = 1.3;
 const YAW_RATE = 2.4;
 const PITCH_RATE = 1.7;
 const MOUSE_YAW = 0.0042;
 const MOUSE_PITCH = 0.0034;
+const FOLLOW_DAMP = 10;
+const DRIVE_ALIGN_DAMP = 2.6;
 
 const POSES: Record<Exclude<ReviewView, 'follow'>, ViewPose> = {
   ocean_drive: {
@@ -69,7 +73,8 @@ export class CameraSystem {
   private viewName: ReviewView = 'follow';
   private followYaw = Math.PI / 2;
   private followPitch = -0.18;
-  private lastMode: 'foot' | 'driving' = 'foot';
+  /** 0 = on foot, 1 = driving; damped so mode changes never snap the lens. */
+  private modeBlend = 0;
   private readonly smoothedTarget = new THREE.Vector3();
   private readonly smoothedPosition = new THREE.Vector3();
   private readonly scratchTarget = new THREE.Vector3();
@@ -97,11 +102,11 @@ export class CameraSystem {
   setView(name: string, player: PlayerSnapshot, world: WorldQuery): void {
     if (!VALID_VIEWS.has(name as ReviewView)) return;
     this.viewName = name as ReviewView;
+    this.modeBlend = player.mode === 'driving' ? 1 : 0;
     if (this.viewName === 'follow' && player.mode === 'driving') {
       this.followYaw = player.yaw;
       this.followPitch = -0.15;
     }
-    this.lastMode = player.mode;
     this.applyView(player, world, true);
   }
 
@@ -112,17 +117,12 @@ export class CameraSystem {
     world: WorldQuery,
   ): void {
     if (this.viewName === 'follow') {
-      if (player.mode !== this.lastMode) {
-        if (player.mode === 'driving') {
-          this.followYaw = player.yaw;
-          this.followPitch = -0.15;
-        }
-        this.lastMode = player.mode;
-      }
+      const targetBlend = player.mode === 'driving' ? 1 : 0;
+      this.modeBlend += (targetBlend - this.modeBlend) * dampFactor(6, dt);
       const orbited = this.handleOrbitInput(dt, input);
       if (player.mode === 'driving' && !orbited) {
-        this.followYaw += angleDelta(this.followYaw, player.yaw) * dampFactor(3.2, dt);
-        this.followPitch += (-0.15 - this.followPitch) * dampFactor(2.4, dt);
+        this.followYaw += angleDelta(this.followYaw, player.yaw) * dampFactor(DRIVE_ALIGN_DAMP, dt);
+        this.followPitch += (-0.15 - this.followPitch) * dampFactor(2.2, dt);
       }
       this.applyView(player, world, false, dt);
     }
@@ -174,13 +174,15 @@ export class CameraSystem {
       return;
     }
 
-    const driving = player.mode === 'driving';
-    const followDistance = driving ? DRIVING_DISTANCE : FOLLOW_DISTANCE;
-    this.scratchTarget.set(player.x, player.y + (driving ? 1.28 : 1.58), player.z);
+    const driving = this.modeBlend;
+    const followDistance =
+      FOLLOW_DISTANCE + (DRIVING_DISTANCE - FOLLOW_DISTANCE) * driving;
+    const targetHeight = FOLLOW_HEIGHT + (DRIVING_HEIGHT - FOLLOW_HEIGHT) * driving;
+    this.scratchTarget.set(player.x, player.y + targetHeight, player.z);
     if (snap) {
       this.smoothedTarget.copy(this.scratchTarget);
     } else {
-      this.smoothedTarget.lerp(this.scratchTarget, dampFactor(10, dt));
+      this.smoothedTarget.lerp(this.scratchTarget, dampFactor(FOLLOW_DAMP, dt));
     }
 
     const cosPitch = Math.cos(this.followPitch);
@@ -206,10 +208,10 @@ export class CameraSystem {
     if (snap) {
       this.smoothedPosition.copy(this.scratchDesired);
     } else {
-      this.smoothedPosition.lerp(this.scratchDesired, dampFactor(12, dt));
+      this.smoothedPosition.lerp(this.scratchDesired, dampFactor(FOLLOW_DAMP, dt));
     }
 
-    this.camera.fov = driving ? DRIVING_FOV : FOLLOW_FOV;
+    this.camera.fov = FOLLOW_FOV + (DRIVING_FOV - FOLLOW_FOV) * driving;
     this.camera.position.copy(this.smoothedPosition);
     this.camera.lookAt(this.smoothedTarget);
     this.camera.updateProjectionMatrix();

@@ -35,17 +35,13 @@ export class VehicleEntity {
   private readonly wheels: WheelRig[] = [];
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
-  private readonly headlightSpots: THREE.SpotLight[] = [];
-  private readonly headlightCones: THREE.Object3D[] = [];
   private readonly headlightPools: THREE.Mesh[] = [];
   private readonly headlightGlows: THREE.Sprite[] = [];
+  private readonly headlightLenses: THREE.Mesh[] = [];
   private readonly brakeLenses: THREE.Object3D[] = [];
   private readonly brakeGlows: THREE.Sprite[] = [];
-  private readonly brakeLight: THREE.PointLight;
   private readonly policeRed: THREE.Mesh | null = null;
   private readonly policeBlue: THREE.Mesh | null = null;
-  private readonly policeRedLight: THREE.PointLight | null = null;
-  private readonly policeBlueLight: THREE.PointLight | null = null;
   private wheelSpin = 0;
 
   constructor(
@@ -110,38 +106,16 @@ export class VehicleEntity {
     const headlightX = width * 0.32;
     const warm = 0xffd39a;
     for (const side of [-1, 1]) {
-      const spot = new THREE.SpotLight(warm, 0, 27, 0.33, 0.62, 1.7);
-      spot.position.set(side * headlightX, 0.68, frontZ);
-      spot.target.position.set(side * headlightX * 1.35, 0.12, frontZ + 17);
-      spot.castShadow = false;
-      this.root.add(spot, spot.target);
-      this.headlightSpots.push(spot);
-
-      const cone = new THREE.Mesh(
-        this.ownedCone(2.35, 12.5),
-        new THREE.MeshBasicMaterial({
-          color: warm,
-          transparent: true,
-          opacity: 0.042,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-          toneMapped: false,
-        }),
-      );
-      this.ownedMaterials.push(cone.material as THREE.Material);
-      cone.rotation.x = -Math.PI / 2;
-      cone.position.set(side * headlightX, 0.66, frontZ + 6.35);
-      this.root.add(cone);
-      this.headlightCones.push(cone);
-
+      // The real beam is owned by VehicleLights' single shared rig. Each shell
+      // keeps only cheap emissive lamp dressing, so parked traffic never adds
+      // dozens of real lights to every lit material in the scene.
       const pool = new THREE.Mesh(
-        this.ownedPlane(2.3, 9.5),
+        this.ownedPlane(2.9, 12.5),
         new THREE.MeshBasicMaterial({
           map: glowTexture(),
           color: warm,
           transparent: true,
-          opacity: 0.15,
+          opacity: 0.19,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           toneMapped: false,
@@ -149,7 +123,7 @@ export class VehicleEntity {
       );
       this.ownedMaterials.push(pool.material as THREE.Material);
       pool.rotation.x = -Math.PI / 2;
-      pool.position.set(side * headlightX * 0.62, 0.045, frontZ + 5.2);
+      pool.position.set(side * headlightX * 0.62, 0.045, frontZ + 6.5);
       this.root.add(pool);
       this.headlightPools.push(pool);
 
@@ -167,6 +141,7 @@ export class VehicleEntity {
       this.ownedMaterials.push(lens.material as THREE.Material);
       lens.position.set(side * headlightX, 0.62, length * 0.5 + 0.03);
       this.root.add(lens);
+      this.headlightLenses.push(lens);
 
       const headlightGlow = new THREE.Sprite(
         new THREE.SpriteMaterial({
@@ -219,9 +194,6 @@ export class VehicleEntity {
       this.root.add(brakeGlow);
       this.brakeGlows.push(brakeGlow);
     }
-    this.brakeLight = new THREE.PointLight(0xff2d1c, 0, 7, 2);
-    this.brakeLight.position.set(0, 0.72, -length * 0.5 - 0.5);
-    this.root.add(this.brakeLight);
 
     if (this.dimensions.lightbar) {
       const red = new THREE.Mesh(
@@ -251,13 +223,6 @@ export class VehicleEntity {
       blue.position.set(0.28, height + 0.12, 0.15);
       this.root.add(blue);
       this.policeBlue = blue;
-
-      this.policeRedLight = new THREE.PointLight(0xff2418, 0, 13, 2);
-      this.policeRedLight.position.set(-0.32, height + 0.24, 0.15);
-      this.root.add(this.policeRedLight);
-      this.policeBlueLight = new THREE.PointLight(0x2c7dff, 0, 13, 2);
-      this.policeBlueLight.position.set(0.32, height + 0.24, 0.15);
-      this.root.add(this.policeBlueLight);
     }
   }
 
@@ -276,22 +241,18 @@ export class VehicleEntity {
 
   setLights(state: VehicleLightState): void {
     const headlights = state.headlights;
-    for (const spot of this.headlightSpots) spot.intensity = headlights ? 26 : 0;
-    for (const cone of this.headlightCones) cone.visible = headlights;
     for (const pool of this.headlightPools) pool.visible = headlights;
     for (const glow of this.headlightGlows) glow.visible = headlights;
+    for (const lens of this.headlightLenses) lens.visible = headlights;
     for (const lens of this.brakeLenses) lens.visible = state.brake;
     for (const glow of this.brakeGlows) glow.visible = state.brake;
-    this.brakeLight.intensity = state.brake ? 8 : 0;
 
-    if (this.policeRed && this.policeBlue && this.policeRedLight && this.policeBlueLight) {
+    if (this.policeRed && this.policeBlue) {
       const flash = state.pursuing ? 0.5 + 0.5 * Math.sin(state.policePhase * Math.PI * 2) : 0;
       const red = state.pursuing ? Math.max(0, flash * 1.4 - 0.2) : 0;
       const blue = state.pursuing ? Math.max(0, -flash * 1.4 - 0.2 + 1.2) : 0;
       (this.policeRed.material as THREE.MeshBasicMaterial).opacity = 0.25 + red * 0.75;
       (this.policeBlue.material as THREE.MeshBasicMaterial).opacity = 0.25 + blue * 0.75;
-      this.policeRedLight.intensity = red * 12;
-      this.policeBlueLight.intensity = blue * 12;
     }
   }
 
@@ -381,12 +342,6 @@ export class VehicleEntity {
     segments: number,
   ): THREE.CylinderGeometry {
     const geometry = new THREE.CylinderGeometry(radiusTop, radiusBottom, height, segments);
-    this.ownedGeometries.push(geometry);
-    return geometry;
-  }
-
-  private ownedCone(radius: number, height: number): THREE.ConeGeometry {
-    const geometry = new THREE.ConeGeometry(radius, height, 20, 1, true);
     this.ownedGeometries.push(geometry);
     return geometry;
   }

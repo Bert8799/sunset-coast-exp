@@ -21,7 +21,6 @@ interface BeaconRig {
   glow: THREE.Sprite;
   label: THREE.Sprite | null;
   labelBaseY: number;
-  light: THREE.PointLight;
   prominent: boolean;
   ringMaterials: THREE.MeshBasicMaterial[];
 }
@@ -42,6 +41,7 @@ export class MissionBeaconEntity {
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
   private readonly ownTextures: THREE.Texture[] = [];
+  private readonly targetLight: THREE.PointLight;
   private active = false;
   private elapsed = 0;
   private burstTimer = 0;
@@ -70,6 +70,13 @@ export class MissionBeaconEntity {
       true,
     );
     this.target.group.visible = false;
+
+    // Kept in the scene from boot (intensity zero until the mission starts) so
+    // activating the drop-off never changes the light count and recompiles
+    // every lit material on the first E press.
+    this.targetLight = new THREE.PointLight(TARGET_COLOR, 0, 18, 2);
+    this.targetLight.position.set(targetPoint.x, targetPoint.y + 2.4, targetPoint.z);
+    scene.add(this.targetLight);
 
     this.burstGroup = new THREE.Group();
     this.burstGroup.position.set(targetPoint.x, targetPoint.y + 0.06, targetPoint.z);
@@ -131,6 +138,9 @@ export class MissionBeaconEntity {
     const slowPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 1.35 + 0.7);
     this.animateRig(this.pickup, pulse, slowPulse, !this.active);
     this.animateRig(this.target, pulse, slowPulse, this.active || this.burstTimer > 0);
+    this.targetLight.intensity = this.active || this.burstTimer > 0
+      ? 2.2 + pulse * 2.8
+      : 0;
 
     if (this.burstTimer > 0) {
       this.burstTimer = Math.max(0, this.burstTimer - dt);
@@ -161,6 +171,8 @@ export class MissionBeaconEntity {
     this.pickup.group.removeFromParent();
     this.target.group.removeFromParent();
     this.burstGroup.removeFromParent();
+    this.targetLight.removeFromParent();
+    this.targetLight.dispose();
   }
 
   private buildBeacon(
@@ -314,11 +326,6 @@ export class MissionBeaconEntity {
     label.visible = prominent;
     group.add(label);
 
-    const light = new THREE.PointLight(color, prominent ? 6 : 0, 18, 2);
-    light.position.y = 2.4;
-    light.visible = prominent;
-    group.add(light);
-
     return {
       group,
       ring,
@@ -330,7 +337,6 @@ export class MissionBeaconEntity {
       glow,
       label,
       labelBaseY,
-      light,
       prominent,
       ringMaterials: [ringMaterial, innerMaterial],
     };
@@ -343,7 +349,6 @@ export class MissionBeaconEntity {
     visible: boolean,
   ): void {
     if (!visible) {
-      rig.light.intensity = 0;
       return;
     }
     rig.ringMaterials[0]!.opacity = rig.prominent ? 0.3 + pulse * 0.22 : 0.2 + pulse * 0.11;
@@ -359,7 +364,6 @@ export class MissionBeaconEntity {
     rig.glow.scale.setScalar(2.35 + pulse * 0.5);
     rig.beam.material.opacity = 0.035 + slowPulse * 0.035;
     rig.core.material.opacity = 0.1 + pulse * 0.12;
-    rig.light.intensity = 2 + pulse * 2.8;
     if (rig.label) {
       rig.label.position.y = rig.labelBaseY + Math.sin(this.elapsed * 1.6) * 0.12;
     }

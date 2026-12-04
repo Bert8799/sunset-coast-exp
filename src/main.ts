@@ -71,8 +71,8 @@ async function boot(): Promise<void> {
   const propSystem = new PropSystem(world.scene, assets, world, world.colliders);
   const playerEntity = new PlayerEntity(world.scene, assets.model('player'));
   const vehicleSystem = new VehicleSystem(world.scene, assets, world);
-  const controller = new PlayerController(playerEntity, world, vehicleSystem);
   const pedSystem = new PedSystem(world.scene, assets, world, vehicleSystem);
+  const controller = new PlayerController(playerEntity, world, vehicleSystem, pedSystem);
   const wantedSystem = new WantedSystem();
   const missionSystem = new MissionSystem();
   const missionBeacon = new MissionBeaconEntity(
@@ -83,12 +83,13 @@ async function boot(): Promise<void> {
   missionBeacon.setActive(false);
   const cameraSystem = new CameraSystem(window.innerWidth / window.innerHeight);
   const driftFX = new DriftFX(world.scene);
-  const vehicleLights = new VehicleLights(vehicleSystem);
+  const vehicleLights = new VehicleLights(world.scene, vehicleSystem);
   const input = new InputSource(renderer.domElement);
   const audio = new AudioManager();
 
   const focus = new THREE.Vector3();
   let bannerTimer = 0;
+  let hudTick = 0;
   const showBanner = (text: string, alert: boolean): void => {
     hud.setBanner(text, alert);
     bannerTimer = 4.0;
@@ -113,14 +114,20 @@ async function boot(): Promise<void> {
     mission: MissionSnapshot,
   ): string => {
     if (mission.active) {
-      return `限时送达 · ${Math.ceil(mission.timeLeft)}秒 · 前往棕榈环岛`;
+      const stage = Math.min(mission.checkpointIndex + 1, mission.checkpointTotal);
+      return `限时送达 · ${Math.ceil(mission.timeLeft)}秒 · 途经点 ${stage}/${mission.checkpointTotal} · ${missionSystem.targetLabel}`;
     }
     if (wanted.stars > 0) return '通缉中 · 甩开警察';
     if (mission.completedCount > 0) return '自由漫步 · 送达完成';
     return '自由漫步 · 海洋大道';
   };
 
-  const updateHud = (player: PlayerSnapshot): void => {
+  const missionTarget = (): { x: number; z: number } => {
+    const checkpoint = missionSystem.nextCheckpoint;
+    return checkpoint ?? missionSystem.dropoff;
+  };
+
+  const updateHud = (player: PlayerSnapshot, forceMinimap = false): void => {
     const wanted = wantedSystem.snapshot();
     const mission = missionSystem.snapshot();
     const label = missionLabel(wanted, mission);
@@ -135,26 +142,30 @@ async function boot(): Promise<void> {
       mission.timeLeft,
       missionSystem.timeLimit,
       `${missionSystem.targetLabel} · ${Math.round(
-        missionSystem.distanceToDropoff(player),
+        missionSystem.distanceToTarget(player),
       )}m`,
     );
-    hud.updateMinimap({
-      playerX: player.x,
-      playerZ: player.z,
-      playerYaw: player.yaw,
-      vehicles: vehicleSystem.blips(),
-      missionActive: mission.active,
-      pickupX: missionSystem.pickup.x,
-      pickupZ: missionSystem.pickup.z,
-      dropoffX: missionSystem.dropoff.x,
-      dropoffZ: missionSystem.dropoff.z,
-    });
+    hudTick += 1;
+    if (forceMinimap || hudTick % 3 === 0) {
+      const target = missionTarget();
+      hud.updateMinimap({
+        playerX: player.x,
+        playerZ: player.z,
+        playerYaw: player.yaw,
+        vehicles: vehicleSystem.blips(),
+        missionActive: mission.active,
+        pickupX: missionSystem.pickup.x,
+        pickupZ: missionSystem.pickup.z,
+        dropoffX: target.x,
+        dropoffZ: target.z,
+      });
+    }
     if (bannerTimer > 0) {
       bannerTimer = Math.max(0, bannerTimer - FIXED_STEP);
       if (bannerTimer === 0) hud.setBanner(null);
     }
     if (player.mode === 'driving') {
-      hud.setPrompt('驾驶中', '[F] 下车 · [Space] 手刹 · [H] 喇叭', true);
+      hud.setPrompt('驾驶中', '[F] 下车 · [Space] 手刹 · [L] 车灯 · [H] 喇叭', true);
       return;
     }
     if (missionSystem.insidePickup(player)) {
@@ -186,6 +197,10 @@ async function boot(): Promise<void> {
     const cameraYaw = cameraSystem.orbitYaw;
     const playerBefore = controller.snapshot();
     vehicleSystem.update(FIXED_STEP, input, playerBefore, wantedSystem.wantedStars);
+    const lights = vehicleSystem.consumeLightToggle();
+    if (lights !== null) {
+      showBanner(lights ? '车灯已开启' : '车灯已关闭', false);
+    }
     controller.update(FIXED_STEP, input, cameraYaw);
 
     const carjack = vehicleSystem.consumeCarjack();
@@ -210,7 +225,27 @@ async function boot(): Promise<void> {
 
     let player = controller.snapshot();
     let vehicle = vehicleSnapshot();
-    pedSystem.update(FIXED_STEP, wantedSystem.wantedStars);
+    pedSystem.update(FIXED_STEP, wantedSystem.wantedStars, player.x, player.z);
+    for (const impact of pedSystem.consumeImpacts()) {
+      driftFX.spawnImpact(
+        impact.x,
+        world.heightAt(impact.x, impact.z),
+        impact.z,
+        impact.vx,
+        impact.vz,
+      );
+      audio.crash(impact.speed);
+    }
+    for (const crash of vehicleSystem.consumeCrashes()) {
+      driftFX.spawnImpact(
+        crash.x,
+        world.heightAt(crash.x, crash.z),
+        crash.z,
+        0,
+        0,
+      );
+      audio.crash(crash.impactSpeed);
+    }
     propSystem.update(FIXED_STEP);
 
     wantedSystem.update(FIXED_STEP, {
@@ -230,7 +265,17 @@ async function boot(): Promise<void> {
 
     missionSystem.update(FIXED_STEP, input, player);
     if (missionSystem.started) {
-      showBanner('接送任务开始 · 45秒内送达棕榈环岛', false);
+      showBanner('接送任务开始 · 途经 2 个检查点 · 45秒内送达棕榈环岛', false);
+    }
+    if (missionSystem.reachedCheckpoint) {
+      const route = missionSystem.routeProgress;
+      showBanner(
+        route.index < route.total
+          ? `途经点 ${route.index}/${route.total} · 前往${missionSystem.targetLabel}`
+          : '最后一段 · 前往棕榈环岛',
+        false,
+      );
+      audio.chime();
     }
     if (missionSystem.completed) {
       controller.addCash(MISSION_REWARD);
@@ -276,7 +321,7 @@ async function boot(): Promise<void> {
       camera: cameraSystem.snapshot(),
       vehicle: vehicleSnapshot(),
       carjack: { ejectedCount: vehicleSystem.ejectedCount },
-      peds: { panickingCount: pedSystem.panickingCount },
+      peds: { panickingCount: pedSystem.panickingCount, hitCount: pedSystem.hitCount },
       props: { destroyedCount: propSystem.destroyedCount },
       wanted,
       police: {
@@ -315,15 +360,13 @@ async function boot(): Promise<void> {
   world.update(0, focus, cameraSystem.camera.position);
   vehicleLights.update(0);
   missionBeacon.update(0);
-  updateHud(controller.snapshot());
+  updateHud(controller.snapshot(), true);
   playerEntity.update(0, world.heightAt(playerEntity.state.x, playerEntity.state.z));
+  // Warm every material (including the still-hidden mission beacon) while the
+  // loading card is up, so the first E press never compiles shaders mid-frame.
+  renderer.compile(world.scene, cameraSystem.camera);
   render();
   window.__GAME_DEBUG__ = bridge;
-  (window as unknown as { __DEBUG_VIEW__?: unknown }).__DEBUG_VIEW__ = {
-    scene: world.scene,
-    camera: cameraSystem.camera,
-    renderer,
-  };
   hud.setReady(gcaTest);
 
   const onResize = (): void => {
@@ -366,6 +409,7 @@ async function boot(): Promise<void> {
       pedSystem.dispose();
       propSystem.dispose();
       missionBeacon.dispose();
+      vehicleLights.dispose();
       vehicleSystem.dispose();
       playerEntity.dispose();
       world.dispose();

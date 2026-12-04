@@ -48,6 +48,7 @@ export class CoastBuilder {
   private readonly shadowMat: THREE.MeshBasicMaterial;
   private oceanMaterial!: THREE.ShaderMaterial;
   private foamMaterial!: THREE.ShaderMaterial;
+  private swashMaterial!: THREE.ShaderMaterial;
   private elapsed = 0;
 
   constructor(
@@ -77,6 +78,7 @@ export class CoastBuilder {
     this.elapsed += dt;
     if (this.oceanMaterial) this.oceanMaterial.uniforms.uTime!.value = this.elapsed;
     if (this.foamMaterial) this.foamMaterial.uniforms.uTime!.value = this.elapsed;
+    if (this.swashMaterial) this.swashMaterial.uniforms.uTime!.value = this.elapsed;
   }
 
   setSunDirection(direction: THREE.Vector3): void {
@@ -92,6 +94,7 @@ export class CoastBuilder {
     for (const geometry of this.extraGeometries) geometry.dispose();
     this.oceanMaterial?.dispose();
     this.foamMaterial?.dispose();
+    this.swashMaterial?.dispose();
     this.shadowMat.dispose();
   }
 
@@ -508,59 +511,30 @@ export class CoastBuilder {
     this.extraMaterials.push(wetSand.material as THREE.Material);
     this.extraGeometries.push(wetSand.geometry);
 
-    // Long, irregular foam ribbons read as surging surf from the follow view.
-    this.foamMaterial = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      uniforms: {
-        uTime: { value: 0 },
-        uColor: { value: new THREE.Color(0xfff4e2) },
-      },
-      vertexShader: `
-        varying vec3 vWorld;
-        void main() {
-          vec4 world = modelMatrix * vec4(position, 1.0);
-          vWorld = world.xyz;
-          gl_Position = projectionMatrix * viewMatrix * world;
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform vec3 uColor;
-        varying vec3 vWorld;
-        void main() {
-          float shore = vWorld.x - 96.0;
-          float wave = sin(shore * 1.6 - uTime * 1.9 + sin(vWorld.z * 0.13) * 2.2);
-          float broken = smoothstep(0.1, 0.85, wave) * smoothstep(0.8, 0.0, abs(shore - 1.4));
-          float edge = smoothstep(0.9, 0.0, abs(shore - 0.2 + sin(vWorld.z * 0.21 + uTime * 0.65) * 0.7));
-          float alpha = clamp(broken * 0.62 + edge * 0.55, 0.0, 0.78);
-          float gaps = smoothstep(0.25, 0.55, sin(vWorld.z * 0.9 + shore * 0.6 + uTime * 0.5) * 0.5 + 0.5);
-          alpha *= 0.5 + gaps * 0.5;
-          gl_FragColor = vec4(uColor, alpha);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
-    });
-    const foam = new THREE.Mesh(new THREE.PlaneGeometry(9, 3000, 1, 260), this.foamMaterial);
+    // Two animated foam sheets: a broad offshore crest set and a thinner swash
+    // that runs up the wet sand. Both use the same procedural shader, but
+    // different phase/speed so the white water visibly breaks and advances.
+    this.foamMaterial = this.createSurfMaterial(0, 0.96, 1.0);
+    const foam = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 3000, 1, 300),
+      this.foamMaterial,
+    );
     foam.rotation.x = -Math.PI / 2;
-    foam.position.set(98.7, BEACH_Y + 0.015, 0);
+    foam.position.set(104.0, BEACH_Y + 0.25, 0);
+    foam.renderOrder = 4;
     this.scene.add(foam);
     this.extraGeometries.push(foam.geometry);
 
-    const surfMat = new THREE.MeshBasicMaterial({
-      color: 0xfff8e8,
-      transparent: true,
-      opacity: 0.4,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    const surfLine = new THREE.Mesh(new THREE.PlaneGeometry(0.65, 3000), surfMat);
-    surfLine.rotation.x = -Math.PI / 2;
-    surfLine.position.set(96.5, BEACH_Y + 0.02, 0);
-    this.scene.add(surfLine);
-    this.extraMaterials.push(surfMat);
-    this.extraGeometries.push(surfLine.geometry);
+    this.swashMaterial = this.createSurfMaterial(1.85, 0.82, 1.28);
+    const swash = new THREE.Mesh(
+      new THREE.PlaneGeometry(16, 3000, 1, 260),
+      this.swashMaterial,
+    );
+    swash.rotation.x = -Math.PI / 2;
+    swash.position.set(91.0, BEACH_Y + 0.05, 0);
+    swash.renderOrder = 3;
+    this.scene.add(swash);
+    this.extraGeometries.push(swash.geometry);
 
     const wrack = wrackTexture().clone();
     wrack.wrapS = THREE.RepeatWrapping;
@@ -583,6 +557,80 @@ export class CoastBuilder {
     this.scene.add(wrackMesh);
     this.extraMaterials.push(wrackMat);
     this.extraGeometries.push(wrackMesh.geometry);
+  }
+
+  private createSurfMaterial(
+    phase: number,
+    opacity: number,
+    speed: number,
+  ): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uPhase: { value: phase },
+        uOpacity: { value: opacity },
+        uSpeed: { value: speed },
+        uColor: { value: new THREE.Color(0xfff3df) },
+      },
+      vertexShader: `
+        varying vec3 vWorld;
+        void main() {
+          vec4 world = modelMatrix * vec4(position, 1.0);
+          vWorld = world.xyz;
+          gl_Position = projectionMatrix * viewMatrix * world;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uPhase;
+        uniform float uOpacity;
+        uniform float uSpeed;
+        uniform vec3 uColor;
+        varying vec3 vWorld;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+        float vnoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+
+        void main() {
+          float shore = vWorld.x - 96.0;
+          float z = vWorld.z;
+          float t = uTime * uSpeed + uPhase;
+          float c1 = sin(shore * 1.02 - t * 2.0 + sin(z * 0.075 + t * 0.32) * 2.6);
+          float c2 = sin(shore * 1.52 - t * 2.55 + sin(z * 0.11 - t * 0.24) * 1.9 + 1.35);
+          float c3 = sin(shore * 2.35 - t * 3.2 + sin(z * 0.17 + t * 0.48) * 1.25 + 3.1);
+          float crest = smoothstep(0.22, 0.94, c1) * 0.6
+                      + smoothstep(0.5, 0.98, c2) * 0.42
+                      + smoothstep(0.72, 1.0, c3) * 0.24;
+          float envelope = smoothstep(-8.0, 0.5, shore) * smoothstep(19.0, 1.0, shore);
+          float n = vnoise(vec2(z * 0.32 + t * 0.9, shore * 0.6 - t * 0.35));
+          float lace = 0.28 + smoothstep(0.18, 0.82, n) * 0.72;
+          float edge = smoothstep(2.6, 0.0, abs(shore - 0.5 + sin(z * 0.18 + t * 0.55) * 1.7)) * 0.5;
+          float alpha = clamp(
+            (crest * envelope + edge * (0.35 + 0.65 * envelope)) * lace * uOpacity,
+            0.0,
+            0.95
+          );
+          gl_FragColor = vec4(uColor, alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
   }
 
   private buildOcean(): void {
@@ -686,12 +734,14 @@ export class CoastBuilder {
           col += uSunColor * spec * 3.4;
           col += uSunColor * glitter * 0.18;
           float shoreDist = vWorld.x - 96.0;
-          float bandA = sin(shoreDist * 1.55 - uTime * 1.9 + sin(vWorld.z * 0.11) * 2.4);
-          float bandB = sin(shoreDist * 2.4 - uTime * 1.4 + sin(vWorld.z * 0.19) * 1.8);
-          float foam = smoothstep(0.42, 0.9, bandA) * smoothstep(16.0, 0.0, shoreDist) * 0.8;
-          foam += smoothstep(0.58, 0.95, bandB) * smoothstep(9.0, 0.0, shoreDist) * 0.55;
-          foam += smoothstep(3.2, 0.0, abs(shoreDist - 0.7 + sin(vWorld.z * 0.25 + uTime * 0.7) * 1.1));
-          col = mix(col, vec3(0.98, 0.94, 0.86), clamp(foam, 0.0, 0.96));
+          float bandA = sin(shoreDist * 1.1 - uTime * 2.0 + sin(vWorld.z * 0.11) * 2.4);
+          float bandB = sin(shoreDist * 1.9 - uTime * 1.55 + sin(vWorld.z * 0.19) * 1.8);
+          float bandC = sin(shoreDist * 2.7 - uTime * 2.7 + sin(vWorld.z * 0.07) * 1.4 + 1.7);
+          float foam = smoothstep(0.3, 0.92, bandA) * smoothstep(30.0, 0.0, shoreDist) * 0.86;
+          foam += smoothstep(0.5, 0.96, bandB) * smoothstep(18.0, 0.0, shoreDist) * 0.62;
+          foam += smoothstep(0.62, 0.98, bandC) * smoothstep(11.0, 0.0, shoreDist) * 0.45;
+          foam += smoothstep(3.4, 0.0, abs(shoreDist - 0.6 + sin(vWorld.z * 0.25 + uTime * 0.7) * 1.3));
+          col = mix(col, vec3(1.0, 0.965, 0.9), clamp(foam, 0.0, 0.98));
           float rippleTone =
             sin(vWorld.x * 0.47 + vWorld.z * 0.23 + uTime * 1.1) * 0.5 +
             sin(vWorld.x * 0.21 - vWorld.z * 0.34 - uTime * 0.8) * 0.3;

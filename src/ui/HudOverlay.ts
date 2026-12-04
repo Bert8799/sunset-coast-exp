@@ -30,7 +30,7 @@ const CSS = `
 .sc-hud__brand { position: absolute; left: 30px; bottom: 26px; text-shadow: 0 2px 16px rgba(18,9,20,0.64); }
 .sc-hud__wordmark { font-family: Georgia, "Times New Roman", serif; font-size: 25px; line-height: 1; letter-spacing: 0.22em; color: #fff2dc; }
 .sc-hud__subtitle { margin-top: 8px; font-size: 11px; letter-spacing: 0.34em; color: rgba(255,238,213,0.74); }
-.sc-hud__hint { position: absolute; right: 30px; bottom: 28px; display: flex; align-items: center; gap: 10px; font-size: 12px; letter-spacing: 0.08em; color: rgba(255,247,232,0.78); text-shadow: 0 2px 12px rgba(18,9,20,0.8); }
+.sc-hud__hint { position: absolute; right: 30px; bottom: 28px; display: flex; align-items: center; gap: 10px; padding: 7px 11px; border: 1px solid rgba(255, 240, 215, 0.16); border-radius: 8px; background: rgba(26, 16, 30, 0.42); backdrop-filter: blur(6px); box-shadow: 0 6px 20px rgba(12,7,16,0.24); font-size: 12px; letter-spacing: 0.08em; color: rgba(255,247,232,0.86); text-shadow: 0 2px 12px rgba(18,9,20,0.8); }
 .sc-hud__key { display: inline-flex; justify-content: center; align-items: center; min-width: 22px; height: 22px; padding: 0 6px; border: 1px solid rgba(255,240,215,0.46); border-radius: 4px; background: rgba(30,19,32,0.38); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); font-size: 10px; letter-spacing: 0.04em; }
 .sc-hud__hint-copy { opacity: 0.82; }
 .sc-hud__prompt { position: absolute; left: 50%; bottom: 82px; display: flex; align-items: center; gap: 12px; padding: 9px 18px; border: 1px solid rgba(255, 238, 210, 0.22); border-radius: 9px; background: rgba(25, 16, 30, 0.46); box-shadow: 0 8px 28px rgba(15, 8, 20, 0.28); backdrop-filter: blur(7px); opacity: 0; transform: translate(-50%, 6px); transition: opacity 150ms ease, transform 150ms ease; }
@@ -123,7 +123,11 @@ export class HudOverlay {
   private lastBanner: string | null = null;
   private bannerAlert = false;
   private arrestVisible = false;
+  private lastArrestPercent = -1;
   private timerVisible = false;
+  private lastTimerValue = '';
+  private lastTimerFill = -1;
+  private lastTimerTarget = '';
   private minimapTick = 0;
 
   constructor(parent: HTMLElement) {
@@ -215,7 +219,7 @@ export class HudOverlay {
     if (driving !== this.lastDriving) {
       this.lastDriving = driving;
       this.hintRow.innerHTML = driving
-        ? `<span class="sc-hud__key">W</span><span class="sc-hud__key">A</span><span class="sc-hud__key">S</span><span class="sc-hud__key">D</span><span class="sc-hud__hint-copy">驾驶</span><span class="sc-hud__key">SPACE</span><span class="sc-hud__hint-copy">手刹漂移</span><span class="sc-hud__key">H</span><span class="sc-hud__hint-copy">喇叭</span><span class="sc-hud__key">F</span><span class="sc-hud__hint-copy">下车</span>`
+        ? `<span class="sc-hud__key">W</span><span class="sc-hud__key">A</span><span class="sc-hud__key">S</span><span class="sc-hud__key">D</span><span class="sc-hud__hint-copy">驾驶</span><span class="sc-hud__key">SPACE</span><span class="sc-hud__hint-copy">手刹漂移</span><span class="sc-hud__key">L</span><span class="sc-hud__hint-copy">车灯</span><span class="sc-hud__key">H</span><span class="sc-hud__hint-copy">喇叭</span><span class="sc-hud__key">F</span><span class="sc-hud__hint-copy">下车</span>`
         : `<span class="sc-hud__key">W</span><span class="sc-hud__key">A</span><span class="sc-hud__key">S</span><span class="sc-hud__key">D</span><span class="sc-hud__hint-copy">行走</span><span class="sc-hud__key">SHIFT</span><span class="sc-hud__hint-copy">奔跑</span><span class="sc-hud__key">F</span><span class="sc-hud__hint-copy">上车 / 抢车</span><span class="sc-hud__key">E</span><span class="sc-hud__hint-copy">接送任务</span><span class="sc-hud__key">← →</span><span class="sc-hud__hint-copy">环视</span>`;
     }
     if (label === this.lastLabel && hint === this.lastPrompt) return;
@@ -266,11 +270,22 @@ export class HudOverlay {
     const safe = Math.max(0, Math.ceil(timeLeft));
     const minutes = Math.floor(safe / 60);
     const seconds = safe % 60;
-    this.timerValue.textContent = `${minutes.toString().padStart(2, '0')}:${seconds
+    const text = `${minutes.toString().padStart(2, '0')}:${seconds
       .toString()
       .padStart(2, '0')}`;
-    this.timerFill.style.width = `${Math.max(0, Math.min(1, timeLeft / timeLimit)) * 100}%`;
-    this.timerTarget.textContent = `目的地 · ${targetLabel}`;
+    if (text !== this.lastTimerValue) {
+      this.lastTimerValue = text;
+      this.timerValue.textContent = text;
+    }
+    const fill = Math.round(Math.max(0, Math.min(1, timeLeft / timeLimit)) * 1000) / 10;
+    if (fill !== this.lastTimerFill) {
+      this.lastTimerFill = fill;
+      this.timerFill.style.width = `${fill}%`;
+    }
+    if (targetLabel !== this.lastTimerTarget) {
+      this.lastTimerTarget = targetLabel;
+      this.timerTarget.textContent = `目的地 · ${targetLabel}`;
+    }
   }
 
   /** Draws the live circular minimap from a read-only simulation frame. */
@@ -424,7 +439,11 @@ export class HudOverlay {
       this.arrestVisible = visible;
       this.arrest.classList.toggle('is-visible', visible);
     }
-    this.arrestFill.style.width = `${Math.round(Math.min(1, progress) * 100)}%`;
+    const percent = Math.round(Math.min(1, progress) * 100);
+    if (percent !== this.lastArrestPercent) {
+      this.lastArrestPercent = percent;
+      this.arrestFill.style.width = `${percent}%`;
+    }
   }
 
   setReady(immediate = false): void {
