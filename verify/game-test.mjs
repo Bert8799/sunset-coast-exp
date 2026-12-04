@@ -313,10 +313,14 @@ check(
 async function ensureDriving(x, z, yaw) {
   let s = await state();
   if (s.mode !== 'drive') {
-    await evaluate('window.__game.teleport(71.2, -14, 0)');
-    await tick(0.3);
-    await evaluate('window.__game.enterNearest()');
-    await tick(0.2);
+    const parked = JSON.parse(await evaluate('JSON.stringify(window.__game.parkedPos())'));
+    const pick = parked.find((q) => q.id !== 'police') ?? parked[0];
+    if (pick) {
+      await evaluate(`window.__game.teleport(${pick.x + 1.4}, ${pick.z}, 0)`);
+      await tick(0.3);
+      await evaluate('window.__game.enterNearest()');
+      await tick(0.2);
+    }
     s = await state();
   }
   await evaluate(`window.__game.teleportCar(${x}, ${z}, ${yaw})`);
@@ -339,6 +343,27 @@ check(
   jacked.mode === 'drive' && jacked.wanted > wantedBefore && jacked.peds > pedBefore,
   { mode: jacked.mode, wanted: [wantedBefore, jacked.wanted], peds: [pedBefore, jacked.peds], cruise },
 );
+
+// 4d. the ejected driver appears at the car door (and runs)
+const pedInfo = JSON.parse(await evaluate('JSON.stringify(window.__game.pedsInfo())'));
+const pedDistances = pedInfo.map((p) => Math.hypot(p.x - (jacked.car?.x ?? 0), p.z - (jacked.car?.z ?? 0)));
+const nearestPed = pedDistances.length > 0 ? Math.min(...pedDistances) : 999;
+const nearCar = pedInfo.filter((p, idx) => pedDistances[idx] < 15);
+check('ejected driver appears next to the stolen car', nearCar.length >= 1, {
+  nearest: Math.round(nearestPed * 10) / 10,
+  car: jacked.car,
+  near: nearCar,
+  pedCount: pedInfo.length,
+});
+
+// 4e. pedestrians never end up inside buildings
+await tick(18);
+const pedLater = JSON.parse(await evaluate('JSON.stringify(window.__game.pedsInfo())'));
+const inside = pedLater.filter((p) => p.blocked);
+check('pedestrians stay out of buildings', inside.length === 0, {
+  inside: inside.slice(0, 5),
+  total: pedLater.length,
+});
 
 // 5. destroy props by driving down the boulevard clutter
 const props = JSON.parse(await evaluate('JSON.stringify(window.__game.props())'));
@@ -377,6 +402,7 @@ check('police close the distance', Math.min(...dist1) < Math.min(...dist0) - 3, 
 });
 
 // 7. busted: stay pinned next to a cruiser for 4 seconds
+await ensureDriving(70, 20, 0);
 for (let i = 0; i < 20; i++) {
   const ps = JSON.parse(await evaluate('JSON.stringify(window.__game.policePos())'));
   const me = await state();

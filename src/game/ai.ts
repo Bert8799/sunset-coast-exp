@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ColliderWorld } from './collision.ts';
+import { groundHeightAt, type ColliderWorld } from './collision.ts';
 import { PLAYER } from './constants.ts';
 import { clamp, damp, dampAngle, wrapAngle } from './math.ts';
 import type { Vehicle, VehicleInput } from './vehicles.ts';
@@ -123,7 +123,7 @@ export class Pedestrian {
     this.current = name;
   }
 
-  update(dt: number, threat: PedThreat | null): void {
+  update(dt: number, threat: PedThreat | null, colliders?: ColliderWorld): void {
     const target = this.loop[this.targetIndex];
     if (!target) return;
 
@@ -152,6 +152,11 @@ export class Pedestrian {
 
     this.pos.x = clamp(this.pos.x, -92, 104);
     this.pos.z = clamp(this.pos.z, -100, 100);
+    if (colliders) {
+      const hit = colliders.resolveCircle(this.pos.x, this.pos.z, PLAYER.radius * 0.8);
+      this.pos.x = hit.x;
+      this.pos.z = hit.z;
+    }
     this.sync();
     this.mixer.update(dt);
   }
@@ -167,7 +172,7 @@ export class Pedestrian {
   }
 
   private sync(): void {
-    this.root.position.set(this.pos.x, 0, this.pos.z);
+    this.root.position.set(this.pos.x, groundHeightAt(this.pos.x, this.pos.z), this.pos.z);
     this.root.rotation.y = this.yaw;
   }
 }

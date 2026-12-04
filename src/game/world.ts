@@ -808,7 +808,7 @@ export class World {
       [54, -18],
       [-54, 54],
     ] as const) {
-      const r = 9.6;
+      const r = 10.8;
       this.pedLoops.push({
         points: [
           new THREE.Vector2(cx - r, cz - r),

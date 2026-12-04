@@ -381,7 +381,7 @@ export class Game {
     const threat = this.mode === 'drive' && this.playerCar
       ? { x: this.playerCar.pos.x, z: this.playerCar.pos.z, radius: 13, strength: sirenNear || this.playerCar.speed > 6 ? 1 : 0 }
       : { x: this.player.pos.x, z: this.player.pos.z, radius: 7, strength: 0 };
-    for (const ped of this.peds) ped.update(dt, threat);
+    for (const ped of this.peds) ped.update(dt, threat, this.world.colliders);
 
     // Police.
     const target = focus;
@@ -669,20 +669,36 @@ export class Game {
     this.cam.setMode('walk');
   }
 
+  /** +1 or -1: which side of the car the player is standing on. */
+  private playerSideOf(v: Vehicle): number {
+    const dx = this.player.pos.x - v.pos.x;
+    const dz = this.player.pos.z - v.pos.z;
+    const rightX = Math.cos(v.yaw);
+    const rightZ = -Math.sin(v.yaw);
+    return dx * rightX + dz * rightZ >= 0 ? 1 : -1;
+  }
+
+  /** Yank the NPC driver out of the door and let them bolt down the street. */
   private ejectDriver(v: Vehicle): void {
-    if (!this.playerModel || this.peds.length > 24) return;
+    if (!this.playerModel || this.peds.length > 26) return;
     const model = SkeletonUtils.clone(this.playerModel);
     model.userData.clips = this.playerClips;
-    const dirX = Math.sin(v.yaw + Math.PI / 2);
-    const dirZ = Math.cos(v.yaw + Math.PI / 2);
+    const side = this.playerSideOf(v);
+    const rightX = Math.cos(v.yaw) * side;
+    const rightZ = -Math.sin(v.yaw) * side;
+    const startX = v.pos.x + rightX * 1.5;
+    const startZ = v.pos.z + rightZ * 1.5;
     const loop = [
-      new THREE.Vector2(v.pos.x + dirX * 16, v.pos.z + dirZ * 16),
-      new THREE.Vector2(v.pos.x + dirX * 30, v.pos.z + dirZ * 30),
+      new THREE.Vector2(startX, startZ),
+      new THREE.Vector2(startX + rightX * 9, startZ + rightZ * 9),
+      new THREE.Vector2(startX + rightX * 19, startZ + rightZ * 19),
     ];
     const ped = new Pedestrian(model, loop, 0);
-    ped.fleeing = 3;
+    ped.fleeing = 4;
     this.scene.add(ped.root);
     this.peds.push(ped);
+    this.hud.subtitle('司机被拽出车外，惊慌逃窜', 1.8);
+    this.audio.blip(520, 0.12);
   }
 
   private resetCar(): void {
@@ -1058,6 +1074,12 @@ export class Game {
           .map((b) => ({ kind: b.kind, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ })),
       missionDrop: () => (this.missions.active ? this.missions.drop : null),
       services: () => SERVICES.map((s) => ({ id: s.id, x: s.x, z: s.z, price: s.price })),
+      pedsInfo: () =>
+        this.peds.map((p) => ({
+          x: Math.round(p.pos.x * 100) / 100,
+          z: Math.round(p.pos.z * 100) / 100,
+          blocked: this.world.colliders.blocked(p.pos.x, p.pos.z, 0),
+        })),
       buy: () => this.tryPurchase(),
       debugKeys: () => ({
         e: this.input.isDown('KeyE'),
