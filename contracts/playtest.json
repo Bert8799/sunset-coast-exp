@@ -1,0 +1,782 @@
+{
+  "version": 2,
+  "assets": [
+    {
+      "id": "player",
+      "path": "/models/player.glb",
+      "bounds": {
+        "width": 1.733,
+        "height": 1.75,
+        "length": 0.315,
+        "minY": -0.0
+      }
+    },
+    {
+      "id": "car_sport",
+      "path": "/models/car_sport.glb",
+      "bounds": {
+        "width": 2.509,
+        "height": 1.134,
+        "length": 4.3,
+        "minY": 0.0
+      }
+    },
+    {
+      "id": "car_sedan",
+      "path": "/models/car_sedan.glb",
+      "bounds": {
+        "width": 1.959,
+        "height": 1.411,
+        "length": 4.5,
+        "minY": 0.0
+      }
+    },
+    {
+      "id": "car_suv",
+      "path": "/models/car_suv.glb",
+      "bounds": {
+        "width": 2.118,
+        "height": 1.785,
+        "length": 4.6,
+        "minY": 0.0
+      }
+    },
+    {
+      "id": "car_police",
+      "path": "/models/car_police.glb",
+      "bounds": {
+        "width": 2.166,
+        "height": 1.832,
+        "length": 4.55,
+        "minY": 0.0
+      }
+    },
+    {
+      "id": "prop_hydrant",
+      "path": "/models/prop_hydrant.glb",
+      "bounds": {
+        "width": 0.6,
+        "height": 0.9,
+        "length": 0.465,
+        "minY": 0.0
+      }
+    },
+    {
+      "id": "prop_crate",
+      "path": "/models/prop_crate.glb",
+      "bounds": {
+        "width": 0.8,
+        "height": 0.8,
+        "length": 0.8,
+        "minY": 0.0
+      }
+    }
+  ],
+  "milestones": {
+    "M1": {
+      "objective": "Establish golden-hour Miami South Beach coastal and Art Deco city environment, visual grammar, and grounded camera-relative third-person movement.",
+      "requirements": {
+        "REQ-01": "East coastal strip (X > 14m) renders green palm park, three 12m wide seawall ramps, open drivable white-sand beach, three colorful stilt lifeguard towers, and surging sunset ocean under sunset.hdr.",
+        "REQ-02": "West city grid (X < 14m) renders Ocean Drive, intersecting avenues, western curved loop, Central Palm Roundabout (-56, 0), pastel Art Deco blocks with eyebrows/portholes/cafes, and distant skyline.",
+        "REQ-03": "WASD moves and turns player.glb along the camera ground-plane forward and right axes (verified before and after camera yaw rotation via ArrowLeft), blending Idle/Walk/Run clips while grounded (supportError < 0.08m).",
+        "REQ-15": "[Creative+] Ocean Drive Art Deco facades project upward lime pilaster uplights, glowing neon marquees (CRESCENT, CARLYLE) bouncing light onto canopies, and staggered warm-lit upper windows at dusk."
+      },
+      "steps": [
+        { "view": "follow" },
+        {
+          "shot": {
+            "name": "m1_follow_before",
+            "requirements": ["REQ-01", "REQ-02", "REQ-03", "REQ-15"]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.supportError",
+            "op": "lt",
+            "value": 0.08
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "camera.forwardX",
+            "op": "gt",
+            "value": 0.9
+          }
+        },
+        { "view": "ocean_drive" },
+        {
+          "shot": {
+            "name": "m1_facade_detail",
+            "requirements": ["REQ-02", "REQ-15"]
+          }
+        },
+        { "view": "beach_ramp" },
+        {
+          "shot": {
+            "name": "m1_beach_tower",
+            "requirements": ["REQ-01"]
+          }
+        },
+        { "view": "aerial_overview" },
+        {
+          "shot": {
+            "name": "m1_aerial_layout",
+            "requirements": ["REQ-01", "REQ-02"]
+          }
+        },
+        { "view": "follow" },
+        { "down": "KeyW" },
+        { "advance": 45 },
+        { "up": "KeyW" },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.x",
+            "op": "gt",
+            "value": -1.5
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.supportError",
+            "op": "lt",
+            "value": 0.08
+          }
+        },
+        {
+          "shot": {
+            "name": "m1_follow_walk_east",
+            "requirements": ["REQ-03"]
+          }
+        },
+        { "down": "ArrowLeft" },
+        { "advance": 45 },
+        { "up": "ArrowLeft" },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "camera.forwardZ",
+            "op": "lt",
+            "value": -0.5
+          }
+        },
+        { "down": "KeyW" },
+        { "advance": 45 },
+        { "up": "KeyW" },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.z",
+            "op": "lt",
+            "value": -1.5
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.camForwardDot",
+            "op": "gt",
+            "value": 0.7
+          }
+        },
+        { "down": "KeyD" },
+        { "advance": 30 },
+        { "up": "KeyD" },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.camRightDot",
+            "op": "gt",
+            "value": 0.7
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.supportError",
+            "op": "lt",
+            "value": 0.08
+          }
+        },
+        {
+          "shot": {
+            "name": "m1_follow_after_turn",
+            "requirements": ["REQ-03"]
+          }
+        }
+      ]
+    },
+    "M2": {
+      "objective": "Deliver vehicle entry/exit, multi-class vehicle handling, handbrake drift smoke and skid marks, seawall-ramp-to-beach driving, sand spray, and vehicle lighting.",
+      "requirements": {
+        "REQ-04": "Pressing F within 3.2m enters or exits vehicles (WASD throttle/brake/steer); car_sport, car_sedan, car_suv, and car_police exhibit distinct speed/grip handling and chassis pitch/roll suspension tilt.",
+        "REQ-05": "Holding Space while steering at speed triggers rear-slip drift with tire smoke and persistent skid marks, and vehicles seamlessly drive down seawall ramps onto the open white-sand beach (X > 36m).",
+        "REQ-16": "[Creative+] Driving on beach sand emits tan sand-spray particle plumes beside animated surf foam crests (X ~ 96m), and knocking over prop_hydrant triggers a vertical white-cyan water-geyser jet.",
+        "REQ-17": "[Creative+] Occupied vehicles illuminate warm forward headlight cones and red brake-light glow on S/Space, while pursuing car_police cruisers flash alternating red/blue lightbars onto asphalt and facades."
+      },
+      "steps": [
+        { "view": "follow" },
+        {
+          "shot": {
+            "name": "m2_before_foot",
+            "requirements": ["REQ-04", "REQ-17"]
+          }
+        },
+        { "down": "KeyD" },
+        { "advance": 48 },
+        { "up": "KeyD" },
+        { "down": "KeyW" },
+        { "advance": 30 },
+        { "up": "KeyW" },
+        { "down": "KeyF" },
+        { "advance": 2 },
+        { "up": "KeyF" },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "player.mode",
+            "op": "eq",
+            "value": "driving"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "vehicle.activeId",
+            "op": "eq",
+            "value": "car_sport"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-17",
+            "path": "vehicle.headlightsOn",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "vehicle.wheelContactError",
+            "op": "lt",
+            "value": 0.08
+          }
+        },
+        {
+          "shot": {
+            "name": "m2_entered_car",
+            "requirements": ["REQ-04", "REQ-17"]
+          }
+        },
+        { "down": "KeyW" },
+        { "advance": 130 },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "vehicle.speed",
+            "op": "gt",
+            "value": 12
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "vehicle.z",
+            "op": "gt",
+            "value": 35
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "vehicle.pitch",
+            "op": "changed"
+          }
+        },
+        { "up": "KeyW" },
+        { "down": "Space" },
+        { "down": "KeyA" },
+        { "advance": 45 },
+        {
+          "assert": {
+            "requirement_id": "REQ-05",
+            "path": "vehicle.driftActive",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-05",
+            "path": "vehicle.skidMarkCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-05",
+            "path": "vehicle.smokeCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-17",
+            "path": "vehicle.brakeLightsOn",
+            "op": "eq",
+            "value": true
+          }
+        },
+        { "up": "KeyA" },
+        { "up": "Space" },
+        { "down": "KeyW" },
+        { "advance": 150 },
+        { "up": "KeyW" },
+        {
+          "assert": {
+            "requirement_id": "REQ-05",
+            "path": "vehicle.x",
+            "op": "gt",
+            "value": 36
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-05",
+            "path": "vehicle.onSand",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-16",
+            "path": "vehicle.sandSprayCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "vehicle.wheelContactError",
+            "op": "lt",
+            "value": 0.08
+          }
+        },
+        { "view": "beach_ramp" },
+        {
+          "shot": {
+            "name": "m2_beach_drift",
+            "requirements": ["REQ-05", "REQ-16", "REQ-17"]
+          }
+        },
+        { "down": "KeyS" },
+        { "advance": 60 },
+        { "up": "KeyS" },
+        { "down": "KeyF" },
+        { "advance": 2 },
+        { "up": "KeyF" },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "player.mode",
+            "op": "eq",
+            "value": "foot"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "player.supportError",
+            "op": "lt",
+            "value": 0.08
+          }
+        },
+        { "view": "follow" },
+        {
+          "shot": {
+            "name": "m2_exit_on_beach",
+            "requirements": ["REQ-04", "REQ-05"]
+          }
+        }
+      ]
+    },
+    "M3": {
+      "objective": "Implement living city traffic and pedestrians, authentic moving-vehicle carjacking, destructible props with hydrant geyser, active closing/flanking police pursuit, and arrest recovery.",
+      "requirements": {
+        "REQ-04": "Pressing F within 3.2m enters or exits vehicles (WASD throttle/brake/steer); car_sport, car_sedan, car_suv, and car_police exhibit distinct speed/grip handling and chassis pitch/roll suspension tilt.",
+        "REQ-06": "Cruising traffic and strolling pedestrians populate streets; pressing F near a moving civilian car ejects a fleeing driver and raises Wanted stars, while speeding vehicles and sirens panic nearby pedestrians.",
+        "REQ-07": "Colliding with roadside prop_hydrant or prop_crate launches or topples props physically with debris and escalates Wanted stars (1-3 stars).",
+        "REQ-08": "Active Wanted stars dispatch car_police cruisers with sirens that steer around city blocks to measurably close separation distance and flank the player.",
+        "REQ-09": "Outrunning police beyond 75m clears Wanted stars, whereas staying below 2.0 m/s within 12m of pursuing police triggers Arrest settlement, deducting a cash fine and respawning on foot at Ocean Drive (0 stars).",
+        "REQ-16": "[Creative+] Driving on beach sand emits tan sand-spray particle plumes beside animated surf foam crests (X ~ 96m), and knocking over prop_hydrant triggers a vertical white-cyan water-geyser jet.",
+        "REQ-17": "[Creative+] Occupied vehicles illuminate warm forward headlight cones and red brake-light glow on S/Space, while pursuing car_police cruisers flash alternating red/blue lightbars onto asphalt and facades."
+      },
+      "steps": [
+        { "view": "ocean_drive" },
+        {
+          "shot": {
+            "name": "m3_before_street",
+            "requirements": ["REQ-06", "REQ-07"]
+          }
+        },
+        { "down": "KeyW" },
+        { "advance": 65 },
+        { "up": "KeyW" },
+        { "down": "KeyF" },
+        { "advance": 2 },
+        { "up": "KeyF" },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "player.mode",
+            "op": "eq",
+            "value": "driving"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "vehicle.activeId",
+            "op": "eq",
+            "value": "car_sedan"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.ejectedCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "peds.panickingCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "wanted.stars",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        { "down": "KeyW" },
+        { "down": "KeyD" },
+        { "advance": 45 },
+        { "up": "KeyD" },
+        { "advance": 70 },
+        { "up": "KeyW" },
+        {
+          "assert": {
+            "requirement_id": "REQ-07",
+            "path": "props.destroyedCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-07",
+            "path": "wanted.stars",
+            "op": "gt",
+            "value": 1
+          }
+        },
+        {
+          "shot": {
+            "name": "m3_after_chaos",
+            "requirements": ["REQ-06", "REQ-07", "REQ-16"]
+          }
+        },
+        { "down": "KeyS" },
+        { "advance": 40 },
+        { "up": "KeyS" },
+        {
+          "assert": {
+            "requirement_id": "REQ-08",
+            "path": "police.nearestDistance",
+            "op": "gt",
+            "value": 25
+          }
+        },
+        { "view": "pursuit_overhead" },
+        {
+          "shot": {
+            "name": "m3_pursuit_start",
+            "requirements": ["REQ-08"]
+          }
+        },
+        { "advance": 150 },
+        {
+          "assert": {
+            "requirement_id": "REQ-08",
+            "path": "police.nearestDistance",
+            "op": "lt",
+            "value": 18
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-08",
+            "path": "police.activePursuers",
+            "op": "gt",
+            "value": 1
+          }
+        },
+        {
+          "shot": {
+            "name": "m3_pursuit_closing",
+            "requirements": ["REQ-08", "REQ-17"]
+          }
+        },
+        { "advance": 180 },
+        {
+          "assert": {
+            "requirement_id": "REQ-09",
+            "path": "wanted.arrestCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-09",
+            "path": "wanted.stars",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-09",
+            "path": "player.mode",
+            "op": "eq",
+            "value": "foot"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-09",
+            "path": "player.cash",
+            "op": "lt",
+            "value": 1000
+          }
+        },
+        { "view": "follow" },
+        {
+          "shot": {
+            "name": "m3_busted_recovery",
+            "requirements": ["REQ-09"]
+          }
+        }
+      ]
+    },
+    "M4": {
+      "objective": "Integrate timed delivery cash mission, unified Chinese HUD with real-time minimap, hybrid MP3/Web Audio soundscape, scope clamping, and deterministic end-to-end regressions.",
+      "requirements": {
+        "REQ-03": "WASD moves and turns player.glb along the camera ground-plane forward and right axes (verified before and after camera yaw rotation via ArrowLeft), blending Idle/Walk/Run clips while grounded (supportError < 0.08m).",
+        "REQ-04": "Pressing F within 3.2m enters or exits vehicles (WASD throttle/brake/steer); car_sport, car_sedan, car_suv, and car_police exhibit distinct speed/grip handling and chassis pitch/roll suspension tilt.",
+        "REQ-10": "Pressing E inside the Ocean Drive mission ring starts a 45s timed delivery with glowing destination beacon; driving to the Central Palm Roundabout drop-off before timeout awards $500 cash.",
+        "REQ-11": "Unified Chinese HUD renders top-right real-time minimap, top-left cash and Wanted stars, bottom-center [F]/[E] context prompts, and mission/status banners without overlapping.",
+        "REQ-12": "Audio manager combines bgm_sunset, sfx_engine, sfx_siren, and sfx_crash with Web Audio procedural tire screech, ocean surf ambience, footsteps, and H car horn.",
+        "REQ-13": "Excludes firearms, swimming/submergence, interiors, and multiplayer; clamps playable/surf bounds (X <= 100m) and replaces any failed asset load with a same-volume bounding proxy.",
+        "REQ-14": "At ?gcaTest=1 (seed 42, dt = 1/60s), window.__GAME_DEBUG__.advance(frames) deterministically replays M1-M4 and preserves M1-M3 movement, driving, and pursuit invariants."
+      },
+      "steps": [
+        { "view": "follow" },
+        {
+          "shot": {
+            "name": "m4_hud_initial",
+            "requirements": ["REQ-11", "REQ-12", "REQ-13"]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "hud.minimapVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "hud.language",
+            "op": "eq",
+            "value": "zh-CN"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "replay.seed",
+            "op": "eq",
+            "value": 42
+          }
+        },
+        { "down": "ArrowLeft" },
+        { "advance": 45 },
+        { "up": "ArrowLeft" },
+        { "down": "KeyW" },
+        { "advance": 55 },
+        { "up": "KeyW" },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.z",
+            "op": "lt",
+            "value": -3.5
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.supportError",
+            "op": "lt",
+            "value": 0.08
+          }
+        },
+        { "down": "KeyE" },
+        { "advance": 2 },
+        { "up": "KeyE" },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "mission.active",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "mission.timeLeft",
+            "op": "gt",
+            "value": 30
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "hud.missionLabel",
+            "op": "changed"
+          }
+        },
+        { "down": "KeyS" },
+        { "advance": 55 },
+        { "up": "KeyS" },
+        { "down": "KeyF" },
+        { "advance": 2 },
+        { "up": "KeyF" },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "player.mode",
+            "op": "eq",
+            "value": "driving"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "vehicle.activeId",
+            "op": "eq",
+            "value": "car_sedan"
+          }
+        },
+        { "down": "KeyH" },
+        { "advance": 2 },
+        { "up": "KeyH" },
+        { "down": "KeyW" },
+        { "advance": 150 },
+        { "down": "KeyD" },
+        { "advance": 50 },
+        { "up": "KeyD" },
+        { "up": "KeyW" },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "mission.completedCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "mission.active",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "player.cash",
+            "op": "gt",
+            "value": 1000
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "audio.engineActive",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "audio.hornCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "bounds.outOfWorldCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "replay.deterministic",
+            "op": "eq",
+            "value": true
+          }
+        },
+        { "view": "roundabout" },
+        {
+          "shot": {
+            "name": "m4_delivery_complete",
+            "requirements": ["REQ-10", "REQ-11", "REQ-14"]
+          }
+        },
+        { "view": "aerial_overview" },
+        {
+          "shot": {
+            "name": "m4_final_overview",
+            "requirements": ["REQ-13", "REQ-14"]
+          }
+        }
+      ]
+    }
+  }
+}
