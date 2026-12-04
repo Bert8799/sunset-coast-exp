@@ -1,20 +1,19 @@
 /**
- * Keyboard + drag-orbit input.
- * Exposes `setKey` so the automated CDP harness can drive the game deterministically.
+ * Keyboard + mouse look.
+ *
+ * Mouse movement always drives the camera: clicking the canvas captures the
+ * pointer (true FPS-style look), and if the browser refuses pointer lock the
+ * hover movement still rotates the view. Nothing needs to be held down.
  */
 export class Input {
   private keys = new Set<string>();
-  /** Accumulated pointer drag since the last consume (radians-ish pixels). */
-  pointerDX = 0;
-  pointerDY = 0;
-  private dragging = false;
-  private lastX = 0;
-  private lastY = 0;
+  /** Accumulated look delta since the last consume. */
+  private lookDX = 0;
+  private lookDY = 0;
   private readonly onKeyDown: (e: KeyboardEvent) => void;
   private readonly onKeyUp: (e: KeyboardEvent) => void;
   private readonly onPointerDown: (e: PointerEvent) => void;
-  private readonly onPointerMove: (e: PointerEvent) => void;
-  private readonly onPointerUp: (e: PointerEvent) => void;
+  private readonly onMouseMove: (e: MouseEvent) => void;
   private readonly onBlur: () => void;
 
   constructor(private readonly target: HTMLElement) {
@@ -32,31 +31,37 @@ export class Input {
     this.onKeyUp = (e: KeyboardEvent) => {
       this.keys.delete(e.code);
     };
-    this.onBlur = () => this.keys.clear();
-    this.onPointerDown = (e: PointerEvent) => {
-      this.dragging = true;
-      this.lastX = e.clientX;
-      this.lastY = e.clientY;
-      this.target.setPointerCapture?.(e.pointerId);
+    this.onBlur = () => {
+      this.keys.clear();
     };
-    this.onPointerMove = (e: PointerEvent) => {
-      if (!this.dragging) return;
-      this.pointerDX += e.clientX - this.lastX;
-      this.pointerDY += e.clientY - this.lastY;
-      this.lastX = e.clientX;
-      this.lastY = e.clientY;
+    this.onPointerDown = () => {
+      if (this.locked) return;
+      const request = this.target.requestPointerLock?.bind(this.target);
+      if (!request) return;
+      try {
+        const result = request() as unknown as Promise<void> | undefined;
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      } catch {
+        // Pointer lock unavailable (headless / denied): hover look still works.
+      }
     };
-    this.onPointerUp = () => {
-      this.dragging = false;
+    this.onMouseMove = (e: MouseEvent) => {
+      const dx = e.movementX ?? 0;
+      const dy = e.movementY ?? 0;
+      if (dx === 0 && dy === 0) return;
+      this.lookDX += dx;
+      this.lookDY += dy;
     };
 
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
     this.target.addEventListener('pointerdown', this.onPointerDown);
-    window.addEventListener('pointermove', this.onPointerMove);
-    window.addEventListener('pointerup', this.onPointerUp);
-    window.addEventListener('pointercancel', this.onPointerUp);
+    document.addEventListener('mousemove', this.onMouseMove);
+  }
+
+  get locked(): boolean {
+    return document.pointerLockElement === this.target;
   }
 
   isDown(code: string): boolean {
@@ -79,10 +84,11 @@ export class Input {
     this.keys.clear();
   }
 
-  consumeDrag(): { dx: number; dy: number } {
-    const out = { dx: this.pointerDX, dy: this.pointerDY };
-    this.pointerDX = 0;
-    this.pointerDY = 0;
+  /** Look delta for this frame, in screen pixels. */
+  consumeLook(): { dx: number; dy: number } {
+    const out = { dx: this.lookDX, dy: this.lookDY };
+    this.lookDX = 0;
+    this.lookDY = 0;
     return out;
   }
 
@@ -91,8 +97,6 @@ export class Input {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
     this.target.removeEventListener('pointerdown', this.onPointerDown);
-    window.removeEventListener('pointermove', this.onPointerMove);
-    window.removeEventListener('pointerup', this.onPointerUp);
-    window.removeEventListener('pointercancel', this.onPointerUp);
+    document.removeEventListener('mousemove', this.onMouseMove);
   }
 }

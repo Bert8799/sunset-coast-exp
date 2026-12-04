@@ -4,7 +4,13 @@ import { clamp, damp, dampAngle } from './math.ts';
 
 export type CameraMode = 'walk' | 'drive';
 
-/** Smooth third-person chase camera with mode morphing, FOV kick and shake. */
+/**
+ * Third-person chase camera.
+ *
+ * The mouse owns the yaw/pitch directly (pointer lock), and after a short
+ * grace period the camera eases back behind the player / car so driving still
+ * feels like a chase cam.
+ */
 export class ChaseCamera {
   readonly camera: THREE.PerspectiveCamera;
   yaw = 0;
@@ -13,10 +19,10 @@ export class ChaseCamera {
   private height = CAMERA.walkHeight;
   private shake = 0;
   private mode: CameraMode = 'walk';
-  private lookAt = new THREE.Vector3();
-  private orbitX = 0;
-  private blocker: ((x: number, z: number) => boolean) | null = null;
+  private manualTimer = 0;
+  private readonly lookAt = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
+  private blocker: ((x: number, z: number) => boolean) | null = null;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(CAMERA.fovBase, aspect, 0.1, 700);
@@ -36,11 +42,23 @@ export class ChaseCamera {
     this.mode = mode;
   }
 
+  /** Mouse look in pixels. Positive dx looks right, positive dy looks down. */
+  applyLook(dx: number, dy: number): void {
+    if (dx === 0 && dy === 0) return;
+    this.yaw -= dx * 0.0024;
+    this.pitch = clamp(this.pitch + dy * 0.0018, CAMERA.minPitch, CAMERA.maxPitch);
+    this.manualTimer = 1.4;
+  }
+
+  get isManual(): boolean {
+    return this.manualTimer > 0;
+  }
+
   reset(focus: THREE.Vector3, yaw: number): void {
     this.yaw = yaw;
+    this.manualTimer = 0;
     this.distance = this.mode === 'drive' ? CAMERA.driveDistance : CAMERA.walkDistance;
     this.height = this.mode === 'drive' ? CAMERA.driveHeight : CAMERA.walkHeight;
-    this.orbitX = 0;
     this.lookAt.copy(focus);
     this.apply(focus, 0);
   }
@@ -51,23 +69,19 @@ export class ChaseCamera {
     heading: number,
     speed: number,
     maxSpeed: number,
-    drag: { dx: number; dy: number },
+    look: { dx: number; dy: number },
   ): void {
     const wantDrive = this.mode === 'drive';
     this.distance = damp(this.distance, wantDrive ? CAMERA.driveDistance : CAMERA.walkDistance, 3.4, dt);
     this.height = damp(this.height, wantDrive ? CAMERA.driveHeight : CAMERA.walkHeight, 3.4, dt);
 
-    if (drag.dx !== 0) this.orbitX -= drag.dx * 0.006;
-    this.orbitX *= 1 - Math.min(1, 1.1 * dt);
-    this.orbitX = clamp(this.orbitX, -0.9, 0.9);
-    if (drag.dy !== 0) {
-      this.pitch = clamp(this.pitch + drag.dy * 0.0035, CAMERA.minPitch, CAMERA.maxPitch);
+    this.applyLook(look.dx, look.dy);
+    this.manualTimer = Math.max(0, this.manualTimer - dt);
+    // Walking: the mouse owns the heading, so strafing never spirals.
+    // Driving: ease back behind the car once the player stops steering the view.
+    if (wantDrive && this.manualTimer <= 0) {
+      this.yaw = dampAngle(this.yaw, heading, 2.6, dt);
     }
-
-    // While walking without input the camera keeps its heading; while driving it
-    // swings behind the car.
-    const follow = wantDrive ? 1 - clamp(0.25 + speed / 90, 0, 1) * 0.25 : 0.55;
-    this.yaw = dampAngle(this.yaw, heading + this.orbitX, 2.4 * follow + 1.2, dt);
 
     const speedT = clamp(speed / maxSpeed, 0, 1);
     const targetFov = wantDrive ? CAMERA.fovBase + (CAMERA.fovFast - CAMERA.fovBase) * speedT : CAMERA.fovBase;
@@ -113,9 +127,8 @@ export class ChaseCamera {
       this.camera.position.z += (Math.random() - 0.5) * amp;
     }
 
-    const look = this.lookAt;
-    look.set(focus.x + fx * 3.2, focus.y + 1.35, focus.z + fz * 3.2);
-    this.camera.lookAt(look);
+    this.lookAt.set(focus.x + fx * 3.2, focus.y + 1.35, focus.z + fz * 3.2);
+    this.camera.lookAt(this.lookAt);
     if (this.camera.position.y < 0.6) this.camera.position.y = 0.6;
   }
 }

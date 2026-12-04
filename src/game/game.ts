@@ -10,7 +10,7 @@ import { Pedestrian, TrafficCar } from './ai.ts';
 import { GameAudio } from './audio.ts';
 import { ChaseCamera } from './camera.ts';
 import { SkidMarks, SmokeTrail } from './effects.ts';
-import { GAMEPLAY, WORLD, type CarId } from './constants.ts';
+import { GAMEPLAY, PLAYER, WORLD, type CarId } from './constants.ts';
 import { Hud } from './hud.ts';
 import { Input } from './input.ts';
 import { clamp } from './math.ts';
@@ -26,6 +26,7 @@ interface PropBody {
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   spin: THREE.Vector3;
+  collider: { enabled: boolean };
   alive: boolean;
 }
 
@@ -110,7 +111,7 @@ export class Game {
 
     this.world = new World(this.scene);
     await this.world.build(renderer);
-    this.cam.setBlocker((x, z) => this.world.colliders.blocked(x, z, 0.45));
+    this.cam.setBlocker((x, z) => this.world.colliders.blocked(x, z, 0.45, ['prop', 'palm']));
 
     this.skids = new SkidMarks(this.scene);
     this.smoke = new SmokeTrail(this.scene);
@@ -124,15 +125,19 @@ export class Game {
       GAMEPLAY.missionTime,
     );
 
-    // First-person audio unlock on the first gesture.
+    // Audio unlock + pointer-lock hint management.
     const unlock = (): void => {
       this.audio.enable();
-      this.hud.hideHint();
+      if (this.input.locked) this.hud.hideHint();
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
     };
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('keydown', unlock);
+    document.addEventListener('pointerlockchange', () => {
+      if (this.input.locked) this.hud.hideHint();
+      else this.hud.setHint('点击画面锁定视角 · Esc 释放鼠标');
+    });
 
     this.setupComposer();
     window.addEventListener('resize', () => this.onResize());
@@ -141,7 +146,7 @@ export class Game {
     this.cam.reset(this.player.pos, this.player.yaw);
     this.hud.setCash(this.cash);
     this.hud.setStars(this.wanted);
-    this.hud.subtitle('WASD 移动 · 靠近车辆按 F 上车 · 空格手刹漂移', 6);
+    this.hud.subtitle('鼠标转动视角 · WASD 移动 · 靠近车辆按 F 上车', 6);
 
     this.installDebugApi();
     this.loadingEl.remove();
@@ -253,12 +258,22 @@ export class Game {
       root.position.set(spot.x, 0, spot.z);
       root.rotation.y = spot.yaw;
       this.scene.add(root);
+      // Props block the player but not cars (cars smash them on contact).
+      const collider = this.world.colliders.add(
+        spot.x - 0.42,
+        spot.x + 0.42,
+        spot.z - 0.42,
+        spot.z + 0.42,
+        'prop',
+        root,
+      );
       this.props.push({
         root,
         kind: spot.kind,
         pos: new THREE.Vector3(spot.x, 0, spot.z),
         vel: new THREE.Vector3(),
         spin: new THREE.Vector3(),
+        collider,
         alive: true,
       });
     }
@@ -300,13 +315,14 @@ export class Game {
     if (!lockInput && pressed('KeyF')) this.toggleVehicle();
     if (!lockInput && pressed('KeyR') && this.playerCar) this.resetCar();
 
-    const drag = this.input.consumeDrag();
+    const look = this.input.consumeLook();
     const camYaw = this.cam.yaw;
 
     if (this.mode === 'drive' && this.playerCar) {
       const car = this.playerCar;
       const throttle = lockInput ? 0 : down.has('KeyW') || down.has('ArrowUp') ? 1 : down.has('KeyS') || down.has('ArrowDown') ? -1 : 0;
-      const steer = lockInput ? 0 : (down.has('KeyD') || down.has('ArrowRight') ? 1 : 0) - (down.has('KeyA') || down.has('ArrowLeft') ? 1 : 0);
+      // Positive steer = positive yaw = turn left on screen, so A maps to +1.
+      const steer = lockInput ? 0 : (down.has('KeyA') || down.has('ArrowLeft') ? 1 : 0) - (down.has('KeyD') || down.has('ArrowRight') ? 1 : 0);
       const handbrake = !lockInput && down.has('Space');
       car.update(dt, { throttle, steer, handbrake }, this.world.colliders, true);
       this.player.pos.copy(car.pos);
@@ -325,8 +341,9 @@ export class Game {
       const moveR = right - left;
       const fx = Math.sin(camYaw);
       const fz = Math.cos(camYaw);
-      const rx = Math.cos(camYaw);
-      const rz = -Math.sin(camYaw);
+      // Screen-right for a camera looking along (sin,cos) is (-cos, sin).
+      const rx = -Math.cos(camYaw);
+      const rz = Math.sin(camYaw);
       this.player.update(
         dt,
         fx * moveF + rx * moveR,
@@ -337,6 +354,8 @@ export class Game {
     } else {
       this.player.update(dt, 0, 0, false, this.world.colliders);
     }
+
+    if (this.mode === 'walk') this.resolvePlayerVsCars();
 
     // Parked cars still settle so they can be shoved around by impacts.
     for (const v of this.parked) {
@@ -376,7 +395,7 @@ export class Game {
     this.updateProps(dt);
     this.updateWanted(dt, target);
     this.updateMission(dt, focus);
-    this.updateCamera(dt, focus, drag);
+    this.updateCamera(dt, focus, look);
     this.updateHud(dt, focus);
     this.updateAudio();
     this.world.update(dt, focus);
@@ -384,14 +403,14 @@ export class Game {
     this.lastDown = down;
   }
 
-  private updateCamera(dt: number, focus: THREE.Vector3, drag: { dx: number; dy: number }): void {
+  private updateCamera(dt: number, focus: THREE.Vector3, look: { dx: number; dy: number }): void {
     const driving = this.mode === 'drive' && this.playerCar;
     const heading = driving && this.playerCar ? this.playerCar.yaw : this.player.yaw;
     const speed = driving && this.playerCar ? this.playerCar.speed : this.player.speed;
     const maxSpeed = driving && this.playerCar ? this.playerCar.spec.maxSpeed : 8;
     this.cam.setMode(driving ? 'drive' : 'walk');
     const focusPoint = this.tmpVec.set(focus.x, focus.y + (driving ? 1.15 : 1.35), focus.z);
-    this.cam.update(dt, focusPoint, heading, speed, maxSpeed, drag);
+    this.cam.update(dt, focusPoint, heading, speed, maxSpeed, look);
   }
 
   private updateHud(dt: number, focus: THREE.Vector3): void {
@@ -450,6 +469,38 @@ export class Game {
       sirenDistance: this.wanted > 0 ? sirenDistance : 300,
       drifting,
     });
+  }
+
+  /**
+   * On foot the player is a circle; cars are oriented boxes. Resolve the
+   * overlap so walking into a parked or moving car actually blocks you.
+   */
+  private resolvePlayerVsCars(): void {
+    const p = this.player.pos;
+    const r = PLAYER.radius;
+    for (const v of this.vehicles) {
+      const dx = p.x - v.pos.x;
+      const dz = p.z - v.pos.z;
+      if (dx * dx + dz * dz > 64) continue;
+      const c = Math.cos(v.yaw);
+      const s = Math.sin(v.yaw);
+      let lx = dx * c - dz * s;
+      let lz = dx * s + dz * c;
+      const hw = v.spec.width / 2 + r;
+      const hl = v.spec.length / 2 + r;
+      if (Math.abs(lx) >= hw || Math.abs(lz) >= hl) continue;
+      const penX = hw - Math.abs(lx);
+      const penZ = hl - Math.abs(lz);
+      if (penX < penZ) lx = (lx < 0 ? -1 : 1) * hw;
+      else lz = (lz < 0 ? -1 : 1) * hl;
+      p.x = v.pos.x + c * lx + s * lz;
+      p.z = v.pos.z - s * lx + c * lz;
+    }
+    // A push must never leave the player inside a wall.
+    const hit = this.world.colliders.resolveCircle(p.x, p.z, r);
+    p.x = hit.x;
+    p.z = hit.z;
+    this.player.syncVisual();
   }
 
   private nearestPoliceDistance(pos: THREE.Vector3): number {
@@ -643,6 +694,7 @@ export class Game {
 
   private destroyProp(prop: PropBody, car: Vehicle): void {
     prop.alive = false;
+    prop.collider.enabled = false;
     prop.vel.set(car.vel.x * 0.65 + (Math.random() - 0.5) * 4, 6.5, car.vel.y * 0.65 + (Math.random() - 0.5) * 4);
     prop.spin.set((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 10);
     this.destroyedProps++;
@@ -883,6 +935,13 @@ export class Game {
       policePos: () => this.police.map((p) => ({ x: p.vehicle.pos.x, z: p.vehicle.pos.z })),
       trafficPos: () => this.traffic.map((t) => ({ x: t.vehicle.pos.x, z: t.vehicle.pos.z, id: t.vehicle.spec.id })),
       parkedPos: () => this.parked.map((v) => ({ x: v.pos.x, z: v.pos.z, id: v.spec.id })),
+      /** Feed a look delta (pixels) exactly like a mouse move. */
+      look: (dx: number, dy: number) => this.cam.applyLook(dx, dy),
+      camYaw: () => Math.round(this.cam.yaw * 1000) / 1000,
+      collidersNear: (x: number, z: number, radius: number) =>
+        this.world.colliders
+          .near(x, z, radius)
+          .map((b) => ({ kind: b.kind, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ })),
       missionDrop: () => (this.missions.active ? this.missions.drop : null),
     };
     (window as unknown as { __game: typeof api }).__game = api;

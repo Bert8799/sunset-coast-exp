@@ -23,6 +23,13 @@ export interface CircleHit {
   collider: BoxCollider | null;
 }
 
+export interface ResolveOptions {
+  /** Collider owner to ignore (e.g. the prop that spawned it). */
+  skipOwner?: object;
+  /** Collider kinds to ignore (cars ignore destructible props). */
+  skipKinds?: ColliderKind[];
+}
+
 /**
  * Flat XZ collider world. Everything is axis aligned; a few hundred boxes are
  * cheap enough to scan linearly each frame for the dozen or so movers.
@@ -51,7 +58,8 @@ export class ColliderWorld {
    * Push a circle out of every overlapping box. Returns the correction plus the
    * dominant surface normal so callers can bounce / kill velocity.
    */
-  resolveCircle(x: number, z: number, radius: number, skipOwner?: object): CircleHit {
+  resolveCircle(x: number, z: number, radius: number, opts: ResolveOptions = {}): CircleHit {
+    const { skipOwner, skipKinds } = opts;
     let px = x;
     let pz = z;
     let hit = false;
@@ -61,7 +69,9 @@ export class ColliderWorld {
     let bestBox: BoxCollider | null = null;
 
     for (const box of this.boxes) {
-      if (!box.enabled || (skipOwner && box.owner === skipOwner)) continue;
+      if (!box.enabled) continue;
+      if (skipOwner && box.owner === skipOwner) continue;
+      if (skipKinds && skipKinds.includes(box.kind)) continue;
       const nearestX = clamp(px, box.minX, box.maxX);
       const nearestZ = clamp(pz, box.minZ, box.maxZ);
       const dx = px - nearestX;
@@ -118,9 +128,10 @@ export class ColliderWorld {
   }
 
   /** True when a point sits inside any enabled collider (inflated by `pad`). */
-  blocked(x: number, z: number, pad = 0): boolean {
+  blocked(x: number, z: number, pad = 0, skipKinds?: ColliderKind[]): boolean {
     for (const box of this.boxes) {
       if (!box.enabled) continue;
+      if (skipKinds && skipKinds.includes(box.kind)) continue;
       if (
         x > box.minX - pad &&
         x < box.maxX + pad &&

@@ -127,6 +127,12 @@ export class Player {
     this.mixer?.update(dt);
   }
 
+  /** Refresh the mesh transform after an external position correction. */
+  syncVisual(): void {
+    this.root.position.set(this.pos.x, this.pos.y, this.pos.z);
+    this.root.rotation.y = this.yaw;
+  }
+
   /** Drop the character next to a car door, facing outward. */
   placeBeside(x: number, z: number, yaw: number): void {
     this.pos.set(x, groundHeightAt(x, z), z);

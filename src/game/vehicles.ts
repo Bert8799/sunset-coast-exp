@@ -269,7 +269,7 @@ export class Vehicle {
 
     // --- collision -----------------------------------------------------
     const r = this.boundRadius;
-    const hit = colliders.resolveCircle(this.pos.x, this.pos.z, r);
+    const hit = colliders.resolveCircle(this.pos.x, this.pos.z, r, { skipKinds: ['prop'] });
     if (hit.hit) {
       this.pos.x = hit.x;
       this.pos.z = hit.z;

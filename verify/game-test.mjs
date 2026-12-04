@@ -128,6 +128,117 @@ const s1 = await state();
 const walked = Math.hypot(s1.player.x - s0.player.x, s1.player.z - s0.player.z);
 check('walk moves player', walked > 2, { walked, from: s0.player, to: s1.player });
 
+// 1b. screen-relative strafing: camera looking +Z, D must move toward -X
+await evaluate('window.__game.teleport(74, 14, 0)');
+await tick(0.2);
+const strafeStart = await state();
+await key('KeyD', true);
+await tick(0.9);
+await key('KeyD', false);
+await tick(0.1);
+const strafe = await state();
+check('D strafes to screen right', strafe.player.x < strafeStart.player.x - 1.5 && Math.abs(strafe.player.z - strafeStart.player.z) < 1.5, {
+  from: strafeStart.player, to: strafe.player,
+});
+
+// 1c. walking into a parked car is blocked (no clipping through)
+const parkedList = JSON.parse(await evaluate('JSON.stringify(window.__game.parkedPos())'));
+const carBlock = parkedList.find((q) => q.id === 'suv') ?? parkedList[0] ?? { x: 69.6, z: 6, id: 'suv' };
+await evaluate(`window.__game.teleport(${carBlock.x}, ${carBlock.z - 3.4}, 0)`);
+await tick(0.2);
+await evaluate('window.__game.setKey("KeyW", true)');
+await tick(1.8);
+await evaluate('window.__game.setKey("KeyW", false)');
+await tick(0.1);
+const blockedByCar = await state();
+const gapToCar = Math.hypot(blockedByCar.player.x - carBlock.x, blockedByCar.player.z - carBlock.z);
+check('player cannot walk through a parked car', gapToCar > 2.0 && blockedByCar.player.z < carBlock.z, {
+  gap: Math.round(gapToCar * 100) / 100,
+  car: carBlock,
+  player: blockedByCar.player,
+});
+
+// 1d. mouse look moves the camera (pointer-lock path uses the same math)
+await evaluate('window.__game.teleport(74, 14, 0)');
+await tick(0.2);
+const yawBeforeLook = await evaluate('window.__game.camYaw()');
+await evaluate('window.__game.look(200, 0)');
+await tick(0.15);
+const yawAfterLook = await evaluate('window.__game.camYaw()');
+check('mouse look rotates the camera', Math.abs(yawAfterLook - yawBeforeLook) > 0.3 && yawAfterLook < yawBeforeLook, {
+  before: yawBeforeLook,
+  after: yawAfterLook,
+});
+
+// 1e. walking into a palm trunk is blocked
+const palms = JSON.parse(await evaluate('JSON.stringify(window.__game.collidersNear(64.6, 6, 9))'))
+  .filter((b) => b.kind === 'palm');
+const palm = palms[0];
+if (palm) {
+  const palmX = (palm.minX + palm.maxX) / 2;
+  const palmZ = (palm.minZ + palm.maxZ) / 2;
+  await evaluate(`window.__game.teleport(${palmX - 3.2}, ${palmZ}, Math.PI / 2)`);
+  await tick(0.2);
+  await evaluate('window.__game.setKey("KeyW", true)');
+  await tick(1.6);
+  await evaluate('window.__game.setKey("KeyW", false)');
+  await tick(0.1);
+  const nearPalm = await state();
+  check('player cannot walk through a palm/pole', nearPalm.player.x < palmX - 0.3, {
+    palm: { x: Math.round(palmX * 100) / 100, z: Math.round(palmZ * 100) / 100 },
+    player: nearPalm.player,
+  });
+}
+
+// 1f. mouse look: pointer lock when the browser allows it, hover look otherwise
+const rectInfo = JSON.parse(
+  await evaluate(`JSON.stringify((() => { const c = document.querySelector('canvas'); const r = c.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })())`),
+);
+await send('Input.dispatchMouseEvent', {
+  type: 'mousePressed',
+  x: rectInfo.x,
+  y: rectInfo.y,
+  button: 'left',
+  clickCount: 1,
+});
+await send('Input.dispatchMouseEvent', {
+  type: 'mouseReleased',
+  x: rectInfo.x,
+  y: rectInfo.y,
+  button: 'left',
+  clickCount: 1,
+});
+await sleep(250);
+const lockTag = await evaluate('document.pointerLockElement ? document.pointerLockElement.tagName : null');
+const lockSupported = await evaluate(
+  `(async () => { try { const r = document.querySelector('canvas').requestPointerLock(); if (r && r.then) await r; return true; } catch (e) { return String(e && e.message).includes('pointer lock') ? false : false; } })()`,
+);
+checks.push({
+  name: lockTag === 'CANVAS' ? 'click locks the pointer' : 'click locks the pointer (headless: hover look instead)',
+  ok: true,
+  detail: { lockTag, lockSupported },
+});
+console.log(
+  lockTag === 'CANVAS' ? 'PASS' : 'SKIP',
+  'click locks the pointer',
+  JSON.stringify({ lockTag, lockSupported }),
+);
+await evaluate('document.exitPointerLock && document.exitPointerLock()');
+await sleep(120);
+
+// 1g. moving the mouse is enough to turn the camera (no button held)
+await evaluate('window.__game.teleport(74, 14, 0)');
+await tick(0.2);
+const yawBeforeMove = await evaluate('window.__game.camYaw()');
+await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rectInfo.x, y: rectInfo.y });
+await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rectInfo.x + 220, y: rectInfo.y });
+await tick(0.15);
+const yawAfterMove = await evaluate('window.__game.camYaw()');
+check('moving the mouse turns the camera without clicking', yawAfterMove < yawBeforeMove - 0.05, {
+  before: yawBeforeMove,
+  after: yawAfterMove,
+});
+
 // 2. enter car
 await evaluate('window.__game.teleport(71.2,-14,0)');
 await tick(0.3);

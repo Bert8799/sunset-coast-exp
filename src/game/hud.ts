@@ -104,7 +104,7 @@ export class Hud {
       <div id="hud-toast"></div>
       <div id="hud-sub"></div>
       <div id="hud-busted"><span>BUSTED</span><em>罚款 $150 · 已送回海滨大道</em></div>
-      <div id="hud-hint">点击画面或按任意键开启声音</div>
+      <div id="hud-hint">点击画面：锁定视角 + 开启声音 · Esc 释放鼠标</div>
     `;
     container.appendChild(root);
 
@@ -193,6 +193,11 @@ export class Hud {
 
   hideHint(): void {
     this.hintEl.classList.add('hide');
+  }
+
+  setHint(text: string): void {
+    this.hintEl.textContent = text;
+    this.hintEl.classList.remove('hide');
   }
 
   update(dt: number): void {
