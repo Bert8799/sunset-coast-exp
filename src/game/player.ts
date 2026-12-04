@@ -1,0 +1,153 @@
+import * as THREE from 'three';
+import { groundHeightAt, type ColliderWorld } from './collision.ts';
+import { PLAYER } from './constants.ts';
+import { clamp, damp, dampAngle, wrapAngle } from './math.ts';
+
+export class Player {
+  readonly root = new THREE.Group();
+  readonly pos = new THREE.Vector3();
+  readonly vel = new THREE.Vector2();
+  yaw = 0;
+  visible = true;
+  speed = 0;
+
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions = new Map<string, THREE.AnimationAction>();
+  private current = '';
+  private ring: THREE.Mesh | null = null;
+  private bobPhase = 0;
+
+  constructor(model: THREE.Object3D) {
+    this.root.add(model);
+    this.mixer = new THREE.AnimationMixer(model);
+    for (const clip of (model.userData.clips as THREE.AnimationClip[] | undefined) ?? []) {
+      this.actions.set(clip.name, this.mixer.clipAction(clip));
+    }
+    this.buildRing();
+  }
+
+  /** Plays the clip named `name` (Idle / Walk / Run) with a short crossfade. */
+  private play(name: string): void {
+    if (this.current === name) return;
+    const next = this.actions.get(name);
+    if (!next) return;
+    const prev = this.actions.get(this.current);
+    next.reset();
+    next.enabled = true;
+    next.setEffectiveWeight(1);
+    next.play();
+    if (prev && prev !== next) prev.crossFadeTo(next, PLAYER.blend, false);
+    this.current = name;
+  }
+
+  private buildRing(): void {
+    const geo = new THREE.RingGeometry(0.55, 0.78, 28);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xff2a5f,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const ring = new THREE.Mesh(geo, mat);
+    ring.position.y = 0.05;
+    this.root.add(ring);
+    this.ring = ring;
+  }
+
+  spawnAt(x: number, z: number, yaw = 0): void {
+    this.pos.set(x, groundHeightAt(x, z), z);
+    this.vel.set(0, 0);
+    this.yaw = yaw;
+    this.speed = 0;
+    this.sync();
+    this.play('Idle');
+  }
+
+  setVisible(v: boolean): void {
+    this.visible = v;
+    this.root.visible = v;
+  }
+
+  update(dt: number, moveX: number, moveZ: number, run: boolean, colliders: ColliderWorld): void {
+    const len = Math.hypot(moveX, moveZ);
+    const targetSpeed = len > 0.01 ? (run ? PLAYER.runSpeed : PLAYER.walkSpeed) : 0;
+    const desiredX = len > 0.01 ? (moveX / len) * targetSpeed : 0;
+    const desiredZ = len > 0.01 ? (moveZ / len) * targetSpeed : 0;
+
+    this.vel.x = damp(this.vel.x, desiredX, targetSpeed > 0 ? 11 : 14, dt);
+    this.vel.y = damp(this.vel.y, desiredZ, targetSpeed > 0 ? 11 : 14, dt);
+
+    this.pos.x += this.vel.x * dt;
+    this.pos.z += this.vel.y * dt;
+    this.pos.x = clamp(this.pos.x, -95, 112);
+    this.pos.z = clamp(this.pos.z, -105, 105);
+
+    const hit = colliders.resolveCircle(this.pos.x, this.pos.z, PLAYER.radius);
+    if (hit.hit) {
+      this.pos.x = hit.x;
+      this.pos.z = hit.z;
+      const vn = this.vel.x * hit.nx + this.vel.y * hit.nz;
+      if (vn < 0) {
+        this.vel.x -= hit.nx * vn;
+        this.vel.y -= hit.nz * vn;
+      }
+    }
+
+    this.pos.y = groundHeightAt(this.pos.x, this.pos.z);
+    this.speed = Math.hypot(this.vel.x, this.vel.y);
+
+    if (this.speed > 0.35) {
+      const targetYaw = Math.atan2(this.vel.x, this.vel.y);
+      this.yaw = dampAngle(this.yaw, targetYaw, 12, dt);
+    }
+
+    // Locomotion blend.
+    if (this.speed < 0.25) this.play('Idle');
+    else if (this.speed < PLAYER.walkSpeed + 0.9) this.play('Walk');
+    else this.play('Run');
+
+    this.bobPhase += dt * (this.speed > 0.3 ? 6.2 + this.speed * 0.5 : 2);
+    const bob = Math.sin(this.bobPhase) * clamp(this.speed * 0.006, 0, 0.045);
+    this.root.position.set(this.pos.x, this.pos.y + bob, this.pos.z);
+    this.root.rotation.y = this.yaw;
+
+    if (this.ring) {
+      const s = 1 + Math.sin(this.bobPhase * 0.8) * 0.04;
+      this.ring.scale.setScalar(s);
+      this.ring.rotation.y = this.yaw + this.bobPhase * 0.12;
+      const mat = this.ring.material;
+      if (mat instanceof THREE.MeshBasicMaterial) {
+        mat.opacity = 0.22 + clamp(this.speed / PLAYER.runSpeed, 0, 1) * 0.24;
+      }
+    }
+
+    this.mixer?.update(dt);
+  }
+
+  /** Drop the character next to a car door, facing outward. */
+  placeBeside(x: number, z: number, yaw: number): void {
+    this.pos.set(x, groundHeightAt(x, z), z);
+    this.vel.set(0, 0);
+    this.yaw = yaw;
+    this.speed = 0;
+    this.sync();
+  }
+
+  private sync(): void {
+    this.root.position.copy(this.pos);
+    this.root.rotation.y = this.yaw;
+  }
+
+  destroy(): void {
+    this.mixer?.stopAllAction();
+  }
+}
+
+export function playerFacing(yaw: number): THREE.Vector2 {
+  return new THREE.Vector2(Math.sin(yaw), Math.cos(yaw));
+}
+
+export { wrapAngle };

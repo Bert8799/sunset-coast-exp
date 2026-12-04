@@ -9,5 +9,10 @@ node_modules/
 dist/
 .DS_Store
 
+# Local scratch / verification output
+.tmp/
+verify-shots/
+*.log
+
 # CodeGraph Generated files
 .codegraph/

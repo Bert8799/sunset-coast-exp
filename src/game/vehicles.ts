@@ -1,0 +1,377 @@
+import * as THREE from 'three';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { groundHeightAt, type ColliderWorld } from './collision.ts';
+import { CAR_SPECS, type CarId, type CarSpec } from './constants.ts';
+import { SkidMarks, SmokeTrail } from './effects.ts';
+import { clamp, damp } from './math.ts';
+
+export type DriverKind = 'player' | 'ai' | 'police' | 'none';
+
+export interface VehicleInput {
+  throttle: number;
+  steer: number;
+  handbrake: boolean;
+}
+
+export interface Wheels {
+  front: THREE.Object3D[];
+  rear: THREE.Object3D[];
+}
+
+const loader = new GLTFLoader();
+const draco = new DRACOLoader();
+draco.setDecoderPath('/draco/');
+loader.setDRACOLoader(draco);
+
+const modelCache = new Map<CarId, THREE.Object3D>();
+
+/** Loads (and caches) the raw car scene for a spec. */
+export async function loadCarModel(id: CarId): Promise<THREE.Object3D> {
+  const cached = modelCache.get(id);
+  if (cached) return cached;
+  const gltf = await loader.loadAsync(CAR_SPECS[id].path);
+  modelCache.set(id, gltf.scene);
+  return gltf.scene;
+}
+
+export async function preloadCars(): Promise<void> {
+  await Promise.all(
+    (Object.keys(CAR_SPECS) as CarId[]).map(async (id) => {
+      await loadCarModel(id);
+    }),
+  );
+}
+
+export class Vehicle {
+  readonly root = new THREE.Group();
+  readonly body = new THREE.Group();
+  readonly spec: CarSpec;
+  readonly pos = new THREE.Vector3();
+  readonly vel = new THREE.Vector2();
+  yaw = 0;
+  steer = 0;
+  driver: DriverKind = 'none';
+  sirenOn = false;
+  headlights = true;
+  /** Last collision impulse, consumers read & clear it. */
+  impact = 0;
+  /** Set by the AI to remember the patrol route. */
+  routeIndex = 0;
+  reversed = false;
+
+  private readonly wheels: Wheels = { front: [], rear: [] };
+  private wheelSpin = 0;
+  private suspension = 0;
+  private lastImpact = 0;
+  private sirenTimer = 0;
+  private skidTimer = 0;
+  private smokeTimer = 0;
+  private readonly brakeMats: THREE.MeshStandardMaterial[] = [];
+  private readonly sirenMats: THREE.MeshStandardMaterial[] = [];
+  private readonly boundRadius: number;
+
+  constructor(
+    spec: CarSpec,
+    private readonly skids: SkidMarks,
+    private readonly smoke: SmokeTrail,
+  ) {
+    this.spec = spec;
+    this.root.add(this.body);
+    this.boundRadius = Math.max(spec.width, spec.length) * 0.5 * 0.92;
+  }
+
+  /** Clones the cached GLB into this vehicle and wires up wheels / lights. */
+  attachModel(source: THREE.Object3D): void {
+    const model = source.clone(true);
+    model.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            const name = (m.name ?? '').toLowerCase();
+            if (name.includes('brake') || name.includes('tail') || name.includes('light')) {
+              this.brakeMats.push(m);
+            }
+          }
+        }
+      }
+    });
+    this.body.add(model);
+
+    const grab = (name: string): THREE.Object3D | null => {
+      const node = model.getObjectByName(name) ?? null;
+      if (node) node.rotation.order = 'YXZ';
+      return node;
+    };
+    for (const name of ['wheel_fl', 'wheel_fr']) {
+      const n = grab(name);
+      if (n) this.wheels.front.push(n);
+    }
+    for (const name of ['wheel_rl', 'wheel_rr']) {
+      const n = grab(name);
+      if (n) this.wheels.rear.push(n);
+    }
+
+    if (this.spec.id === 'police') this.addLightBar();
+    this.addLampLenses();
+  }
+
+  /** Simple emissive head/tail lenses so lights read at a distance. */
+  private addLampLenses(): void {
+    const headMat = new THREE.MeshStandardMaterial({
+      color: 0xfff6d8,
+      emissive: 0xffe6a8,
+      emissiveIntensity: 1.8,
+      roughness: 0.25,
+    });
+    const tailMat = new THREE.MeshStandardMaterial({
+      color: 0x7d1a20,
+      emissive: 0xff2a2a,
+      emissiveIntensity: 1.1,
+      roughness: 0.3,
+    });
+    const halfW = this.spec.width * 0.33;
+    const halfL = this.spec.length * 0.5;
+    for (const side of [-1, 1]) {
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.13, 0.1), headMat);
+      head.position.set(side * halfW, 0.58, halfL - 0.03);
+      this.body.add(head);
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.11, 0.09), tailMat);
+      tail.position.set(side * halfW, 0.64, -halfL + 0.03);
+      this.body.add(tail);
+    }
+    this.brakeMats.push(tailMat);
+  }
+
+  private addLightBar(): void {
+    const bar = new THREE.Group();
+    const red = new THREE.MeshStandardMaterial({
+      color: 0xff2b3d,
+      emissive: 0xff1a2c,
+      emissiveIntensity: 2.4,
+      roughness: 0.3,
+    });
+    const blue = new THREE.MeshStandardMaterial({
+      color: 0x2b6bff,
+      emissive: 0x2f6bff,
+      emissiveIntensity: 2.4,
+      roughness: 0.3,
+    });
+    for (const [mat, x] of [
+      [red, -0.42],
+      [blue, 0.42],
+    ] as const) {
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.16, 0.3), mat);
+      lens.position.set(x, 1.62, -0.1);
+      bar.add(lens);
+      this.sirenMats.push(mat);
+    }
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(1.24, 0.08, 0.38),
+      new THREE.MeshStandardMaterial({ color: 0x1c1f26, roughness: 0.5 }),
+    );
+    base.position.set(0, 1.53, -0.1);
+    bar.add(base);
+    this.body.add(bar);
+  }
+
+  get forwardSpeed(): number {
+    return this.vel.x * Math.sin(this.yaw) + this.vel.y * Math.cos(this.yaw);
+  }
+
+  get speed(): number {
+    return this.vel.length();
+  }
+
+  /** Collision radius used for car-vs-car resolution. */
+  get radius(): number {
+    return this.boundRadius;
+  }
+
+  /** How much the car is sliding sideways (m/s). */
+  get lateralSpeed(): number {
+    return Math.abs(this.vel.x * Math.cos(this.yaw) - this.vel.y * Math.sin(this.yaw));
+  }
+
+  placeAt(x: number, z: number, yaw: number): void {
+    this.pos.set(x, groundHeightAt(x, z), z);
+    this.yaw = yaw;
+    this.vel.set(0, 0);
+    this.steer = 0;
+    this.syncTransform();
+  }
+
+  private syncTransform(): void {
+    this.root.position.copy(this.pos);
+    this.root.rotation.y = this.yaw;
+  }
+
+  update(dt: number, input: VehicleInput, colliders: ColliderWorld, playerDriving: boolean): void {
+    const spec = this.spec;
+    const cos = Math.cos(this.yaw);
+    const sin = Math.sin(this.yaw);
+    const fx = sin;
+    const fz = cos;
+    const rx = cos;
+    const rz = -sin;
+
+    let vf = this.vel.x * fx + this.vel.y * fz;
+    let vr = this.vel.x * rx + this.vel.y * rz;
+
+    // --- steering -------------------------------------------------------
+    const steerTarget = clamp(input.steer, -1, 1);
+    this.steer = damp(this.steer, steerTarget, 9, dt);
+
+    // --- engine & brakes -----------------------------------------------
+    const throttle = clamp(input.throttle, -1, 1);
+    if (throttle > 0.01) {
+      const headroom = 1 - clamp(vf / spec.maxSpeed, 0, 1.05);
+      vf += spec.accel * throttle * headroom * dt;
+    } else if (throttle < -0.01) {
+      if (vf > 0.4) {
+        vf = Math.max(0, vf - spec.brake * -throttle * dt);
+      } else {
+        const headroom = 1 - clamp(-vf / spec.reverseSpeed, 0, 1.05);
+        vf -= spec.accel * 0.55 * -throttle * headroom * dt;
+      }
+    }
+
+    // Rolling + aero drag.
+    const drag = input.handbrake ? 0.72 : 0.42;
+    vf -= vf * drag * dt;
+    if (Math.abs(vf) < 0.03 && Math.abs(throttle) < 0.01) vf = 0;
+
+    // --- lateral grip --------------------------------------------------
+    const grip = input.handbrake ? spec.driftGrip : spec.grip;
+    vr *= Math.exp(-grip * dt);
+
+    // --- yaw -----------------------------------------------------------
+    const speedFactor = clamp(Math.abs(vf) / 6.5, 0, 1) * (1 - clamp(Math.abs(vf) / spec.maxSpeed, 0, 1) * 0.42);
+    const spinSign = vf >= 0 ? 1 : -1;
+    let yawRate = this.steer * spec.steerRate * speedFactor * spinSign;
+    if (input.handbrake && Math.abs(vf) > 3) {
+      yawRate *= 1.35;
+      yawRate += this.steer * 0.45 * clamp(Math.abs(vf) / 14, 0, 1);
+    }
+
+    // Write the velocity back in the *current* heading basis, then rotate the
+    // chassis. The lag between heading and velocity is exactly what makes a
+    // handbrake turn into a drift instead of a rail-like turn.
+    this.vel.set(fx * vf + rx * vr, fz * vf + rz * vr);
+
+    this.yaw += yawRate * dt;
+
+    this.pos.x += this.vel.x * dt;
+    this.pos.z += this.vel.y * dt;
+
+    // --- collision -----------------------------------------------------
+    const r = this.boundRadius;
+    const hit = colliders.resolveCircle(this.pos.x, this.pos.z, r);
+    if (hit.hit) {
+      this.pos.x = hit.x;
+      this.pos.z = hit.z;
+      const vn = this.vel.x * hit.nx + this.vel.y * hit.nz;
+      if (vn < 0) {
+        this.vel.x -= hit.nx * vn * 1.25;
+        this.vel.y -= hit.nz * vn * 1.25;
+        this.impact = Math.max(this.impact, Math.abs(vn));
+        this.lastImpact = Math.abs(vn);
+        // Bleed speed on heavy hits so walls actually stop the car.
+        this.vel.multiplyScalar(0.86);
+      }
+    }
+
+    this.pos.y = groundHeightAt(this.pos.x, this.pos.z);
+
+    // --- visuals -------------------------------------------------------
+    this.wheelSpin += (vf / spec.wheelRadius) * dt;
+    for (const w of this.wheels.rear) w.rotation.x = this.wheelSpin;
+    for (const w of this.wheels.front) {
+      w.rotation.x = this.wheelSpin;
+      w.rotation.y = this.steer * 0.42;
+    }
+
+    const latAccel = vr * grip;
+    const targetPitch = clamp(-vf * 0.004 - (throttle > 0 ? 0.012 : 0), -0.05, 0.05);
+    const targetRoll = clamp(latAccel * 0.008, -0.06, 0.06);
+    this.body.rotation.x = damp(this.body.rotation.x, targetPitch, 7, dt);
+    this.body.rotation.z = damp(this.body.rotation.z, targetRoll, 7, dt);
+    this.suspension = damp(this.suspension, this.lastImpact * 0.02, 12, dt);
+    this.body.position.y = Math.sin(performance.now() * 0.006) * clamp(this.speed * 0.0016, 0, 0.02) - this.suspension;
+    this.lastImpact *= 1 - 8 * dt;
+
+    this.syncTransform();
+    this.updateLights(dt, throttle, playerDriving);
+    this.emitEffects(dt, vf, vr, input.handbrake);
+  }
+
+  private updateLights(dt: number, throttle: number, playerDriving: boolean): void {
+    const braking = playerDriving && throttle < -0.1;
+    for (const mat of this.brakeMats) {
+      mat.emissiveIntensity = damp(mat.emissiveIntensity ?? 0, braking ? 3.4 : 1.2, 12, dt);
+    }
+    if (this.sirenOn) {
+      this.sirenTimer += dt;
+      const phase = Math.floor(this.sirenTimer * 6) % 2;
+      for (let i = 0; i < this.sirenMats.length; i++) {
+        const mat = this.sirenMats[i];
+        if (!mat) continue;
+        const on = phase === i;
+        mat.emissiveIntensity = on ? 4.2 : 0.35;
+      }
+    } else {
+      for (const mat of this.sirenMats) mat.emissiveIntensity = 0.4;
+    }
+  }
+
+  private emitEffects(dt: number, vf: number, vr: number, handbrake: boolean): void {
+    const drifting = (handbrake && Math.abs(vf) > 4) || Math.abs(vr) > 4.5;
+    if (!drifting) {
+      this.skidTimer = 0;
+      return;
+    }
+    this.skidTimer += dt;
+    this.smokeTimer += dt;
+    if (this.skidTimer > 0.02) {
+      this.skidTimer = 0;
+      const ncos = Math.cos(this.yaw);
+      const nsin = Math.sin(this.yaw);
+      const width = this.spec.width * 0.5;
+      for (const side of [-1, 1]) {
+        const ox = -nsin * width * 0.62 * side;
+        const oz = -ncos * width * 0.62 * side;
+        this.skids.add(this.pos.x + ox + nsin * -1.2, this.pos.z + oz + ncos * -1.2, this.yaw, 1);
+      }
+    }
+    if (this.smokeTimer > 0.05) {
+      this.smokeTimer = 0;
+      const ncos = Math.cos(this.yaw);
+      const nsin = Math.sin(this.yaw);
+      for (const side of [-1, 1]) {
+        const ox = -nsin * this.spec.width * 0.4 * side - nsin * 1.2;
+        const oz = -ncos * this.spec.width * 0.4 * side - ncos * 1.2;
+        this.smoke.emit(this.pos.x + ox, 0.28, this.pos.z + oz, clamp(Math.abs(vr) / 8, 0.3, 1));
+      }
+    }
+  }
+
+  dispose(): void {
+    this.root.removeFromParent();
+  }
+}
+
+export function makeVehicle(
+  id: CarId,
+  scene: THREE.Scene,
+  skids: SkidMarks,
+  smoke: SmokeTrail,
+  model: THREE.Object3D,
+): Vehicle {
+  const v = new Vehicle(CAR_SPECS[id], skids, smoke);
+  v.attachModel(model);
+  scene.add(v.root);
+  return v;
+}

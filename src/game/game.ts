@@ -1,0 +1,896 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { Pedestrian, TrafficCar } from './ai.ts';
+import { GameAudio } from './audio.ts';
+import { ChaseCamera } from './camera.ts';
+import { SkidMarks, SmokeTrail } from './effects.ts';
+import { GAMEPLAY, WORLD, type CarId } from './constants.ts';
+import { Hud } from './hud.ts';
+import { Input } from './input.ts';
+import { clamp } from './math.ts';
+import { Missions } from './missions.ts';
+import { Player } from './player.ts';
+import { PoliceUnit } from './police.ts';
+import { Vehicle, loadCarModel, makeVehicle, preloadCars } from './vehicles.ts';
+import { World } from './world.ts';
+
+interface PropBody {
+  root: THREE.Object3D;
+  kind: 'hydrant' | 'crate';
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  spin: THREE.Vector3;
+  alive: boolean;
+}
+
+export type GameMode = 'walk' | 'drive';
+
+const LOW_FX = new URLSearchParams(window.location.search).has('lowfx');
+const gltfLoader = new GLTFLoader();
+const draco = new DRACOLoader();
+draco.setDecoderPath('/draco/');
+gltfLoader.setDRACOLoader(draco);
+
+export class Game {
+  readonly scene = new THREE.Scene();
+  readonly audio = new GameAudio();
+  readonly vehicles: Vehicle[] = [];
+  readonly parked: Vehicle[] = [];
+  readonly traffic: TrafficCar[] = [];
+  readonly police: PoliceUnit[] = [];
+  readonly peds: Pedestrian[] = [];
+  readonly props: PropBody[] = [];
+
+  renderer!: THREE.WebGLRenderer;
+  composer: EffectComposer | null = null;
+  cam!: ChaseCamera;
+  world!: World;
+  input!: Input;
+  player!: Player;
+  hud!: Hud;
+  missions!: Missions;
+  skids!: SkidMarks;
+  smoke!: SmokeTrail;
+
+  mode: GameMode = 'walk';
+  playerCar: Vehicle | null = null;
+  wanted = 0;
+  cash = 0;
+  destroyedProps = 0;
+  busts = 0;
+  frames = 0;
+  elapsed = 0;
+
+  private ready = false;
+  private clock = new THREE.Clock();
+  private lastDown = new Set<string>();
+  private bustedTimer = 0;
+  private bustedSequence = 0;
+  private decayTimer = 0;
+  private stepDist = 0;
+  private policeHitCooldown = 0;
+  private playerModel: THREE.Object3D | null = null;
+  private playerClips: THREE.AnimationClip[] = [];
+  private policeModel: THREE.Object3D | null = null;
+  private readonly scratch: Vehicle[] = [];
+  private readonly tmpVec = new THREE.Vector3();
+  private raf = 0;
+  private loadingEl: HTMLDivElement | null = null;
+
+  async init(container: HTMLElement): Promise<void> {
+    this.loadingEl = document.createElement('div');
+    this.loadingEl.style.cssText =
+      'position:fixed;inset:0;display:grid;place-items:center;z-index:50;background:#201a24;color:#fff4e6;font:600 20px/1.6 system-ui;letter-spacing:2px;';
+    this.loadingEl.textContent = '正在生成落日海岸…';
+    container.appendChild(this.loadingEl);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !LOW_FX,
+      powerPreference: 'high-performance',
+    });
+    this.renderer = renderer;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, LOW_FX ? 0.75 : 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.shadowMap.enabled = !LOW_FX;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    this.cam = new ChaseCamera(window.innerWidth / window.innerHeight);
+    this.input = new Input(renderer.domElement);
+    this.hud = new Hud(container);
+
+    this.world = new World(this.scene);
+    await this.world.build(renderer);
+    this.cam.setBlocker((x, z) => this.world.colliders.blocked(x, z, 0.45));
+
+    this.skids = new SkidMarks(this.scene);
+    this.smoke = new SmokeTrail(this.scene);
+
+    await this.loadActors();
+
+    this.missions = new Missions(
+      this.scene,
+      WORLD.missionPickup,
+      this.pickDropCandidates(),
+      GAMEPLAY.missionTime,
+    );
+
+    // First-person audio unlock on the first gesture.
+    const unlock = (): void => {
+      this.audio.enable();
+      this.hud.hideHint();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+
+    this.setupComposer();
+    window.addEventListener('resize', () => this.onResize());
+
+    this.player.spawnAt(WORLD.playerSpawn.x, WORLD.playerSpawn.z, Math.PI * 0.5);
+    this.cam.reset(this.player.pos, this.player.yaw);
+    this.hud.setCash(this.cash);
+    this.hud.setStars(this.wanted);
+    this.hud.subtitle('WASD 移动 · 靠近车辆按 F 上车 · 空格手刹漂移', 6);
+
+    this.installDebugApi();
+    this.loadingEl.remove();
+    this.loadingEl = null;
+    this.ready = true;
+    this.clock.start();
+    this.loop();
+  }
+
+  private setupComposer(): void {
+    if (LOW_FX) return;
+    const size = new THREE.Vector2(window.innerWidth, window.innerHeight);
+    const target = new THREE.WebGLRenderTarget(size.x, size.y, {
+      samples: 4,
+      type: THREE.HalfFloatType,
+    });
+    const composer = new EffectComposer(this.renderer, target);
+    composer.addPass(new RenderPass(this.scene, this.cam.camera));
+    const bloom = new UnrealBloomPass(size, 0.32, 0.5, 0.92);
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+    this.composer = composer;
+  }
+
+  private async loadActors(): Promise<void> {
+    const [playerGltf] = await Promise.all([
+      gltfLoader.loadAsync('/models/player.glb'),
+      preloadCars(),
+    ]);
+    this.playerModel = playerGltf.scene;
+    this.playerClips = playerGltf.animations;
+    const playerRoot = SkeletonUtils.clone(playerGltf.scene);
+    playerRoot.userData.clips = this.playerClips;
+    playerRoot.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+    this.player = new Player(playerRoot);
+    this.scene.add(this.player.root);
+    this.policeModel = await loadCarModel('police');
+
+    // Parked cars.
+    for (const spot of this.world.parkedCars) {
+      const v = makeVehicle(spot.id, this.scene, this.skids, this.smoke, await loadCarModel(spot.id));
+      v.placeAt(spot.x, spot.z, spot.yaw);
+      v.driver = 'none';
+      this.parked.push(v);
+      this.vehicles.push(v);
+    }
+
+    // Cruising traffic.
+    const trafficIds: CarId[] = ['sedan', 'suv', 'sport', 'sedan'];
+    for (let i = 0; i < GAMEPLAY.trafficCount; i++) {
+      const id = trafficIds[i % trafficIds.length] ?? 'sedan';
+      const loop = this.world.trafficLoops[i % this.world.trafficLoops.length];
+      if (!loop || loop.length < 2) continue;
+      const v = makeVehicle(id, this.scene, this.skids, this.smoke, await loadCarModel(id));
+      const start = loop[0] ?? new THREE.Vector2();
+      v.placeAt(start.x, start.y, 0);
+      v.driver = 'ai';
+      const car = new TrafficCar(v, loop);
+      car.routeIndex = 1 % loop.length;
+      this.traffic.push(car);
+      this.vehicles.push(v);
+    }
+
+    // Pedestrians around the block sidewalks.
+    for (let i = 0; i < GAMEPLAY.pedCount; i++) {
+      const loop = this.world.pedLoops[i % this.world.pedLoops.length];
+      if (!loop) continue;
+      const model = SkeletonUtils.clone(playerGltf.scene);
+      model.userData.clips = this.playerClips;
+      model.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = true;
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          const next = mats.map((m) => {
+            if (m instanceof THREE.MeshStandardMaterial && m.name.startsWith('Shirt')) {
+              const c = m.clone();
+              c.color.setHSL((i * 0.13) % 1, 0.55, 0.55);
+              return c;
+            }
+            return m;
+          });
+          o.material = Array.isArray(o.material) ? next : (next[0] ?? o.material);
+        }
+      });
+      const ped = new Pedestrian(model, loop.points, i % loop.points.length);
+      this.scene.add(ped.root);
+      this.peds.push(ped);
+    }
+
+    // Destructible street props.
+    const [hydrantGltf, crateGltf] = await Promise.all([
+      gltfLoader.loadAsync('/models/prop_hydrant.glb'),
+      gltfLoader.loadAsync('/models/prop_crate.glb'),
+    ]);
+    for (const spot of this.world.propSpots) {
+      const src = spot.kind === 'hydrant' ? hydrantGltf.scene : crateGltf.scene;
+      const root = src.clone(true);
+      root.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+      root.position.set(spot.x, 0, spot.z);
+      root.rotation.y = spot.yaw;
+      this.scene.add(root);
+      this.props.push({
+        root,
+        kind: spot.kind,
+        pos: new THREE.Vector3(spot.x, 0, spot.z),
+        vel: new THREE.Vector3(),
+        spin: new THREE.Vector3(),
+        alive: true,
+      });
+    }
+  }
+
+  private pickDropCandidates(): { x: number; z: number }[] {
+    const out: { x: number; z: number }[] = [];
+    for (const n of this.world.nodes) {
+      const d = Math.hypot(n.x - WORLD.missionPickup.x, n.z - WORLD.missionPickup.z);
+      if (d > 40 && d < 150) out.push({ x: n.x + 3, z: n.z + 3 });
+    }
+    return out.length > 0 ? out : [{ x: 36, z: 36 }];
+  }
+
+  private loop = (): void => {
+    this.raf = requestAnimationFrame(this.loop);
+    const dt = Math.min(this.clock.getDelta(), 0.05);
+    this.elapsed += dt;
+    this.frames++;
+    this.update(dt);
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.cam.camera);
+  };
+
+  private update(dt: number): void {
+    const down = new Set<string>();
+    for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyR', 'Space', 'ShiftLeft', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+      if (this.input.isDown(code)) down.add(code);
+    }
+    const pressed = (code: string): boolean => down.has(code) && !this.lastDown.has(code);
+
+    if (this.bustedSequence > 0) {
+      this.bustedSequence -= dt;
+      if (this.bustedSequence <= 0) this.hud.hideBusted();
+    }
+
+    const lockInput = this.bustedSequence > 0;
+
+    if (!lockInput && pressed('KeyF')) this.toggleVehicle();
+    if (!lockInput && pressed('KeyR') && this.playerCar) this.resetCar();
+
+    const drag = this.input.consumeDrag();
+    const camYaw = this.cam.yaw;
+
+    if (this.mode === 'drive' && this.playerCar) {
+      const car = this.playerCar;
+      const throttle = lockInput ? 0 : down.has('KeyW') || down.has('ArrowUp') ? 1 : down.has('KeyS') || down.has('ArrowDown') ? -1 : 0;
+      const steer = lockInput ? 0 : (down.has('KeyD') || down.has('ArrowRight') ? 1 : 0) - (down.has('KeyA') || down.has('ArrowLeft') ? 1 : 0);
+      const handbrake = !lockInput && down.has('Space');
+      car.update(dt, { throttle, steer, handbrake }, this.world.colliders, true);
+      this.player.pos.copy(car.pos);
+      this.player.yaw = car.yaw;
+      if (car.impact > 2.5) {
+        this.cam.kick(clamp(car.impact / 26, 0.05, 0.9));
+        this.audio.crash(clamp(car.impact / 24, 0.1, 1));
+      }
+      car.impact = 0;
+    } else if (!lockInput) {
+      const forward = down.has('KeyW') || down.has('ArrowUp') ? 1 : 0;
+      const back = down.has('KeyS') || down.has('ArrowDown') ? 1 : 0;
+      const right = down.has('KeyD') || down.has('ArrowRight') ? 1 : 0;
+      const left = down.has('KeyA') || down.has('ArrowLeft') ? 1 : 0;
+      const moveF = forward - back;
+      const moveR = right - left;
+      const fx = Math.sin(camYaw);
+      const fz = Math.cos(camYaw);
+      const rx = Math.cos(camYaw);
+      const rz = -Math.sin(camYaw);
+      this.player.update(
+        dt,
+        fx * moveF + rx * moveR,
+        fz * moveF + rz * moveR,
+        down.has('ShiftLeft') || down.has('ShiftRight'),
+        this.world.colliders,
+      );
+    } else {
+      this.player.update(dt, 0, 0, false, this.world.colliders);
+    }
+
+    // Parked cars still settle so they can be shoved around by impacts.
+    for (const v of this.parked) {
+      v.update(dt, { throttle: 0, steer: 0, handbrake: true }, this.world.colliders, false);
+    }
+
+    // Traffic and pedestrians.
+    const focus = this.mode === 'drive' && this.playerCar ? this.playerCar.pos : this.player.pos;
+    for (const car of this.traffic) {
+      car.update(dt, focus, this.mode === 'walk', this.world.colliders);
+    }
+
+    const sirenNear = this.nearestPoliceDistance(focus) < 45 || this.wanted > 0;
+    const threat = this.mode === 'drive' && this.playerCar
+      ? { x: this.playerCar.pos.x, z: this.playerCar.pos.z, radius: 13, strength: sirenNear || this.playerCar.speed > 6 ? 1 : 0 }
+      : { x: this.player.pos.x, z: this.player.pos.z, radius: 7, strength: 0 };
+    for (const ped of this.peds) ped.update(dt, threat);
+
+    // Police.
+    const target = focus;
+    const targetSpeed = this.playerCar?.speed ?? 0;
+    let spawnGuard = 0;
+    while (this.police.length < this.wanted && spawnGuard++ < 4) this.spawnPolice(target);
+    while (this.police.length > this.wanted) {
+      const unit = this.police.pop();
+      if (unit) {
+        const idx = this.vehicles.indexOf(unit.vehicle);
+        if (idx >= 0) this.vehicles.splice(idx, 1);
+        unit.vehicle.dispose();
+      }
+    }
+    for (const unit of this.police) {
+      unit.update(dt, target, targetSpeed, this.world.nodes, this.world.colliders);
+    }
+
+    this.resolveCarCollisions();
+    this.updateProps(dt);
+    this.updateWanted(dt, target);
+    this.updateMission(dt, focus);
+    this.updateCamera(dt, focus, drag);
+    this.updateHud(dt, focus);
+    this.updateAudio();
+    this.world.update(dt, focus);
+
+    this.lastDown = down;
+  }
+
+  private updateCamera(dt: number, focus: THREE.Vector3, drag: { dx: number; dy: number }): void {
+    const driving = this.mode === 'drive' && this.playerCar;
+    const heading = driving && this.playerCar ? this.playerCar.yaw : this.player.yaw;
+    const speed = driving && this.playerCar ? this.playerCar.speed : this.player.speed;
+    const maxSpeed = driving && this.playerCar ? this.playerCar.spec.maxSpeed : 8;
+    this.cam.setMode(driving ? 'drive' : 'walk');
+    const focusPoint = this.tmpVec.set(focus.x, focus.y + (driving ? 1.15 : 1.35), focus.z);
+    this.cam.update(dt, focusPoint, heading, speed, maxSpeed, drag);
+  }
+
+  private updateHud(dt: number, focus: THREE.Vector3): void {
+    this.hud.update(dt);
+    this.hud.setCash(this.cash);
+    this.hud.setStars(this.wanted);
+    this.hud.setTimer(this.missions.active ? this.missions.timeLeft : null);
+    this.hud.setSpeed((this.playerCar?.speed ?? this.player.speed) * 3.6, this.mode === 'drive');
+
+    if (this.mode === 'walk') {
+      const near = this.nearestEnterable();
+      if (near) {
+        const label = near.driver === 'ai' ? '抢车' : '上车';
+        this.hud.setPrompt(`${label} · ${near.spec.label}`);
+      } else {
+        this.hud.setPrompt(null);
+      }
+    } else {
+      this.hud.setPrompt(this.playerCar && this.playerCar.speed < 2 ? '下车' : null);
+    }
+
+    const trafficDots = this.traffic.map((t) => ({ x: t.vehicle.pos.x, z: t.vehicle.pos.z }));
+    this.hud.drawMap({
+      playerX: focus.x,
+      playerZ: focus.z,
+      yaw: this.mode === 'drive' && this.playerCar ? this.playerCar.yaw : this.player.yaw,
+      onFoot: this.mode === 'walk',
+      police: this.police.map((p) => ({ x: p.vehicle.pos.x, z: p.vehicle.pos.z })),
+      traffic: trafficDots,
+      pickup: WORLD.missionPickup,
+      drop: this.missions.active ? this.missions.drop : null,
+    });
+  }
+
+  private updateAudio(): void {
+    const car = this.playerCar;
+    const sirenDistance = this.nearestPoliceDistance(car ? car.pos : this.player.pos);
+    let drifting = 0;
+    if (car) {
+      const rx = Math.cos(car.yaw);
+      const rz = -Math.sin(car.yaw);
+      drifting = Math.abs(car.vel.x * rx + car.vel.y * rz) / 6;
+    }
+    // Footsteps while walking.
+    if (this.mode === 'walk' && this.player.speed > 1.4) {
+      this.stepDist += this.player.speed * (1 / 60);
+      if (this.stepDist > 0.95) {
+        this.stepDist = 0;
+        this.audio.footstep();
+      }
+    }
+    this.audio.update({
+      speed: car ? car.speed : 0,
+      throttle: car ? clamp(car.forwardSpeed / car.spec.maxSpeed, -1, 1) : 0,
+      maxSpeed: car ? car.spec.maxSpeed : 1,
+      sirenDistance: this.wanted > 0 ? sirenDistance : 300,
+      drifting,
+    });
+  }
+
+  private nearestPoliceDistance(pos: THREE.Vector3): number {
+    let best = Infinity;
+    for (const unit of this.police) {
+      const d = Math.hypot(unit.vehicle.pos.x - pos.x, unit.vehicle.pos.z - pos.z);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  private nearestEnterable(): Vehicle | null {
+    let best: Vehicle | null = null;
+    let bestD = GAMEPLAY.enterRadius;
+    for (const v of this.parked) {
+      const d = Math.hypot(v.pos.x - this.player.pos.x, v.pos.z - this.player.pos.z);
+      if (d < bestD) {
+        bestD = d;
+        best = v;
+      }
+    }
+    for (const t of this.traffic) {
+      const d = Math.hypot(t.vehicle.pos.x - this.player.pos.x, t.vehicle.pos.z - this.player.pos.z);
+      if (d < bestD) {
+        bestD = d;
+        best = t.vehicle;
+      }
+    }
+    return best;
+  }
+
+  private toggleVehicle(): void {
+    if (this.mode === 'drive' && this.playerCar) {
+      this.exitVehicle();
+      return;
+    }
+    const near = this.nearestEnterable();
+    if (near) this.enterVehicle(near);
+  }
+
+  private enterVehicle(v: Vehicle): void {
+    if (v.driver === 'ai') {
+      this.ejectDriver(v);
+      const idx = this.traffic.findIndex((t) => t.vehicle === v);
+      if (idx >= 0) this.traffic.splice(idx, 1);
+      this.addWanted(1);
+      this.hud.toast('抢车成功 · 通缉 +1', 'bad');
+      this.audio.blip(300, 0.18);
+    } else {
+      const idx = this.parked.indexOf(v);
+      if (idx >= 0) this.parked.splice(idx, 1);
+    }
+    v.driver = 'player';
+    this.playerCar = v;
+    this.mode = 'drive';
+    this.player.setVisible(false);
+    this.cam.setMode('drive');
+    this.hud.subtitle(`${v.spec.label} · 空格手刹漂移 · F 下车`, 3);
+    this.audio.horn();
+  }
+
+  private exitVehicle(): void {
+    const v = this.playerCar;
+    if (!v) return;
+    const rightX = Math.cos(v.yaw);
+    const rightZ = -Math.sin(v.yaw);
+    const offset = v.spec.width / 2 + 0.95;
+    for (const side of [1, -1]) {
+      const px = v.pos.x + rightX * offset * side;
+      const pz = v.pos.z + rightZ * offset * side;
+      if (!this.world.colliders.blocked(px, pz, 0.5)) {
+        this.player.placeBeside(px, pz, v.yaw + Math.PI / 2);
+        break;
+      }
+    }
+    this.player.setVisible(true);
+    v.driver = 'none';
+    v.steer = 0;
+    this.playerCar = null;
+    this.mode = 'walk';
+    this.parked.push(v);
+    this.cam.setMode('walk');
+  }
+
+  private ejectDriver(v: Vehicle): void {
+    if (!this.playerModel || this.peds.length > 24) return;
+    const model = SkeletonUtils.clone(this.playerModel);
+    model.userData.clips = this.playerClips;
+    const dirX = Math.sin(v.yaw + Math.PI / 2);
+    const dirZ = Math.cos(v.yaw + Math.PI / 2);
+    const loop = [
+      new THREE.Vector2(v.pos.x + dirX * 16, v.pos.z + dirZ * 16),
+      new THREE.Vector2(v.pos.x + dirX * 30, v.pos.z + dirZ * 30),
+    ];
+    const ped = new Pedestrian(model, loop, 0);
+    ped.fleeing = 3;
+    this.scene.add(ped.root);
+    this.peds.push(ped);
+  }
+
+  private resetCar(): void {
+    const car = this.playerCar;
+    if (!car) return;
+    const node = this.world.nearestNode(car.pos.x, car.pos.z);
+    car.placeAt(node.x, node.z, 0);
+    this.hud.subtitle('车辆已重置到最近路口', 1.6);
+  }
+
+  private resolveCarCollisions(): void {
+    this.scratch.length = 0;
+    for (const t of this.traffic) this.scratch.push(t.vehicle);
+    for (const p of this.police) this.scratch.push(p.vehicle);
+    for (const v of this.parked) if (v !== this.playerCar) this.scratch.push(v);
+    if (this.playerCar) this.scratch.push(this.playerCar);
+
+    for (let i = 0; i < this.scratch.length; i++) {
+      const a = this.scratch[i];
+      if (!a) continue;
+      for (let j = i + 1; j < this.scratch.length; j++) {
+        const b = this.scratch[j];
+        if (!b) continue;
+        const dx = b.pos.x - a.pos.x;
+        const dz = b.pos.z - a.pos.z;
+        const dist = Math.hypot(dx, dz);
+        const min = a.spec.width * 0.5 + b.spec.width * 0.5 + 0.35;
+        if (dist > min || dist < 0.0001) continue;
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const overlap = min - dist;
+        const total = a.spec.mass + b.spec.mass;
+        a.pos.x -= nx * overlap * (b.spec.mass / total);
+        a.pos.z -= nz * overlap * (b.spec.mass / total);
+        b.pos.x += nx * overlap * (a.spec.mass / total);
+        b.pos.z += nz * overlap * (a.spec.mass / total);
+
+        const rvx = b.vel.x - a.vel.x;
+        const rvz = b.vel.y - a.vel.y;
+        const vn = rvx * nx + rvz * nz;
+        if (vn < 0) {
+          const impulse = (-(1.25) * vn) / total;
+          a.vel.x -= nx * impulse * b.spec.mass;
+          a.vel.y -= nz * impulse * b.spec.mass;
+          b.vel.x += nx * impulse * a.spec.mass;
+          b.vel.y += nz * impulse * a.spec.mass;
+          const mag = Math.abs(vn);
+          if (mag > 3) {
+            a.impact = Math.max(a.impact, mag);
+            b.impact = Math.max(b.impact, mag);
+            this.smoke.emit((a.pos.x + b.pos.x) / 2, 0.6, (a.pos.z + b.pos.z) / 2, 0.8);
+            const policeInvolved =
+              (this.police.some((p) => p.vehicle === a) || this.police.some((p) => p.vehicle === b)) &&
+              (a === this.playerCar || b === this.playerCar);
+            if (policeInvolved && this.policeHitCooldown <= 0) {
+              this.policeHitCooldown = 2;
+              this.addWanted(1);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private updateProps(dt: number): void {
+    for (const prop of this.props) {
+      if (prop.alive) {
+        for (const car of this.scratch) {
+          if (car.speed < 3.0) continue;
+          const d = Math.hypot(car.pos.x - prop.pos.x, car.pos.z - prop.pos.z);
+          if (d < car.spec.width * 0.5 + 1.25) {
+            this.destroyProp(prop, car);
+            break;
+          }
+        }
+      } else {
+        prop.vel.y -= 22 * dt;
+        prop.pos.addScaledVector(prop.vel, dt);
+        prop.root.rotation.x += prop.spin.x * dt;
+        prop.root.rotation.y += prop.spin.y * dt;
+        prop.root.rotation.z += prop.spin.z * dt;
+        if (prop.pos.y < 0.0) {
+          prop.pos.y = 0;
+          prop.vel.y = Math.abs(prop.vel.y) * 0.32;
+          prop.vel.x *= 0.62;
+          prop.vel.z *= 0.62;
+          prop.spin.multiplyScalar(0.55);
+        }
+        prop.root.position.copy(prop.pos);
+      }
+    }
+  }
+
+  private destroyProp(prop: PropBody, car: Vehicle): void {
+    prop.alive = false;
+    prop.vel.set(car.vel.x * 0.65 + (Math.random() - 0.5) * 4, 6.5, car.vel.y * 0.65 + (Math.random() - 0.5) * 4);
+    prop.spin.set((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 10);
+    this.destroyedProps++;
+    this.audio.crash(0.55);
+    this.cam.kick(0.28);
+    this.smoke.emit(prop.pos.x, 0.4, prop.pos.z, 1);
+    if (this.destroyedProps % GAMEPLAY.propsToDestroyPerStar === 0) {
+      this.addWanted(1);
+    }
+    this.hud.toast(this.destroyedProps % 2 === 0 ? '街区破坏 · 通缉 +1' : '撞飞道具', 'bad');
+  }
+
+  private updateWanted(dt: number, target: THREE.Vector3): void {
+    if (this.policeHitCooldown > 0) this.policeHitCooldown -= dt;
+    if (this.wanted <= 0) {
+      this.decayTimer = 0;
+      this.bustedTimer = 0;
+      return;
+    }
+
+    const near = this.nearestPoliceDistance(target);
+    if (near > GAMEPLAY.wantedRadius) {
+      this.decayTimer += dt;
+      if (this.decayTimer > GAMEPLAY.wantedDecay) {
+        this.decayTimer = 0;
+        this.setWanted(this.wanted - 1);
+        this.hud.toast('甩开警察 · 通缉 -1', 'good');
+      }
+    } else {
+      this.decayTimer = 0;
+    }
+
+    const playerSpeed = this.playerCar?.speed ?? 0;
+    const close = near < GAMEPLAY.bustedRadius && playerSpeed < 2.6;
+    if (close) {
+      this.bustedTimer += dt;
+      if (this.bustedTimer >= GAMEPLAY.bustedTime) this.busted();
+    } else {
+      this.bustedTimer = Math.max(0, this.bustedTimer - dt);
+    }
+  }
+
+  private updateMission(dt: number, focus: THREE.Vector3): void {
+    const event = this.missions.update(dt, focus);
+    if (event === 'pickup') {
+      this.missions.start();
+      this.hud.toast('接单成功 · 35 秒内送达', 'info');
+      this.audio.blip(760, 0.12);
+    } else if (event === 'drop') {
+      this.cash += GAMEPLAY.missionReward;
+      this.hud.setCash(this.cash);
+      this.hud.toast(`+$${GAMEPLAY.missionReward}`, 'good');
+      this.audio.blip(980, 0.16);
+      if (this.wanted > 0) this.setWanted(this.wanted - 1);
+    } else if (event === 'timeout') {
+      this.hud.toast('送货超时', 'bad');
+      this.audio.blip(220, 0.3);
+    }
+  }
+
+  private addWanted(n: number): void {
+    this.setWanted(clamp(this.wanted + n, 0, GAMEPLAY.maxStars));
+  }
+
+  private setWanted(n: number): void {
+    const next = clamp(n, 0, GAMEPLAY.maxStars);
+    if (next === this.wanted) return;
+    this.wanted = next;
+    this.hud.setStars(next);
+  }
+
+  private busted(): void {
+    this.cash = Math.max(0, this.cash - GAMEPLAY.bustedFine);
+    this.hud.setCash(this.cash);
+    this.hud.showBusted();
+    this.bustedSequence = 2.4;
+    this.bustedTimer = 0;
+    this.decayTimer = 0;
+    this.busts++;
+    this.missions.cancel();
+    this.audio.blip(150, 0.6);
+
+    const car = this.playerCar;
+    if (car) {
+      car.driver = 'none';
+      car.vel.set(0, 0);
+      this.parked.push(car);
+      this.playerCar = null;
+    }
+    this.mode = 'walk';
+    this.player.setVisible(true);
+    this.cam.setMode('walk');
+    this.player.spawnAt(WORLD.playerSpawn.x, WORLD.playerSpawn.z, Math.PI * 0.5);
+    this.setWanted(0);
+    this.hud.setPrompt(null);
+  }
+
+  private spawnPolice(target: THREE.Vector3): void {
+    const source = this.policeModel;
+    if (!source) return;
+    const ranked = this.world.nodes
+      .map((n) => ({ n, d: Math.hypot(n.x - target.x, n.z - target.z) }))
+      .filter((o) => o.d > 50 && o.d < 135)
+      .sort((a, b) => b.d - a.d);
+    const fallback = this.world.nodes
+      .map((n) => ({ n, d: Math.hypot(n.x - target.x, n.z - target.z) }))
+      .sort((a, b) => b.d - a.d);
+    const pool = ranked.length > 0 ? ranked : fallback;
+    const entry = pool[this.police.length % pool.length];
+    if (!entry) return;
+    const node = entry.n;
+    const model = source.clone(true);
+    const v = makeVehicle('police', this.scene, this.skids, this.smoke, model);
+    const side = this.police.length % 2 === 0 ? 1 : -1;
+    v.placeAt(
+      node.x + 3 * side,
+      node.z + 3 * side,
+      Math.atan2(target.x - node.x, target.z - node.z),
+    );
+    const unit = new PoliceUnit(v);
+    this.police.push(unit);
+    this.vehicles.push(v);
+  }
+
+  private onResize(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h);
+    this.cam.camera.aspect = w / h;
+    this.cam.camera.updateProjectionMatrix();
+    this.composer?.setSize(w, h);
+  }
+
+  private installDebugApi(): void {
+    const api = {
+      state: () => ({
+        ready: this.ready,
+        mode: this.mode,
+        cash: this.cash,
+        wanted: this.wanted,
+        missionActive: this.missions.active,
+        missionTime: this.missions.timeLeft,
+        player: { x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.yaw },
+        car: this.playerCar
+          ? {
+              id: this.playerCar.spec.id,
+              x: this.playerCar.pos.x,
+              z: this.playerCar.pos.z,
+              yaw: this.playerCar.yaw,
+              speed: this.playerCar.speed,
+              lateral: this.playerCar.lateralSpeed,
+            }
+          : null,
+        traffic: this.traffic.length,
+        police: this.police.length,
+        peds: this.peds.length,
+        props: this.props.length,
+        propsDestroyed: this.destroyedProps,
+        busts: this.busts,
+        drawCalls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        frames: this.frames,
+        elapsed: this.elapsed,
+        stars: this.wanted,
+      }),
+      setKey: (code: string, down: boolean) => this.input.setKey(code, down),
+      releaseAll: () => this.input.releaseAll(),
+      teleport: (x: number, z: number, yaw = 0) => {
+        if (this.mode === 'drive') this.exitVehicle();
+        this.player.spawnAt(x, z, yaw);
+        this.cam.reset(this.player.pos, yaw);
+      },
+      teleportCar: (x: number, z: number, yaw?: number) => {
+        if (this.playerCar) this.playerCar.placeAt(x, z, yaw ?? this.playerCar.yaw);
+      },
+      wanted: (n: number) => this.setWanted(n),
+      cash: () => this.cash,
+      startMission: () => this.missions.start(),
+      /** Deterministic simulation stepping for the headless harness. */
+      tick: (seconds: number, dt = 1 / 60) => {
+        const steps = Math.min(1200, Math.max(1, Math.round(seconds / dt)));
+        for (let i = 0; i < steps; i++) {
+          this.elapsed += dt;
+          this.frames++;
+          this.update(dt);
+        }
+      },
+      enterNearest: () => {
+        const near = this.nearestEnterable();
+        if (near) this.enterVehicle(near);
+      },
+      exitCar: () => this.exitVehicle(),
+      props: () => this.props.map((p) => ({ kind: p.kind, x: p.pos.x, z: p.pos.z, alive: p.alive })),
+      camInfo: () => {
+        const p = new THREE.Vector3();
+        this.player.root.getWorldPosition(p);
+        const box = new THREE.Box3().setFromObject(this.player.root);
+        return {
+          cam: {
+            x: Math.round(this.cam.camera.position.x * 10) / 10,
+            y: Math.round(this.cam.camera.position.y * 10) / 10,
+            z: Math.round(this.cam.camera.position.z * 10) / 10,
+          },
+          yaw: Math.round(this.cam.yaw * 100) / 100,
+          playerWorld: { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, z: Math.round(p.z * 10) / 10 },
+          box: {
+            min: [box.min.x, box.min.y, box.min.z].map((v) => Math.round(v * 10) / 10),
+            max: [box.max.x, box.max.y, box.max.z].map((v) => Math.round(v * 10) / 10),
+          },
+          visible: this.player.visible,
+        };
+      },
+      project: (x: number, y: number, z: number) => {
+        const v = new THREE.Vector3(x, y, z).project(this.cam.camera);
+        return { nx: Math.round(((v.x + 1) / 2) * 100) / 100, ny: Math.round(((1 - v.y) / 2) * 100) / 100 };
+      },
+      /** Raycast a normalised screen point (0..1) and report what is visible there. */
+      probe: (nx: number, ny: number) => {
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(new THREE.Vector2(nx * 2 - 1, -(ny * 2 - 1)), this.cam.camera);
+        const hits = ray.intersectObjects(this.scene.children, true);
+        for (const h of hits) {
+          if (h.object instanceof THREE.Points) continue;
+          const o = h.object;
+          const mat = (o as THREE.Mesh).material;
+          const m = Array.isArray(mat) ? mat[0] : mat;
+          const color =
+            m && 'color' in m && m.color instanceof THREE.Color ? `#${m.color.getHexString()}` : '';
+          return {
+            name: o.name || o.parent?.name || o.type,
+            geo: (o as THREE.Mesh).geometry?.type ?? '',
+            color,
+            dist: Math.round(h.distance * 10) / 10,
+          };
+        }
+        return null;
+      },
+      policePos: () => this.police.map((p) => ({ x: p.vehicle.pos.x, z: p.vehicle.pos.z })),
+      trafficPos: () => this.traffic.map((t) => ({ x: t.vehicle.pos.x, z: t.vehicle.pos.z, id: t.vehicle.spec.id })),
+      parkedPos: () => this.parked.map((v) => ({ x: v.pos.x, z: v.pos.z, id: v.spec.id })),
+      missionDrop: () => (this.missions.active ? this.missions.drop : null),
+    };
+    (window as unknown as { __game: typeof api }).__game = api;
+    (window as unknown as { __gameState: () => unknown }).__gameState = () => api.state();
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.raf);
+    this.input.dispose();
+  }
+}
