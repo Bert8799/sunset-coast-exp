@@ -24,8 +24,10 @@ npm run typecheck
 | 上车 / 抢车 / 下车 | `F`（靠近车辆 3.4m 内） |
 | 驾驶 | `W` 油门、`S` 刹车/倒车、`A`/`D` 转向 |
 | 手刹漂移 | `Space`（驾驶时） |
-| 开枪 | 鼠标左键（步行时） |
+| 开枪 / 出拳 | 鼠标左键（步行时，当前武器） |
+| 切枪 | `1` 拳头、`2` 手枪 |
 | 装填 | `R`（步行时；驾驶时 `R` 是车辆复位） |
+| 跳跃 | `Space`（步行时，跳高约 1.4m，有起跳/落地姿态） |
 | 车辆卡住重置 | `R` |
 | 消费 | 站进光柱按 `E` |
 | 声音 | 首次点击画面或按键后解锁 |
@@ -71,7 +73,7 @@ src/game/effects.ts    胎痕与烟尘粒子
 ## 验证
 
 ```bash
-node verify/game-test.mjs   # 无头 Chrome + 确定性 tick，断言 40 项玩法
+node verify/game-test.mjs   # 无头 Chrome + 确定性 tick，断言 42 项玩法
 node verify/shots.mjs       # 输出全画质截图到 verify-shots/
 ```
 

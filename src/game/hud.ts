@@ -112,6 +112,7 @@ export class Hud {
   private readonly escapeEl: HTMLDivElement;
   private health = -1;
   private ammoLabel = '';
+  private weapon: 'fists' | 'pistol' = 'pistol';
   private crossVisible = true;
   private readonly cashPanel: HTMLDivElement;
   private readonly canvas: HTMLCanvasElement;
@@ -218,8 +219,17 @@ export class Hud {
     this.healthBar.classList.toggle('low', pct <= 32);
   }
 
+  setWeapon(weapon: 'fists' | 'pistol'): void {
+    if (weapon === this.weapon) return;
+    this.weapon = weapon;
+    this.ammoLabel = '';
+  }
+
   setAmmo(magazine: number, reserve: number): void {
-    const label = `弹药 ${magazine} / ${reserve}`;
+    const label =
+      this.weapon === 'fists'
+        ? '拳头 · 左键出拳'
+        : `手枪 ${magazine} / ${reserve}`;
     if (label === this.ammoLabel) return;
     this.ammoLabel = label;
     this.ammoEl.textContent = label;

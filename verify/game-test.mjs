@@ -331,19 +331,30 @@ async function ensureDriving(x, z, yaw) {
   return s.mode === 'drive';
 }
 
-const liveTraffic = JSON.parse(await evaluate('JSON.stringify(window.__game.trafficPos())'));
-const cruise = liveTraffic[0] ?? { x: 72, z: 0 };
-await evaluate(`window.__game.teleport(${cruise.x - 1.6}, ${cruise.z}, 0)`);
-await tick(0.05);
-const wantedBefore = (await state()).wanted;
-const pedBefore = (await state()).peds;
-await evaluate('window.__game.enterNearest()');
-await tick(0.25);
-const jacked = await state();
+const jack = JSON.parse(
+  await evaluate(`(() => {
+    const g = window.__game;
+    const before = g.state();
+    const t = g.trafficPos()[0];
+    g.teleport(t.x - 1.2, t.z, 0);
+    g.tick(1 / 60);
+    g.enterNearest();
+    g.tick(0.2);
+    const after = g.state();
+    return JSON.stringify({
+      cruise: t,
+      mode: after.mode,
+      car: after.car,
+      wanted: [before.wanted, after.wanted],
+      peds: [before.peds, after.peds],
+    });
+  })()`),
+);
+const jacked = { mode: jack.mode, car: jack.car, wanted: jack.wanted[1], peds: jack.peds[1] };
 check(
   'carjack steals a moving car',
-  jacked.mode === 'drive' && jacked.wanted > wantedBefore && jacked.peds > pedBefore,
-  { mode: jacked.mode, wanted: [wantedBefore, jacked.wanted], peds: [pedBefore, jacked.peds], cruise },
+  jack.mode === 'drive' && jack.wanted[1] > jack.wanted[0] && jack.peds[1] > jack.peds[0],
+  jack,
 );
 
 // 4d. the ejected driver appears at the car door (and runs)
@@ -503,18 +514,25 @@ check(
 await evaluate('window.__game.teleport(74, 14, 0)');
 await tick(3);
 const beforeJump = await state();
-await key('Space', true);
-await tick(0.06);
-await key('Space', false);
-await tick(0.18);
-const midJump = await state();
-await tick(1.4);
-const afterJump = await state();
-check(
-  'Space jumps on foot and lands',
-  midJump.airborne === true && midJump.playerY > 0.3 && afterJump.airborne === false && afterJump.playerY < 0.2,
-  { beforeY: beforeJump.playerY, midY: midJump.playerY, afterY: afterJump.playerY },
+const jumpTrace = JSON.parse(
+  await evaluate(`(() => {
+    const g = window.__game;
+    g.setKey('Space', true);
+    g.tick(0.04);
+    g.setKey('Space', false);
+    let apex = 0;
+    let airborneFrames = 0;
+    for (let i = 0; i < 36; i++) {
+      g.tick(1 / 30);
+      const s = g.state();
+      apex = Math.max(apex, s.playerY);
+      if (s.airborne) airborneFrames++;
+    }
+    const last = g.state();
+    return JSON.stringify({ apex, airborneFrames, lastY: last.playerY, landed: !last.airborne });
+  })()`),
 );
+check('Space jumps high on foot and lands', jumpTrace.apex > 1.2 && jumpTrace.landed, jumpTrace);
 
 // 8f. police actually reach a stationary suspect
 await evaluate('window.__game.wanted(0)');
@@ -645,6 +663,47 @@ if (drivingOk) {
   const clearance = JSON.parse(await evaluate('JSON.stringify(window.__game.carClearance())'));
   check('car body does not sink into walls', clearance !== null && clearance < 0.25, { clearance });
 }
+
+// 8m. 1/2 switch between fists and the pistol
+await evaluate('window.__game.teleport(74, 14, 0)');
+await tick(0.3);
+await key('Digit1', true);
+await tick(0.06);
+await key('Digit1', false);
+await tick(0.12);
+const fistState = await state();
+await key('Digit2', true);
+await tick(0.06);
+await key('Digit2', false);
+await tick(0.12);
+const pistolState = await state();
+check('1/2 switch fists and pistol', fistState.weapon === 'fists' && pistolState.weapon === 'pistol', {
+  fists: fistState.weapon,
+  pistol: pistolState.weapon,
+});
+
+// 8n. a punch damages a nearby pedestrian
+const punchInfo = await evaluate(`(() => {
+  const g = window.__game;
+  const st = g.state();
+  const ped = g.pedsInfo()
+    .filter((p) => p.role === 'civilian' && !p.dead)
+    .map((p) => ({ ...p, d: Math.hypot(p.x - st.player.x, p.z - st.player.z) }))
+    .sort((a, b) => a.d - b.d)[0];
+  if (!ped) return 'none';
+  g.teleport(ped.x + 1.2, ped.z, -Math.PI / 2);
+  g.weapon('fists');
+  g.punch();
+  return JSON.stringify(ped);
+})()`);
+await tick(0.25);
+const afterPunch = JSON.parse(await evaluate('JSON.stringify(window.__game.pedsInfo())'));
+check(
+  'fists punch damages a pedestrian',
+  afterPunch.some((p) => p.health < 70 || p.dead),
+  { target: punchInfo, damaged: afterPunch.filter((p) => p.health < 70 || p.dead).length },
+);
+await evaluate("window.__game.weapon('pistol')");
 
 // 9. hero screenshots
 await evaluate('window.__game.teleport(96, 8, 1.35)');

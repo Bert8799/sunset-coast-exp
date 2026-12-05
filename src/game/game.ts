@@ -19,6 +19,7 @@ import { Missions } from './missions.ts';
 import { Player } from './player.ts';
 import { PoliceUnit } from './police.ts';
 import { ServicePoints } from './shops.ts';
+import { attachPistol } from './weapon-model.ts';
 import { Vehicle, loadCarModel, makeVehicle, preloadCars } from './vehicles.ts';
 import { World } from './world.ts';
 
@@ -95,6 +96,7 @@ export class Game {
   private lastDamageAt = -99;
   private wastedSequence = 0;
   private copSpawnTimer = 0;
+  private punchCooldown = 0;
   private combatFx!: CombatFx;
   private pickups!: PickupManager;
   private readonly scratch: Vehicle[] = [];
@@ -167,7 +169,7 @@ export class Game {
     this.cam.reset(this.player.pos, this.player.yaw);
     this.hud.setCash(this.cash);
     this.hud.setStars(this.wanted);
-    this.hud.subtitle('鼠标转视角 · WASD 移动 · F 上下车 · 空格跳跃', 5);
+    this.hud.subtitle('鼠标转视角 · WASD 移动 · F 上下车 · 空格跳跃 · 1 拳头 / 2 手枪', 6);
     this.hud.toast('接单赚钱 → 蓝色光柱买车 / 紫色光柱买通警察', 'info');
 
     this.installDebugApi();
@@ -208,7 +210,9 @@ export class Game {
         o.receiveShadow = true;
       }
     });
+    const playerGun = attachPistol(playerRoot);
     this.player = new Player(playerRoot);
+    this.player.setGun(playerGun);
     this.scene.add(this.player.root);
     this.policeModel = await loadCarModel('police');
 
@@ -322,7 +326,7 @@ export class Game {
 
   private update(dt: number): void {
     const down = new Set<string>();
-    for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyR', 'Space', 'ShiftLeft', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+    for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyR', 'Space', 'ShiftLeft', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Digit1', 'Digit2']) {
       if (this.input.isDown(code)) down.add(code);
     }
     const pressed = (code: string): boolean => down.has(code) && !this.lastDown.has(code);
@@ -345,7 +349,12 @@ export class Game {
     }
     if (!lockInput && pressed('KeyE')) this.tryPurchase();
     if (!lockInput && pressed('Space') && this.mode === 'walk') this.player.jump();
-    if (!lockInput && this.mode === 'walk' && this.input.firing) this.tryShoot();
+    if (!lockInput && pressed('Digit1')) this.selectWeapon('fists');
+    if (!lockInput && pressed('Digit2')) this.selectWeapon('pistol');
+    if (!lockInput && this.mode === 'walk' && this.input.firing) {
+      if (this.player.weapon.current === 'fists') this.punch();
+      else this.tryShoot();
+    }
 
     const look = this.input.consumeLook();
     const camYaw = this.cam.yaw;
@@ -464,6 +473,7 @@ export class Game {
     this.hud.setTimer(this.missions.active ? this.missions.timeLeft : null);
     this.hud.setSpeed((this.playerCar?.speed ?? this.player.speed) * 3.6, this.mode === 'drive');
     this.hud.setHealth(this.health, this.maxHealth);
+    this.hud.setWeapon(this.player.weapon.current);
     this.hud.setAmmo(this.ammo, this.reserve);
     this.hud.setCrosshair(this.mode === 'walk');
 
@@ -732,6 +742,7 @@ export class Game {
         o.material = Array.isArray(o.material) ? next : (next[0] ?? o.material);
       }
     });
+    attachPistol(model);
     const loop = [new THREE.Vector2(best.x, best.z), new THREE.Vector2(best.x, best.z)];
     const ped = new Pedestrian(model, loop, 0, 'cop');
     ped.pos.set(best.x, 0, best.z);
@@ -756,6 +767,51 @@ export class Game {
     this.audio.shot();
     const hitChance = clamp(0.85 - dist / 26, 0.12, 0.78);
     if (Math.random() < hitChance) this.damagePlayer(9 + Math.random() * 4);
+  }
+
+  private selectWeapon(weapon: 'fists' | 'pistol'): void {
+    this.player.setWeapon(weapon);
+    this.hud.setWeapon(weapon);
+    this.hud.setAmmo(this.ammo, this.reserve);
+    this.audio.blip(weapon === 'fists' ? 300 : 520, 0.06);
+  }
+
+  /** Melee: short reach, no ammo, still knocks people out and drops loot. */
+  private punch(): void {
+    if (this.punchCooldown > 0) return;
+    this.punchCooldown = 0.34;
+    this.player.punch();
+    this.player.yaw = this.cam.yaw;
+    this.audio.blip(320, 0.07);
+    this.cam.kick(0.05);
+
+    const fx = Math.sin(this.cam.yaw);
+    const fz = Math.cos(this.cam.yaw);
+    const px = this.player.pos.x + fx * 1.1;
+    const pz = this.player.pos.z + fz * 1.1;
+    this.combatFx.impact(new THREE.Vector3(px, 1.15, pz));
+
+    let target: Pedestrian | null = null;
+    let best = 1.5;
+    for (const ped of this.peds) {
+      if (ped.dead) continue;
+      const d = Math.hypot(ped.pos.x - px, ped.pos.z - pz);
+      if (d < best) {
+        best = d;
+        target = ped;
+      }
+    }
+    if (!target) return;
+    const died = target.hurt(36, this.player.pos.x, this.player.pos.z);
+    this.cam.kick(0.14);
+    if (died) {
+      this.kills++;
+      this.dropLoot(target);
+      if (target.role === 'cop') this.addWanted(1);
+    } else if (target.role === 'cop' && this.policeHitCooldown <= 0) {
+      this.policeHitCooldown = 3;
+      this.addWanted(1);
+    }
   }
 
   private tryShoot(): void {
@@ -918,6 +974,7 @@ export class Game {
 
   private updateHealth(dt: number): void {
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
+    if (this.punchCooldown > 0) this.punchCooldown -= dt;
     if (this.wastedSequence > 0) return;
     if (this.health < this.maxHealth && this.elapsed - this.lastDamageAt > 6) {
       this.health = Math.min(this.maxHealth, this.health + 4 * dt);
@@ -1359,6 +1416,7 @@ export class Game {
         kills: this.kills,
         cops: this.peds.filter((p) => p.role === 'cop' && !p.dead).length,
         pickups: this.pickups.items.length,
+        weapon: this.player.weapon.current,
         combo: this.combo,
         lastPurchase: this.lastPurchase,
         upgrade: this.upgrade,
@@ -1479,6 +1537,9 @@ export class Game {
       }),
       jump: () => this.player.jump(),
       fire: () => this.tryShoot(),
+      weapon: (w: 'fists' | 'pistol') => this.selectWeapon(w),
+      punch: () => this.punch(),
+      gunInfo: () => this.player.gunInfo(),
       fireAt: (x: number, y: number, z: number) => {
         const o = new THREE.Vector3(this.player.pos.x, this.player.pos.y + 1.3, this.player.pos.z);
         const d = new THREE.Vector3(x - o.x, y - o.y, z - o.z).normalize();

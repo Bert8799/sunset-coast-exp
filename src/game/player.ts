@@ -14,6 +14,19 @@ export class Player {
   private grounded = true;
   private groundY = 0;
 
+  readonly weapon: { current: 'fists' | 'pistol' } = { current: 'pistol' };
+  private gun: THREE.Object3D | null = null;
+  private punchTime = 0;
+  private squash = 0;
+  private bones: {
+    upLegL?: THREE.Bone;
+    legL?: THREE.Bone;
+    upLegR?: THREE.Bone;
+    legR?: THREE.Bone;
+    armR?: THREE.Bone;
+    foreArmR?: THREE.Bone;
+    spine?: THREE.Bone;
+  } = {};
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
   private current = '';
@@ -27,6 +40,56 @@ export class Player {
       this.actions.set(clip.name, this.mixer.clipAction(clip));
     }
     this.buildRing();
+    this.cacheBones(model);
+  }
+
+  private cacheBones(model: THREE.Object3D): void {
+    const pick = (suffix: string): THREE.Bone | undefined => {
+      let found: THREE.Bone | undefined;
+      model.traverse((o) => {
+        if (!found && o.name.endsWith(suffix)) found = o as THREE.Bone;
+      });
+      return found;
+    };
+    this.bones = {
+      upLegL: pick('LeftUpLeg'),
+      legL: pick('LeftLeg'),
+      upLegR: pick('RightUpLeg'),
+      legR: pick('RightLeg'),
+      armR: pick('RightArm'),
+      foreArmR: pick('RightForeArm'),
+      spine: pick('Spine2'),
+    };
+  }
+
+  /** Attach the visible pistol (built by attachPistol). */
+  setGun(gun: THREE.Object3D): void {
+    this.gun = gun;
+    this.applyWeapon();
+  }
+
+  /** Debug: where the pistol ended up. */
+  gunInfo(): { attached: boolean; visible: boolean; parent: string } {
+    return {
+      attached: !!this.gun,
+      visible: !!this.gun?.visible,
+      parent: this.gun?.parent?.name ?? 'none',
+    };
+  }
+
+  setWeapon(weapon: 'fists' | 'pistol'): void {
+    if (this.weapon.current === weapon) return;
+    this.weapon.current = weapon;
+    this.applyWeapon();
+  }
+
+  private applyWeapon(): void {
+    if (this.gun) this.gun.visible = this.weapon.current === 'pistol' && this.visible;
+  }
+
+  /** Trigger the punch swing pose. */
+  punch(): void {
+    this.punchTime = 0.3;
   }
 
   /** Plays the clip named `name` (Idle / Walk / Run) with a short crossfade. */
@@ -74,6 +137,7 @@ export class Player {
   setVisible(v: boolean): void {
     this.visible = v;
     this.root.visible = v;
+    this.applyWeapon();
   }
 
   /** Space on foot: a short hop so curbs and hoods feel traversable. */
@@ -152,7 +216,32 @@ export class Player {
       }
     }
 
+    const wasAirborne = !this.grounded;
     this.mixer?.update(dt);
+    if (wasAirborne && this.grounded) this.squash = 0.16;
+    this.squash = Math.max(0, this.squash - dt);
+    this.punchTime = Math.max(0, this.punchTime - dt);
+    this.applyPose();
+  }
+
+  /** Additive bone offsets applied after the mixer so they are never overwritten. */
+  private applyPose(): void {
+    const b = this.bones;
+    if (!this.grounded) {
+      if (b.upLegL) b.upLegL.rotation.x -= 0.6;
+      if (b.legL) b.legL.rotation.x += 1.15;
+      if (b.upLegR) b.upLegR.rotation.x -= 0.35;
+      if (b.legR) b.legR.rotation.x += 0.85;
+    }
+    if (this.punchTime > 0) {
+      const t = 1 - this.punchTime / 0.3;
+      const swing = Math.sin(Math.PI * Math.min(1, t));
+      if (b.armR) b.armR.rotation.x -= 1.5 * swing;
+      if (b.foreArmR) b.foreArmR.rotation.x -= 0.9 * swing;
+      if (b.spine) b.spine.rotation.y -= 0.28 * swing;
+    }
+    const squash = this.squash > 0 ? 1 - (this.squash / 0.16) * 0.12 : 1;
+    this.root.scale.set(1 + (1 - squash) * 0.6, squash, 1 + (1 - squash) * 0.6);
   }
 
   /** Refresh the mesh transform after an external position correction. */

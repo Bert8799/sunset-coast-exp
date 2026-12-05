@@ -180,8 +180,8 @@ export const PLAYER = {
   decel: 34,
   /** Seconds to fade between locomotion clips. */
   blend: 0.18,
-  jumpSpeed: 5.8,
-  gravity: 19,
+  jumpSpeed: 7.9,
+  gravity: 21,
 };
 
 export interface ServiceDef {
