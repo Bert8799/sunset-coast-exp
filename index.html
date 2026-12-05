@@ -177,6 +177,76 @@
         border-color: rgba(56, 242, 230, 0.75);
         color: #38f2e6;
       }
+
+      .hud-speedo {
+        position: absolute;
+        right: 20px;
+        bottom: 22px;
+        min-width: 146px;
+        padding: 10px 16px;
+        border-radius: 14px;
+        background: rgba(18, 18, 30, 0.72);
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 209, 102, 0.35);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 4px;
+        transition: opacity 0.2s ease, transform 0.2s ease;
+      }
+      .hud-speedo.hidden {
+        opacity: 0;
+        transform: translateY(10px);
+        pointer-events: none;
+      }
+      .hud-speedo-main {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+      }
+      .hud-speed-num {
+        font-size: 32px;
+        font-weight: 800;
+        line-height: 1;
+        color: #ffd166;
+        font-variant-numeric: tabular-nums;
+      }
+      .hud-speed-unit {
+        font-size: 12px;
+        font-weight: 600;
+        color: rgba(255, 244, 230, 0.75);
+      }
+      .hud-speed-gear {
+        margin-left: 6px;
+        padding: 2px 7px;
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.12);
+        font-size: 12px;
+        font-weight: 700;
+        color: #fff4e6;
+      }
+      .hud-speedo-meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+      }
+      .hud-surface-tag {
+        color: #a8d8c9;
+        font-weight: 600;
+      }
+      .hud-drift-badge {
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: #ff2e63;
+        color: #ffffff;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+      .hud-drift-badge.hidden {
+        display: none;
+      }
     </style>
   </head>
   <body>

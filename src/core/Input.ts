@@ -41,8 +41,8 @@ export class Input {
   }
 
   public consumeLookDelta(): { dx: number; dy: number } {
-    const dx = this.lookDeltaX;
-    const dy = this.lookDeltaY;
+    const dx = Math.max(-100, Math.min(100, this.lookDeltaX));
+    const dy = Math.max(-100, Math.min(100, this.lookDeltaY));
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
     return { dx, dy };

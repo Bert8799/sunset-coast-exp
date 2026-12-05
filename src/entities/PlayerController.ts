@@ -116,14 +116,15 @@ export class PlayerController {
     input: Input,
     collider: WorldCollider,
     camera: THREE.PerspectiveCamera,
+    extraResolve?: (x: number, z: number, radius: number) => { x: number; z: number },
   ): void {
     if (!this.active) return;
 
     // 1. Camera orbit input (mouse drag or pointer lock + wheel zoom)
     const { dx, dy } = input.consumeLookDelta();
     if (dx !== 0 || dy !== 0) {
-      this.orbitYaw -= dx * 0.0048;
-      this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy * 0.004, -0.18, 0.95);
+      this.orbitYaw -= dx * 0.0018;
+      this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy * 0.0014, -0.18, 0.95);
     }
     const wheel = input.consumeWheelDelta();
     if (wheel !== 0) {
@@ -167,7 +168,13 @@ export class PlayerController {
 
         const nextX = this.position.x + moveX * targetSpeed * dt;
         const nextZ = this.position.z + moveZ * targetSpeed * dt;
-        const resolved = collider.resolveHorizontalCircle(nextX, nextZ, PLAYER_RADIUS);
+        let resolved = collider.resolveHorizontalCircle(nextX, nextZ, PLAYER_RADIUS);
+        if (extraResolve) {
+          const dyn = extraResolve(resolved.x, resolved.z, PLAYER_RADIUS);
+          if (dyn.x !== resolved.x || dyn.z !== resolved.z) {
+            resolved = collider.resolveHorizontalCircle(dyn.x, dyn.z, PLAYER_RADIUS);
+          }
+        }
         this.position.x = resolved.x;
         this.position.z = resolved.z;
 

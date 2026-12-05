@@ -1,4 +1,5 @@
-import { type ParkedVehicleInfo } from '../world/StreetDressing';
+import { type DrivingHudSnapshot } from '../core/InteractionController';
+import { type SurfaceType } from '../vehicles/VehiclePhysics';
 import {
   LIFEGUARD_TOWER_COORDS,
   RAMP_ZS,
@@ -13,10 +14,16 @@ export interface S1HudState {
   playerYaw: number;
   twilightMode: boolean;
   pointerLocked: boolean;
-  nearestVehicle: ParkedVehicleInfo | null;
-  parkedVehicles: readonly ParkedVehicleInfo[];
+  driving: DrivingHudSnapshot;
   fps: number;
 }
+
+const SURFACE_LABELS: Record<SurfaceType, string> = {
+  asphalt: '柏油路面',
+  cobble: '石板步道',
+  grass: '海滨草坪',
+  sand: '白沙海滩',
+};
 
 export class S1Hud {
   private readonly root: HTMLElement;
@@ -24,6 +31,11 @@ export class S1Hud {
   private readonly modeEl: HTMLElement;
   private readonly promptEl: HTMLElement;
   private readonly toastEl: HTMLElement;
+  private readonly speedoEl: HTMLElement;
+  private readonly speedNumEl: HTMLElement;
+  private readonly gearEl: HTMLElement;
+  private readonly surfaceEl: HTMLElement;
+  private readonly driftEl: HTMLElement;
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimapCtx: CanvasRenderingContext2D | null;
   private toastTimer = 0;
@@ -50,7 +62,19 @@ export class S1Hud {
 
       <div class="hud-bottom-center">
         <div class="hud-toast hidden" id="hud-toast"></div>
-        <div class="hud-prompt" id="hud-prompt">[WASD] 步行 · [Shift] 奔跑 · [T] 氛围切换 · [F] 车辆互动/上车(S2) · 点击画面锁定视角 / ESC 释放鼠标</div>
+        <div class="hud-prompt" id="hud-prompt">[WASD] 步行 · [Shift] 奔跑 · [F] 上车 · [T] 氛围切换</div>
+      </div>
+
+      <div class="hud-speedo hidden" id="hud-speedo">
+        <div class="hud-speedo-main">
+          <span class="hud-speed-num" id="hud-speed-num">0</span>
+          <span class="hud-speed-unit">km/h</span>
+          <span class="hud-speed-gear" id="hud-speed-gear">N</span>
+        </div>
+        <div class="hud-speedo-meta">
+          <span class="hud-drift-badge hidden" id="hud-drift-badge">DRIFT 漂移</span>
+          <span class="hud-surface-tag" id="hud-surface-tag">柏油路面</span>
+        </div>
       </div>
     `;
     container.appendChild(this.root);
@@ -59,6 +83,11 @@ export class S1Hud {
     this.modeEl = this.root.querySelector('#hud-mode') as HTMLElement;
     this.promptEl = this.root.querySelector('#hud-prompt') as HTMLElement;
     this.toastEl = this.root.querySelector('#hud-toast') as HTMLElement;
+    this.speedoEl = this.root.querySelector('#hud-speedo') as HTMLElement;
+    this.speedNumEl = this.root.querySelector('#hud-speed-num') as HTMLElement;
+    this.gearEl = this.root.querySelector('#hud-speed-gear') as HTMLElement;
+    this.surfaceEl = this.root.querySelector('#hud-surface-tag') as HTMLElement;
+    this.driftEl = this.root.querySelector('#hud-drift-badge') as HTMLElement;
     this.minimapCanvas = this.root.querySelector('#hud-minimap') as HTMLCanvasElement;
     this.minimapCtx = this.minimapCanvas.getContext('2d');
   }
@@ -84,15 +113,28 @@ export class S1Hud {
     const lockHint = state.pointerLocked
       ? '已锁定视角 · ESC 释放鼠标'
       : '点击画面锁定视角 / ESC 释放鼠标';
+    const d = state.driving;
 
-    if (state.nearestVehicle) {
-      const action = state.nearestVehicle.lightsOn ? '关闭车灯' : '开启车灯检视';
-      this.promptEl.textContent = `[F] 车辆互动/上车(S2)（${state.nearestVehicle.label} · ${action}）· [T] 氛围切换 · ${lockHint}`;
-      this.promptEl.classList.add('highlight');
-    } else {
-      const modeHint = state.twilightMode ? '切回黄金落日' : '切至霓虹暮色';
-      this.promptEl.textContent = `[WASD] 步行 · [Shift] 奔跑 · [T] 氛围切换(${modeHint}) · [F] 车辆互动/上车(S2) · ${lockHint}`;
+    if (d.isDriving) {
+      this.speedoEl.classList.remove('hidden');
+      this.speedNumEl.textContent = String(d.speedKmh);
+      this.gearEl.textContent = d.gear;
+      this.surfaceEl.textContent = d.surface ? SURFACE_LABELS[d.surface] : '';
+      this.driftEl.classList.toggle('hidden', !d.isDrifting);
+
+      const lightHint = d.lightsOn ? '关灯' : '开灯';
+      this.promptEl.textContent = `[WASD] 驾驶 · [Space] 手刹漂移 · [F] 下车 · [L] ${lightHint} · [T] 氛围切换 · ${d.vehicleLabel ?? ''}`;
       this.promptEl.classList.remove('highlight');
+    } else {
+      this.speedoEl.classList.add('hidden');
+      if (d.nearestEnterable) {
+        this.promptEl.textContent = `[F] 上车 · ${d.nearestEnterable.label} · [WASD] 步行 · [T] 氛围切换 · ${lockHint}`;
+        this.promptEl.classList.add('highlight');
+      } else {
+        const modeHint = state.twilightMode ? '切回黄金落日' : '切至霓虹暮色';
+        this.promptEl.textContent = `[WASD] 步行 · [Shift] 奔跑 · [F] 上车 · [T] 氛围切换(${modeHint}) · ${lockHint}`;
+        this.promptEl.classList.remove('highlight');
+      }
     }
 
     this.renderMinimap(state);
@@ -117,7 +159,7 @@ export class S1Hud {
 
     const size = this.minimapCanvas.width;
     const half = size * 0.5;
-    const scale = 0.72; // pixels per meter (covers ~210m diameter)
+    const scale = 0.72;
 
     ctx.clearRect(0, 0, size, size);
     ctx.save();
@@ -125,7 +167,6 @@ export class S1Hud {
     ctx.arc(half, half, half - 2, 0, Math.PI * 2);
     ctx.clip();
 
-    // Base city block fill
     ctx.fillStyle = '#25293a';
     ctx.fillRect(0, 0, size, size);
 
@@ -196,20 +237,21 @@ export class S1Hud {
       ctx.fillRect(lx - 2.5, ly - 2.5, 5, 5);
     }
 
-    // Parked vehicles
-    for (const v of state.parkedVehicles) {
+    // Vehicles
+    for (const v of state.driving.vehicleBlips) {
+      if (v.isCurrent) continue;
       const [vx, vy] = toMap(v.x, v.z);
-      ctx.fillStyle = v.lightsOn ? '#ff2e63' : '#ffd166';
+      ctx.fillStyle = v.typeId === 'car_police' ? '#38bdf8' : '#ffd166';
       ctx.beginPath();
       ctx.arc(vx, vy, 2.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Player heading arrow at center (yaw=0 -> +Z down, +X right)
+    // Player / Driven Vehicle heading arrow at center
     ctx.save();
     ctx.translate(half, half);
     ctx.rotate(-state.playerYaw);
-    ctx.fillStyle = '#ff2e63';
+    ctx.fillStyle = state.driving.isDriving ? '#38f2e6' : '#ff2e63';
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
