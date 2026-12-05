@@ -14,7 +14,9 @@ export class Input {
   private readonly onKeyUp: (e: KeyboardEvent) => void;
   private readonly onPointerDown: (e: PointerEvent) => void;
   private readonly onMouseMove: (e: MouseEvent) => void;
+  private fireDown = false;
   private readonly onBlur: () => void;
+  private readonly onUp: () => void;
 
   constructor(private readonly target: HTMLElement) {
     this.onKeyDown = (e: KeyboardEvent) => {
@@ -33,8 +35,13 @@ export class Input {
     };
     this.onBlur = () => {
       this.keys.clear();
+      this.fireDown = false;
     };
-    this.onPointerDown = () => {
+    this.onUp = () => {
+      this.fireDown = false;
+    };
+    this.onPointerDown = (e: PointerEvent) => {
+      if (e.button === 0) this.fireDown = true;
       if (this.locked) return;
       const request = this.target.requestPointerLock?.bind(this.target);
       if (!request) return;
@@ -58,6 +65,14 @@ export class Input {
     window.addEventListener('blur', this.onBlur);
     this.target.addEventListener('pointerdown', this.onPointerDown);
     document.addEventListener('mousemove', this.onMouseMove);
+    window.addEventListener('pointerup', this.onUp);
+    window.addEventListener('pointercancel', this.onUp);
+    window.addEventListener('blur', this.onBlur);
+  }
+
+  /** True while the left mouse button is held (firing). */
+  get firing(): boolean {
+    return this.fireDown;
   }
 
   get locked(): boolean {
@@ -98,5 +113,7 @@ export class Input {
     window.removeEventListener('blur', this.onBlur);
     this.target.removeEventListener('pointerdown', this.onPointerDown);
     document.removeEventListener('mousemove', this.onMouseMove);
+    window.removeEventListener('pointerup', this.onUp);
+    window.removeEventListener('pointercancel', this.onUp);
   }
 }

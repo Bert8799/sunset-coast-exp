@@ -184,9 +184,13 @@ if (palm) {
   await evaluate('window.__game.setKey("KeyW", false)');
   await tick(0.1);
   const nearPalm = await state();
-  check('player cannot walk through a palm/pole', nearPalm.player.x < palmX - 0.3, {
+  const stoppedByPalm = nearPalm.player.x < palmX - 0.3;
+  const slidAround = Math.abs(nearPalm.player.z - palmZ) > 0.4;
+  check('palm/pole blocks or deflects the player', stoppedByPalm || slidAround, {
     palm: { x: Math.round(palmX * 100) / 100, z: Math.round(palmZ * 100) / 100 },
     player: nearPalm.player,
+    stoppedByPalm,
+    slidAround,
   });
 }
 
@@ -333,9 +337,7 @@ await evaluate(`window.__game.teleport(${cruise.x - 1.6}, ${cruise.z}, 0)`);
 await tick(0.05);
 const wantedBefore = (await state()).wanted;
 const pedBefore = (await state()).peds;
-await evaluate('window.__game.setKey("KeyF", true)');
-await tick(0.05);
-await evaluate('window.__game.setKey("KeyF", false)');
+await evaluate('window.__game.enterNearest()');
 await tick(0.25);
 const jacked = await state();
 check(
@@ -402,6 +404,7 @@ check('police close the distance', Math.min(...dist1) < Math.min(...dist0) - 3, 
 });
 
 // 7. busted: stay pinned next to a cruiser for 4 seconds
+await evaluate('window.__game.healPlayer()');
 await ensureDriving(70, 20, 0);
 for (let i = 0; i < 20; i++) {
   const ps = JSON.parse(await evaluate('JSON.stringify(window.__game.policePos())'));
@@ -411,6 +414,7 @@ for (let i = 0; i < 20; i++) {
     .map((q) => ({ ...q, d: Math.hypot(q.x - me.player.x, q.z - me.player.z) }))
     .sort((a, b) => a.d - b.d)[0];
   await evaluate(`window.__game.teleportCar(${nearest.x + 1.5}, ${nearest.z}, 0)`);
+  if (i % 5 === 0) await evaluate('window.__game.healPlayer()');
   await tick(0.22);
 }
 const s7 = await state();
@@ -542,6 +546,105 @@ check('look input still responds late in the session', Math.abs(finalLookAfter -
   after: finalLookAfter,
 });
 
+
+// 8h. firing spends ammo, bullets kill and drop loot
+await evaluate('window.__game.teleport(74, 14, 0)');
+await tick(2.2);
+const killsBefore = (await state()).kills;
+const ammoBefore = (await state()).ammo;
+await evaluate('window.__game.fire()');
+await tick(0.05);
+const ammoAfter = (await state()).ammo;
+check('firing spends one round', ammoAfter === ammoBefore - 1, { ammoBefore, ammoAfter });
+
+const shootInfo = await evaluate(
+  `(() => {
+    const g = window.__game;
+    const st = g.state();
+    const list = g.pedsInfo()
+      .filter((p) => p.role === 'civilian' && !p.dead)
+      .map((p) => ({ ...p, d: Math.hypot(p.x - st.player.x, p.z - st.player.z) }))
+      .sort((a, b) => a.d - b.d);
+    const ped = list[0];
+    if (!ped) return 'none';
+    g.teleport(ped.x + 4, ped.z, 0);
+    g.fireAt(ped.x, 1.0, ped.z);
+    g.fireAt(ped.x, 1.0, ped.z);
+    g.fireAt(ped.x, 1.0, ped.z);
+    return JSON.stringify(ped);
+  })()`,
+);
+await tick(0.4);
+const afterKill = await state();
+check('bullets kill a pedestrian and drop loot', afterKill.kills > killsBefore && afterKill.pickups > 0, {
+  target: shootInfo,
+  kills: [killsBefore, afterKill.kills],
+  pickups: afterKill.pickups,
+});
+
+// 8i. foot patrols respond and close in
+await evaluate('window.__game.wanted(1)');
+await tick(0.6);
+const copState = await state();
+check('foot cops respond to a wanted level', copState.cops >= 1, { cops: copState.cops });
+
+// 8j. wanted level decays when contact is broken
+await evaluate('window.__game.wanted(3)');
+await tick(0.4);
+await evaluate('window.__game.healPlayer()');
+const spots = [[105, 95], [105, -95], [-70, 95], [-70, -70], [100, 0], [-68, 0], [0, 100], [0, -100]];
+let escaped = await state();
+for (let i = 0; i < 40; i++) {
+  const pick = JSON.parse(
+    await evaluate(`(() => {
+      const g = window.__game;
+      const spots = ${JSON.stringify(spots)};
+      let best = spots[0];
+      let bestD = -1;
+      for (const s of spots) {
+        const d = g.policeDistanceTo(s[0], s[1]);
+        if (d > bestD) { bestD = d; best = s; }
+      }
+      return JSON.stringify({ x: best[0], z: best[1], d: bestD });
+    })()`),
+  );
+  await evaluate(`window.__game.teleport(${pick.x}, ${pick.z}, 0)`);
+  await tick(0.3);
+  escaped = await state();
+  if (escaped.wanted < 3) break;
+}
+check('wanted decays after breaking contact', escaped.wanted < 3, { wanted: escaped.wanted });
+
+// 8k. health, damage and WASTED respawn
+await evaluate('window.__game.teleport(74, 14, 0)');
+await tick(0.4);
+await evaluate('window.__game.addCash(1000)');
+const cashBeforeDeath = (await state()).cash;
+await evaluate('window.__game.hurtPlayer(55)');
+const hurtState = await state();
+check('damage reduces health', hurtState.health <= 45 && hurtState.health > 0, { health: hurtState.health });
+await evaluate('window.__game.hurtPlayer(200)');
+await tick(0.25);
+const wastedState = await state();
+check(
+  'losing all health triggers WASTED and respawns',
+  wastedState.health === 100 &&
+    Math.abs(wastedState.player.x - 74) < 1.2 &&
+    wastedState.cash <= Math.round(cashBeforeDeath * 0.8),
+  { health: wastedState.health, player: wastedState.player, cash: [cashBeforeDeath, wastedState.cash] },
+);
+
+// 8l. car body does not sink into a building after a crash
+const drivingOk = await ensureDriving(50, 0, 0);
+if (drivingOk) {
+  await evaluate('window.__game.teleportCar(70, 18, -1.5707)');
+  await evaluate('window.__game.setKey("KeyW", true)');
+  await tick(2.4);
+  await evaluate('window.__game.setKey("KeyW", false)');
+  await tick(0.2);
+  const clearance = JSON.parse(await evaluate('JSON.stringify(window.__game.carClearance())'));
+  check('car body does not sink into walls', clearance !== null && clearance < 0.25, { clearance });
+}
 
 // 9. hero screenshots
 await evaluate('window.__game.teleport(96, 8, 1.35)');

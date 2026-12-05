@@ -156,7 +156,7 @@ export const CAR_SPECS: Record<CarId, CarSpec> = {
     path: '/models/car_police.glb',
     label: '警车',
     accel: 16.5,
-    maxSpeed: 33.5,
+    maxSpeed: 31.5,
     reverseSpeed: 9.5,
     brake: 24,
     steerRate: 1.95,
@@ -233,8 +233,8 @@ export const CAMERA = {
 
 export const GAMEPLAY = {
   enterRadius: 3.4,
-  wantedRadius: 25,
-  wantedDecay: 8,
+  wantedRadius: 30,
+  wantedDecay: 5,
   bustedRadius: 7,
   bustedTime: 3,
   bustedFine: 150,

@@ -199,6 +199,27 @@ export class GameAudio {
     osc.stop(now + duration + 0.02);
   }
 
+  /** Pistol crack: short filtered noise burst. */
+  shot(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1400 + Math.random() * 500;
+    bp.Q.value = 0.8;
+    const gain = ctx.createGain();
+    const now = ctx.currentTime;
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.master);
+    src.start(now);
+    src.stop(now + 0.2);
+  }
+
   horn(): void {
     this.blip(420, 0.22);
   }

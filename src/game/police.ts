@@ -41,7 +41,7 @@ export class PoliceUnit {
     const dist = Math.hypot(v.pos.x - target.x, v.pos.z - target.z);
 
     this.stuck = v.speed < 1.6 ? this.stuck + dt : 0;
-    if (this.stuck > 2.2) {
+    if (this.stuck > 2.2 && dist < 70) {
       this.stuck = 0;
       this.relocateRequest = true;
       return;

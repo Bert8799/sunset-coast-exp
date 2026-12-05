@@ -81,22 +81,42 @@ export interface PedThreat {
   strength: number;
 }
 
+export interface PedContext {
+  threat: PedThreat | null;
+  colliders?: ColliderWorld;
+  player?: THREE.Vector3;
+  /** Called when an armed NPC decides to fire at the player. */
+  onShoot?: (fromX: number, fromZ: number) => void;
+}
+
+export type PedRole = 'civilian' | 'cop';
+
 export class Pedestrian {
   readonly root = new THREE.Group();
   readonly pos = new THREE.Vector3();
   yaw = 0;
   fleeing = 0;
+  role: PedRole;
+  health = 100;
+  dead = false;
+  deadTimer = 0;
+  hitFlash = 0;
   private targetIndex = 0;
   private mixer: THREE.AnimationMixer;
   private readonly actions = new Map<string, THREE.AnimationAction>();
   private current = '';
   private speed = 1.5;
+  private fireCooldown = 1.5;
 
   constructor(
     model: THREE.Object3D,
     private readonly loop: THREE.Vector2[],
     startIndex: number,
+    role: PedRole = 'civilian',
   ) {
+    this.role = role;
+    this.health = role === 'cop' ? 120 : 70;
+    this.root.rotation.order = 'YXZ';
     this.root.add(model);
     this.mixer = new THREE.AnimationMixer(model);
     const clips = (model.userData.clips as THREE.AnimationClip[] | undefined) ?? [];
@@ -123,10 +143,48 @@ export class Pedestrian {
     this.current = name;
   }
 
-  update(dt: number, threat: PedThreat | null, colliders?: ColliderWorld): void {
+  /** Damage from bullets or vehicles. Returns true when this kills the NPC. */
+  hurt(dmg: number, fromX: number, fromZ: number): boolean {
+    if (this.dead) return false;
+    this.health -= dmg;
+    this.hitFlash = 0.16;
+    const dx = this.pos.x - fromX;
+    const dz = this.pos.z - fromZ;
+    if (this.role === 'civilian') this.fleeing = Math.max(this.fleeing, 2.2);
+    // Shove them a little so hits read.
+    const len = Math.hypot(dx, dz) || 1;
+    this.pos.x += (dx / len) * Math.min(0.45, dmg * 0.012);
+    this.pos.z += (dz / len) * Math.min(0.45, dmg * 0.012);
+    if (this.health <= 0) {
+      this.die();
+      return true;
+    }
+    return false;
+  }
+
+  private die(): void {
+    this.dead = true;
+    this.deadTimer = 14;
+    this.root.rotation.set(-Math.PI / 2, this.yaw, 0);
+    this.root.position.y = 0.22;
+    this.mixer.stopAllAction();
+  }
+
+  update(dt: number, ctx: PedContext): void {
+    if (this.dead) {
+      this.deadTimer -= dt;
+      return;
+    }
+    this.hitFlash = Math.max(0, this.hitFlash - dt);
+    if (this.role === 'cop') {
+      this.updateCop(dt, ctx);
+      return;
+    }
+
     const target = this.loop[this.targetIndex];
     if (!target) return;
 
+    const threat = ctx.threat;
     const threatened =
       threat !== null &&
       threat.strength > 0.5 &&
@@ -150,10 +208,40 @@ export class Pedestrian {
       this.play('Walk');
     }
 
+    this.finishFrame(dt, ctx);
+  }
+
+  private updateCop(dt: number, ctx: PedContext): void {
+    const player = ctx.player;
+    if (!player) return;
+    const dx = player.x - this.pos.x;
+    const dz = player.z - this.pos.z;
+    const dist = Math.hypot(dx, dz);
+
+    this.fireCooldown -= dt;
+    if (dist > 8.5) {
+      this.speed = 3.9;
+      this.move(dt, player.x, player.z);
+      this.play('Run');
+    } else {
+      this.speed = 0;
+      this.yaw = dampAngle(this.yaw, Math.atan2(dx, dz), 9, dt);
+      this.play('Idle');
+    }
+
+    if (dist < 22 && dist > 2 && this.fireCooldown <= 0) {
+      this.fireCooldown = 1.05 + Math.random() * 0.35;
+      ctx.onShoot?.(this.pos.x, this.pos.z);
+    }
+
+    this.finishFrame(dt, ctx);
+  }
+
+  private finishFrame(dt: number, ctx: PedContext): void {
     this.pos.x = clamp(this.pos.x, -92, 104);
     this.pos.z = clamp(this.pos.z, -100, 100);
-    if (colliders) {
-      const hit = colliders.resolveCircle(this.pos.x, this.pos.z, PLAYER.radius * 0.8);
+    if (ctx.colliders) {
+      const hit = ctx.colliders.resolveCircle(this.pos.x, this.pos.z, PLAYER.radius * 0.8);
       this.pos.x = hit.x;
       this.pos.z = hit.z;
     }
@@ -176,6 +264,7 @@ export class Pedestrian {
     this.root.rotation.y = this.yaw;
   }
 }
+
 
 /** Small A* over the 5x5 intersection graph. */
 export function findNodePath(

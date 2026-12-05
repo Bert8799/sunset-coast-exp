@@ -272,20 +272,21 @@ export class Vehicle {
     this.pos.z += this.vel.y * dt;
 
     // --- collision -----------------------------------------------------
-    const r = this.boundRadius;
-    const hit = colliders.resolveCircle(this.pos.x, this.pos.z, r, { skipKinds: ['prop'] });
-    if (hit.hit) {
-      this.pos.x = hit.x;
-      this.pos.z = hit.z;
-      const vn = this.vel.x * hit.nx + this.vel.y * hit.nz;
-      if (vn < 0) {
-        this.vel.x -= hit.nx * vn * 1.25;
-        this.vel.y -= hit.nz * vn * 1.25;
-        this.impact = Math.max(this.impact, Math.abs(vn));
-        this.lastImpact = Math.abs(vn);
-        // Bleed speed on heavy hits so walls actually stop the car.
-        this.vel.multiplyScalar(0.86);
+    // Substep so a 30 m/s car cannot tunnel through a 0.3 m lamp post, and
+    // resolve with three body circles so the nose/tail do not sink into walls.
+    const travel = this.speed * dt;
+    const substeps = Math.max(1, Math.min(4, Math.ceil(travel / 0.5)));
+    if (substeps > 1) {
+      const sdt = dt / substeps;
+      this.pos.x -= this.vel.x * dt;
+      this.pos.z -= this.vel.y * dt;
+      for (let s = 0; s < substeps; s++) {
+        this.pos.x += this.vel.x * sdt;
+        this.pos.z += this.vel.y * sdt;
+        this.resolveWorld(colliders);
       }
+    } else {
+      this.resolveWorld(colliders);
     }
 
     this.pos.y = groundHeightAt(this.pos.x, this.pos.z);
@@ -310,6 +311,64 @@ export class Vehicle {
     this.syncTransform();
     this.updateLights(dt, throttle, playerDriving);
     this.emitEffects(dt, vf, vr, input.handbrake);
+  }
+
+  /** Three body circles along the chassis, in world space. */
+  collisionCircles(): { x: number; z: number; r: number }[] {
+    const s = Math.sin(this.yaw);
+    const c = Math.cos(this.yaw);
+    const half = this.spec.length * 0.34;
+    const r = this.spec.width * 0.5;
+    return [
+      { x: this.pos.x + s * half, z: this.pos.z + c * half, r },
+      { x: this.pos.x, z: this.pos.z, r },
+      { x: this.pos.x - s * half, z: this.pos.z - c * half, r },
+    ];
+  }
+
+  /** Push the chassis out of static geometry using its three body circles. */
+  private resolveWorld(colliders: ColliderWorld): void {
+    const s = Math.sin(this.yaw);
+    const c = Math.cos(this.yaw);
+    const half = this.spec.length * 0.34;
+    const r = this.spec.width * 0.5 * 0.98;
+    let pushX = 0;
+    let pushZ = 0;
+    let count = 0;
+    let torque = 0;
+
+    for (const off of [half, 0, -half]) {
+      const px = this.pos.x + s * off;
+      const pz = this.pos.z + c * off;
+      const hit = colliders.resolveCircle(px, pz, r, { skipKinds: ['prop'] });
+      if (!hit.hit) continue;
+      const dx = hit.x - px;
+      const dz = hit.z - pz;
+      pushX += dx;
+      pushZ += dz;
+      count++;
+      // Lateral component of the push, weighted by how far along the car it is.
+      torque += (off / half) * (dx * c - dz * s);
+    }
+    if (count === 0) return;
+
+    const ax = pushX / count;
+    const az = pushZ / count;
+    this.pos.x += ax;
+    this.pos.z += az;
+
+    const len = Math.hypot(ax, az) || 1;
+    const nx = ax / len;
+    const nz = az / len;
+    const vn = this.vel.x * nx + this.vel.y * nz;
+    if (vn < 0) {
+      this.vel.x -= nx * vn * 1.2;
+      this.vel.y -= nz * vn * 1.2;
+      this.impact = Math.max(this.impact, Math.abs(vn));
+      this.lastImpact = Math.abs(vn);
+      this.vel.multiplyScalar(0.88);
+    }
+    this.yaw -= clamp(torque * 0.02, -0.045, 0.045);
   }
 
   private updateLights(dt: number, throttle: number, playerDriving: boolean): void {

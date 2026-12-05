@@ -32,6 +32,9 @@ export interface PedLoop {
 
 const SUN_OFFSET = new THREE.Vector3(-58, 44, -62);
 
+/** True when a coordinate falls on one of the cross streets (keep props off them). */
+const crossStreet = (v: number): boolean => WORLD.roadCoords.some((c) => Math.abs(v - c) < 7);
+
 function planeXZ(w: number, d: number, x: number, z: number, uvPerMeter: number): THREE.BufferGeometry {
   const geo = new THREE.PlaneGeometry(w, d);
   geo.rotateX(-Math.PI / 2);
@@ -598,9 +601,11 @@ export class World {
   private readonly palmSpots: { x: number; z: number; scale: number; yaw: number }[] = [];
 
   private buildPalms(rng: () => number): void {
-    // Boulevard palms.
+    // Boulevard palms, kept clear of the cross streets.
     for (let z = -78; z <= 78; z += 11) {
+      if (crossStreet(z)) continue;
       for (const x of [64.6, 79.4]) {
+        if (crossStreet(x)) continue;
         this.palmSpots.push({
           x: x + randRange(rng, -0.5, 0.5),
           z: z + randRange(rng, -0.6, 0.6),
@@ -680,7 +685,9 @@ export class World {
     const poles: THREE.BufferGeometry[] = [];
     const heads: THREE.BufferGeometry[] = [];
     for (let z = -72; z <= 72; z += 18) {
+      if (crossStreet(z)) continue;
       for (const x of [63.4, 80.6]) {
+        if (crossStreet(x)) continue;
         const pole = new THREE.CylinderGeometry(0.09, 0.12, 5.4, 6);
         pole.translate(x, 2.7, z);
         poles.push(pole);
@@ -823,6 +830,7 @@ export class World {
   private buildSpots(rng: () => number): void {
     // Destructible props hugging the coastal boulevard curbs (drivable line).
     for (let z = -70; z <= 70; z += 9) {
+      if (crossStreet(z)) continue;
       this.propSpots.push({
         kind: z % 18 === 0 ? 'hydrant' : 'crate',
         x: 66.6,
@@ -831,10 +839,11 @@ export class World {
       });
     }
     for (let x = -66; x <= 60; x += 22) {
+      if (crossStreet(x)) continue;
       this.propSpots.push({
         kind: 'crate',
         x: x + randRange(rng, -2, 2),
-        z: 30.2,
+        z: 28.2,
         yaw: rng() * 6.28,
       });
     }

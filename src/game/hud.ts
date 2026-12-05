@@ -22,6 +22,10 @@ const STYLES = `
   font-weight: 700; letter-spacing: 1px; display: none; }
 #hud-timer .label { color: #ffe066; }
 #hud-timer.low { color: #ff6b6b; animation: starPulse 0.6s infinite alternate; }
+#hud-escape { position: absolute; top: 58px; left: 50%; transform: translateX(-50%);
+  font-size: 13px; letter-spacing: 1px; color: #ffd166; opacity: 0; transition: opacity .2s ease; }
+#hud-escape.show { opacity: .92; }
+#hud-escape b { color: #7df7b8; font-weight: 800; }
 #hud-map { position: absolute; left: 18px; bottom: 18px; width: ${MAP_SIZE}px;
   height: ${MAP_SIZE}px; border-radius: 16px; background: rgba(10, 16, 22, 0.72);
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35); }
@@ -53,7 +57,28 @@ const STYLES = `
 #hud-busted span { font-size: 76px; font-weight: 900; letter-spacing: 8px; color: #ff4d5e;
   text-shadow: 0 0 34px rgba(255, 60, 80, 0.6); }
 #hud-busted em { font-style: normal; font-size: 17px; color: #ffd9d9; letter-spacing: 2px; }
-#hud-hint { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%);
+#hud-vitals { position: absolute; left: 18px; bottom: 204px; width: 176px; }
+#hud-vitals .bar { height: 12px; border-radius: 6px; background: rgba(12, 16, 22, 0.72);
+  overflow: hidden; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+#hud-vitals .bar i { display: block; height: 100%; width: 100%;
+  background: linear-gradient(90deg, #4ade80, #a3e635); transition: width .12s linear; }
+#hud-vitals .bar.low i { background: linear-gradient(90deg, #f97316, #ef4444); }
+#hud-vitals .ammo { margin-top: 6px; font-size: 13px; color: #ffe9cf; opacity: .85;
+  letter-spacing: .5px; }
+#hud-cross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px;
+  transform: translate(-50%, -50%); opacity: .85; }
+#hud-cross::before, #hud-cross::after { content: ''; position: absolute; background: rgba(255,255,255,.85);
+  box-shadow: 0 0 4px rgba(0,0,0,.8); }
+#hud-cross::before { left: 50%; top: 0; width: 2px; height: 100%; transform: translateX(-50%); }
+#hud-cross::after { top: 50%; left: 0; height: 2px; width: 100%; transform: translateY(-50%); }
+#hud-cross.hidden { display: none; }
+#hud-wasted { position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 12px; opacity: 0;
+  background: rgba(30, 6, 6, 0.6); transition: opacity .35s ease; }
+#hud-wasted.show { opacity: 1; }
+#hud-wasted span { font-size: 72px; font-weight: 900; letter-spacing: 9px; color: #ff5c6e;
+  text-shadow: 0 0 34px rgba(255, 70, 90, .65); }
+#hud-wasted em { font-style: normal; font-size: 17px; color: #ffd9d9; letter-spacing: 2px; }#hud-hint { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%);
   font-size: 13px; color: rgba(255, 246, 234, 0.55); letter-spacing: 1px; }
 #hud-hint.hide { opacity: 0; }
 `;
@@ -79,6 +104,15 @@ export class Hud {
   private readonly bustedEl: HTMLDivElement;
   private readonly speedEl: HTMLDivElement;
   private readonly hintEl: HTMLDivElement;
+  private readonly healthBar: HTMLDivElement;
+  private readonly healthFill: HTMLElement;
+  private readonly ammoEl: HTMLDivElement;
+  private readonly crossEl: HTMLDivElement;
+  private readonly wastedEl: HTMLDivElement;
+  private readonly escapeEl: HTMLDivElement;
+  private health = -1;
+  private ammoLabel = '';
+  private crossVisible = true;
   private readonly cashPanel: HTMLDivElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
@@ -100,10 +134,14 @@ export class Hud {
       <div id="hud-timer" class="panel"><span class="label">送货</span> <span class="time">00:35</span></div>
       <canvas id="hud-map" width="${MAP_SIZE}" height="${MAP_SIZE}"></canvas>
       <div id="hud-speed"><b>0</b> km/h</div>
+      <div id="hud-escape">甩开中 <b>0%</b></div>
       <div id="hud-prompt"></div>
       <div id="hud-toast"></div>
       <div id="hud-sub"></div>
+      <div id="hud-vitals"><div class="bar"><i></i></div><div class="ammo">弹药 12 / 48</div></div>
+      <div id="hud-cross"></div>
       <div id="hud-busted"><span>BUSTED</span><em>罚款 $150 · 已送回海滨大道</em></div>
+      <div id="hud-wasted"><span>WASTED</span><em>医疗费 20% · 已送回海滨大道</em></div>
       <div id="hud-hint">点击画面：锁定视角 + 开启声音 · Esc 释放鼠标</div>
     `;
     container.appendChild(root);
@@ -118,6 +156,12 @@ export class Hud {
     this.bustedEl = root.querySelector('#hud-busted') as HTMLDivElement;
     this.speedEl = root.querySelector('#hud-speed') as HTMLDivElement;
     this.hintEl = root.querySelector('#hud-hint') as HTMLDivElement;
+    this.healthBar = root.querySelector('#hud-vitals .bar') as HTMLDivElement;
+    this.healthFill = root.querySelector('#hud-vitals .bar i') as HTMLElement;
+    this.ammoEl = root.querySelector('#hud-vitals .ammo') as HTMLDivElement;
+    this.crossEl = root.querySelector('#hud-cross') as HTMLDivElement;
+    this.wastedEl = root.querySelector('#hud-wasted') as HTMLDivElement;
+    this.escapeEl = root.querySelector('#hud-escape') as HTMLDivElement;
     this.canvas = root.querySelector('#hud-map') as HTMLCanvasElement;
     this.ctx = this.canvas.getContext('2d');
 
@@ -164,6 +208,45 @@ export class Hud {
     const t = this.timerEl.querySelector('.time');
     if (t) t.textContent = `00:${String(s).padStart(2, '0')}`;
     this.timerEl.classList.toggle('low', s <= 8);
+  }
+
+  setHealth(current: number, max: number): void {
+    const pct = Math.max(0, Math.min(100, (current / max) * 100));
+    if (Math.abs(pct - this.health) < 0.4) return;
+    this.health = pct;
+    this.healthFill.style.width = `${pct}%`;
+    this.healthBar.classList.toggle('low', pct <= 32);
+  }
+
+  setAmmo(magazine: number, reserve: number): void {
+    const label = `弹药 ${magazine} / ${reserve}`;
+    if (label === this.ammoLabel) return;
+    this.ammoLabel = label;
+    this.ammoEl.textContent = label;
+  }
+
+  setCrosshair(visible: boolean): void {
+    if (visible === this.crossVisible) return;
+    this.crossVisible = visible;
+    this.crossEl.classList.toggle('hidden', !visible);
+  }
+
+  /** 0..1 progress while losing the cops, or null to hide. */
+  setEscape(progress: number | null): void {
+    if (progress === null) {
+      this.escapeEl.classList.remove('show');
+      return;
+    }
+    this.escapeEl.classList.add('show');
+    this.escapeEl.innerHTML = '甩开中 <b>' + Math.round(Math.min(1, progress) * 100) + '%</b>';
+  }
+
+  showWasted(): void {
+    this.wastedEl.classList.add('show');
+  }
+
+  hideWasted(): void {
+    this.wastedEl.classList.remove('show');
   }
 
   setSpeed(kmh: number, driving: boolean): void {
