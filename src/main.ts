@@ -1,15 +1,26 @@
 import * as THREE from 'three';
+import { PedestrianManager } from './ai/PedestrianManager';
+import { PoliceDirector } from './ai/PoliceDirector';
+import { RoadGraph } from './ai/RoadGraph';
+import { TrafficManager } from './ai/TrafficManager';
 import { Engine } from './core/Engine';
 import { InteractionController, type VehicleSpawnSpec } from './core/InteractionController';
 import { PlayerController } from './entities/PlayerController';
+import { DeliveryMission, type DeliveryHudSnapshot } from './gameplay/DeliveryMission';
+import { type WantedSnapshot, WantedSystem } from './gameplay/WantedSystem';
 import { WorldCollider } from './physics/WorldCollider';
 import { S1Hud } from './ui/S1Hud';
 import { buildArtDecoDistrict } from './world/ArtDecoBuilder';
+import { DestructibleProps } from './world/DestructibleProps';
 import { buildLandmarks } from './world/Landmarks';
 import { createSunsetOcean } from './world/OceanShader';
-import { buildStreetDressing } from './world/StreetDressing';
 import { buildTerrain } from './world/TerrainBuilder';
-import { OCEAN_DRIVE_HALF_WIDTH, getOceanDriveCenterX } from './world/WorldLayout';
+import {
+  OCEAN_DRIVE_HALF_WIDTH,
+  RAMP_HALF_WIDTH,
+  getOceanDriveCenterX,
+  getOceanDriveTangentYaw,
+} from './world/WorldLayout';
 
 declare global {
   interface Window {
@@ -29,6 +40,14 @@ declare global {
         z: number;
       };
       enterNearestVehicle: () => boolean;
+      getWantedState: () => WantedSnapshot;
+      getMissionState: () => DeliveryHudSnapshot;
+      getAiStats: () => {
+        trafficCount: number;
+        policeCount: number;
+        pedestrianCount: number;
+        intactProps: number;
+      };
     };
   }
 }
@@ -53,67 +72,69 @@ async function bootstrap(): Promise<void> {
   const landmarks = buildLandmarks();
   engine.scene.add(landmarks.group);
 
-  const [, dressing] = await Promise.all([
+  const [, destructibles, pedestrians] = await Promise.all([
     engine.initEnvironment(),
-    buildStreetDressing(engine.assets),
+    DestructibleProps.create(engine.assets),
+    PedestrianManager.create(engine.assets),
   ]);
-  engine.scene.add(dressing.group);
+  engine.scene.add(destructibles.group);
+  engine.scene.add(pedestrians.group);
 
   const collider = new WorldCollider({
     buildings: artDeco.colliders,
     seawalls: terrain.seawallColliders,
-    landmarkBoxes: [...landmarks.boxColliders, ...dressing.boxColliders],
-    landmarkCircles: [...landmarks.circleColliders, ...dressing.circleColliders],
+    landmarkBoxes: landmarks.boxColliders,
+    landmarkCircles: landmarks.circleColliders,
   });
 
-  const vehicleSpawns: readonly VehicleSpawnSpec[] = [
-    // Right beside player spawn on Ocean Drive
+  const parkedVehicleSpawns: readonly VehicleSpawnSpec[] = [
+    // Right beside player spawn on Ocean Drive East curb
     {
       typeId: 'car_sport',
-      x: getOceanDriveCenterX(92) + OCEAN_DRIVE_HALF_WIDTH - 2.0,
+      x: getOceanDriveCenterX(92) + OCEAN_DRIVE_HALF_WIDTH - 1.5,
       z: 92,
-      yaw: Math.PI + 0.08,
+      yaw: getOceanDriveTangentYaw(92, false),
     },
-    // Parked by South Beach Ramp (Z=110) for immediate SUV beach/ramp testing
+    // Parked neatly along South Beach Ramp approach edge (Z=110) facing East toward beach
     {
       typeId: 'car_suv',
-      x: getOceanDriveCenterX(104) + OCEAN_DRIVE_HALF_WIDTH - 2.0,
-      z: 104,
-      yaw: Math.PI * 0.55,
+      x: 55.0,
+      z: 110 + RAMP_HALF_WIDTH - 1.35,
+      yaw: Math.PI * 0.5,
     },
-    // Outside The Carlyle & Crescent
+    // Outside The Carlyle & Crescent along Ocean Drive West curb
     {
       typeId: 'car_sedan',
-      x: getOceanDriveCenterX(64) - OCEAN_DRIVE_HALF_WIDTH + 2.0,
+      x: getOceanDriveCenterX(64) - OCEAN_DRIVE_HALF_WIDTH + 1.3,
       z: 64,
-      yaw: 0.04,
+      yaw: getOceanDriveTangentYaw(64, true),
     },
-    // Near Central Palm Roundabout & Colony
+    // Parked along Ocean Drive West curb outside Colony, clear of roundabout
     {
       typeId: 'car_police',
-      x: 24.5,
-      z: -16.0,
-      yaw: Math.PI * 0.88,
+      x: getOceanDriveCenterX(-38) - OCEAN_DRIVE_HALF_WIDTH + 1.3,
+      z: -38,
+      yaw: getOceanDriveTangentYaw(-38, true),
     },
-    // North Ocean Drive & West District variety
+    // North Ocean Drive & West District curb-aligned variety
     {
       typeId: 'car_sedan',
-      x: getOceanDriveCenterX(-48) - OCEAN_DRIVE_HALF_WIDTH + 2.0,
-      z: -48,
-      yaw: 0.02,
+      x: getOceanDriveCenterX(-64) - OCEAN_DRIVE_HALF_WIDTH + 1.3,
+      z: -64,
+      yaw: getOceanDriveTangentYaw(-64, true),
       paintHex: '#a8d8c9',
     },
     {
       typeId: 'car_sport',
-      x: getOceanDriveCenterX(-74) + OCEAN_DRIVE_HALF_WIDTH - 2.0,
+      x: getOceanDriveCenterX(-74) + OCEAN_DRIVE_HALF_WIDTH - 1.5,
       z: -74,
-      yaw: Math.PI - 0.04,
+      yaw: getOceanDriveTangentYaw(-74, false),
       paintHex: '#ffb703',
     },
     {
       typeId: 'car_suv',
-      x: -42.0,
-      z: 4.5,
+      x: -58.5,
+      z: 7.0 - 1.3,
       yaw: Math.PI * 0.5,
       paintHex: '#4ea8de',
     },
@@ -121,8 +142,37 @@ async function bootstrap(): Promise<void> {
 
   const [player, interaction] = await Promise.all([
     PlayerController.create(engine.assets, collider, 50.6, 98.0),
-    InteractionController.create(engine.assets, vehicleSpawns, dressing.knockableProps),
+    InteractionController.create(engine.assets, parkedVehicleSpawns, destructibles),
   ]);
+
+  const roadGraph = new RoadGraph();
+  const traffic = new TrafficManager(roadGraph);
+  const trafficSpawns = traffic.generateInitialSpawns([
+    { x: player.position.x, z: player.position.z },
+    ...parkedVehicleSpawns.map((s) => ({ x: s.x, z: s.z })),
+  ]);
+  for (const sp of trafficSpawns) {
+    const entity = interaction.spawnDynamicVehicle(
+      sp.typeId,
+      sp.x,
+      sp.z,
+      sp.yaw,
+      'traffic',
+      sp.paintHex,
+    );
+    traffic.registerVehicle(entity, sp);
+  }
+
+  const wanted = new WantedSystem();
+  const police = new PoliceDirector(roadGraph, {
+    spawnDynamicVehicle: (typeId, x, z, yaw, driverMode) =>
+      interaction.spawnDynamicVehicle(typeId, x, z, yaw, driverMode),
+    removeDynamicVehicle: interaction.removeDynamicVehicle,
+    getAllVehicles: interaction.getAllVehicles,
+  });
+
+  const delivery = new DeliveryMission();
+  engine.scene.add(delivery.group);
 
   player.yaw = Math.PI * 0.96;
   player.orbitYaw = Math.PI * 0.96;
@@ -133,8 +183,48 @@ async function bootstrap(): Promise<void> {
   engine.setShadowFocus(player.position.x, player.position.z);
 
   const hud = new S1Hud(container);
-  interaction.setToastCallback((msg, dur) => hud.showToast(msg, dur));
+  wanted.setToastCallback((msg, dur) => hud.showToast(msg, dur));
+  delivery.setToastCallback((msg, dur) => hud.showToast(msg, dur));
+
+  interaction.setCallbacks({
+    onToast: (msg, dur) => hud.showToast(msg, dur),
+    onCarjack: (vehicle, prevMode, ejectX, ejectZ, awayYaw) => {
+      const { shirtHex } = traffic.releaseCarjacked(vehicle);
+      pedestrians.spawnPanickedDriver(
+        ejectX,
+        ejectZ,
+        awayYaw,
+        collider,
+        prevMode === 'police' ? '#1e3a8a' : shirtHex,
+      );
+      wanted.reportCarjack();
+    },
+    onPropDestroyed: (prop, byPlayer) => {
+      if (byPlayer) {
+        wanted.reportPropHit(prop.kind);
+      }
+    },
+    onPoliceRam: () => {
+      wanted.reportPoliceRam();
+    },
+    onPoliceImpact: (policeVehicle, impactSpeed) => {
+      police.notifyPlayerImpact(policeVehicle, impactSpeed);
+    },
+  });
+
   let twilightMode = false;
+  let lastDeliverySnap: DeliveryHudSnapshot = {
+    active: false,
+    targetLabel: null,
+    targetX: null,
+    targetZ: null,
+    timeRemaining: 0,
+    timeTotal: 60,
+    reward: 0,
+    nearbyPickup: null,
+    pickupBlips: [],
+    bannerText: null,
+  };
 
   window.__sunsetDebug = {
     getPlayerPos: () => {
@@ -194,6 +284,14 @@ async function bootstrap(): Promise<void> {
       interaction.enterVehicle(nearest, player);
       return true;
     },
+    getWantedState: () => wanted.getSnapshot(),
+    getMissionState: () => lastDeliverySnap,
+    getAiStats: () => ({
+      trafficCount: traffic.getActiveCount(),
+      policeCount: police.getActiveCount(),
+      pedestrianCount: pedestrians.getCount(),
+      intactProps: destructibles.getIntactCount(),
+    }),
   };
 
   engine.start((dt, elapsed) => {
@@ -204,13 +302,86 @@ async function bootstrap(): Promise<void> {
       engine.input,
       collider,
       engine.camera,
-      interaction.resolvePlayerDynamicObstacles,
+      (x, z, radius) => {
+        const vehProp = interaction.resolvePlayerDynamicObstacles(x, z, radius);
+        return pedestrians.resolvePlayerCollision(vehProp.x, vehProp.z, radius, collider);
+      },
     );
 
-    interaction.update(dt, engine.input, player, collider, engine.camera, twilightFactor);
+    interaction.stepPlayerAndParkedVehicles(dt, engine.input, player, collider);
 
+    const isPlayerOnFoot = interaction.activeVehicle === null;
     const focus = interaction.getCameraFocusPosition(player);
-    engine.setShadowFocus(focus.x, focus.z);
+    const playerVel = interaction.getPlayerVelocity(player);
+
+    traffic.update(
+      dt,
+      interaction.vehicles,
+      focus,
+      isPlayerOnFoot,
+      collider,
+      twilightFactor,
+    );
+
+    const policeStatus = police.update(dt, wanted, focus, playerVel, collider, isPlayerOnFoot);
+
+    wanted.update(
+      dt,
+      playerVel.speed,
+      policeStatus.minPoliceDist,
+      policeStatus.hasAnyVisualContact,
+      {
+        onEscaped: () => {
+          hud.showToast('成功摆脱警方追捕！通缉已清除', 3.4);
+        },
+        onBusted: (fine) => {
+          if (interaction.activeVehicle) {
+            interaction.exitVehicle(player, collider);
+          }
+          police.clearAllUnits();
+          delivery.cancelOnBusted();
+
+          const respawnX = 26.0;
+          const respawnZ = 24.0;
+          const resolved = collider.resolveHorizontalCircle(respawnX, respawnZ, 0.42);
+          const ry = collider.getGroundHeight(resolved.x, resolved.z);
+          player.position.set(resolved.x, ry, resolved.z);
+          player.yaw = Math.PI * 0.5;
+          player.orbitYaw = Math.PI * 0.5;
+          player.snapCamera(collider, engine.camera);
+
+          hud.showToast(
+            fine > 0 ? `已被逮捕！扣除保释金 $${fine} 并押送至南滩广场` : '已被逮捕！警方将你押送回南滩广场',
+            4.0,
+          );
+        },
+      },
+    );
+
+    pedestrians.update(
+      dt,
+      interaction.vehicles.map((v) => ({
+        physics: v.physics,
+        isSirenActive: v.driverMode === 'police' && v.visuals.lightbarActive,
+        isPlayerControlled: v === interaction.activeVehicle,
+      })),
+      collider,
+      focus.x,
+      focus.z,
+      (byPlayer) => {
+        if (byPlayer) {
+          wanted.reportPedestrianHit();
+        }
+      },
+      isPlayerOnFoot,
+    );
+
+    interaction.finalizeFrame(dt, engine.input, collider, engine.camera, twilightFactor);
+
+    const updatedFocus = interaction.getCameraFocusPosition(player);
+    engine.setShadowFocus(updatedFocus.x, updatedFocus.z);
+
+    lastDeliverySnap = delivery.update(dt, elapsed, engine.input, updatedFocus, wanted);
 
     if (engine.input.consumePressed('KeyT')) {
       twilightMode = !twilightMode;
@@ -223,7 +394,6 @@ async function bootstrap(): Promise<void> {
 
     ocean.update(elapsed, engine.camera.position, fog.color);
     landmarks.update(elapsed);
-    dressing.update(dt);
 
     const driving = interaction.getHudSnapshot(player);
     const activeYaw = interaction.activeVehicle
@@ -231,12 +401,15 @@ async function bootstrap(): Promise<void> {
       : player.yaw;
 
     hud.update(dt, {
-      playerX: focus.x,
-      playerZ: focus.z,
+      playerX: updatedFocus.x,
+      playerZ: updatedFocus.z,
       playerYaw: activeYaw,
       twilightMode,
       pointerLocked: engine.input.isPointerLocked(),
       driving,
+      wanted: wanted.getSnapshot(),
+      delivery: lastDeliverySnap,
+      elapsed,
       fps: dt > 0 ? Math.round(1 / dt) : 60,
     });
   });

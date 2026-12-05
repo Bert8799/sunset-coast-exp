@@ -1,4 +1,6 @@
 import { type DrivingHudSnapshot } from '../core/InteractionController';
+import { type DeliveryHudSnapshot } from '../gameplay/DeliveryMission';
+import { type WantedSnapshot } from '../gameplay/WantedSystem';
 import { type SurfaceType } from '../vehicles/VehiclePhysics';
 import {
   LIFEGUARD_TOWER_COORDS,
@@ -15,6 +17,9 @@ export interface S1HudState {
   twilightMode: boolean;
   pointerLocked: boolean;
   driving: DrivingHudSnapshot;
+  wanted: WantedSnapshot;
+  delivery: DeliveryHudSnapshot;
+  elapsed: number;
   fps: number;
 }
 
@@ -27,6 +32,16 @@ const SURFACE_LABELS: Record<SurfaceType, string> = {
 
 export class S1Hud {
   private readonly root: HTMLElement;
+  private readonly starsEl: HTMLElement;
+  private readonly cashEl: HTMLElement;
+  private readonly wantedStatusEl: HTMLElement;
+  private readonly missionCardEl: HTMLElement;
+  private readonly missionTitleEl: HTMLElement;
+  private readonly missionMetaEl: HTMLElement;
+  private readonly bannerEl: HTMLElement;
+  private readonly bustedWrapEl: HTMLElement;
+  private readonly bustedTextEl: HTMLElement;
+  private readonly bustedFillEl: HTMLElement;
   private readonly zoneEl: HTMLElement;
   private readonly modeEl: HTMLElement;
   private readonly promptEl: HTMLElement;
@@ -46,14 +61,21 @@ export class S1Hud {
     this.root.innerHTML = `
       <div class="hud-top-right">
         <div class="hud-stats-row">
-          <span class="hud-stars" title="通缉等级">☆☆☆☆☆</span>
-          <span class="hud-cash">$ 0</span>
+          <span class="hud-stars" id="hud-stars" title="通缉等级">☆☆☆</span>
+          <span class="hud-cash" id="hud-cash">$ 0</span>
         </div>
         <div class="hud-zone-row">
           <span class="hud-zone" id="hud-zone">海洋大道 · 南滩</span>
           <span class="hud-mode" id="hud-mode">☀ 黄金落日</span>
         </div>
+        <div class="hud-wanted-status hidden" id="hud-wanted-status"></div>
+        <div class="hud-mission-card hidden" id="hud-mission-card">
+          <div class="hud-mission-title" id="hud-mission-title"></div>
+          <div class="hud-mission-meta" id="hud-mission-meta"></div>
+        </div>
       </div>
+
+      <div class="hud-banner hidden" id="hud-banner"></div>
 
       <div class="hud-minimap-wrap">
         <canvas id="hud-minimap" width="152" height="152"></canvas>
@@ -61,6 +83,10 @@ export class S1Hud {
       </div>
 
       <div class="hud-bottom-center">
+        <div class="hud-busted-bar-wrap hidden" id="hud-busted-wrap">
+          <div id="hud-busted-text">正在被警方围堵逮捕…</div>
+          <div class="hud-busted-track"><div class="hud-busted-fill" id="hud-busted-fill"></div></div>
+        </div>
         <div class="hud-toast hidden" id="hud-toast"></div>
         <div class="hud-prompt" id="hud-prompt">[WASD] 步行 · [Shift] 奔跑 · [F] 上车 · [T] 氛围切换</div>
       </div>
@@ -79,6 +105,16 @@ export class S1Hud {
     `;
     container.appendChild(this.root);
 
+    this.starsEl = this.root.querySelector('#hud-stars') as HTMLElement;
+    this.cashEl = this.root.querySelector('#hud-cash') as HTMLElement;
+    this.wantedStatusEl = this.root.querySelector('#hud-wanted-status') as HTMLElement;
+    this.missionCardEl = this.root.querySelector('#hud-mission-card') as HTMLElement;
+    this.missionTitleEl = this.root.querySelector('#hud-mission-title') as HTMLElement;
+    this.missionMetaEl = this.root.querySelector('#hud-mission-meta') as HTMLElement;
+    this.bannerEl = this.root.querySelector('#hud-banner') as HTMLElement;
+    this.bustedWrapEl = this.root.querySelector('#hud-busted-wrap') as HTMLElement;
+    this.bustedTextEl = this.root.querySelector('#hud-busted-text') as HTMLElement;
+    this.bustedFillEl = this.root.querySelector('#hud-busted-fill') as HTMLElement;
     this.zoneEl = this.root.querySelector('#hud-zone') as HTMLElement;
     this.modeEl = this.root.querySelector('#hud-mode') as HTMLElement;
     this.promptEl = this.root.querySelector('#hud-prompt') as HTMLElement;
@@ -106,6 +142,57 @@ export class S1Hud {
       }
     }
 
+    // Top-right Wanted & Cash
+    const w = state.wanted;
+    const filledStars = '★'.repeat(w.stars);
+    const emptyStars = '☆'.repeat(Math.max(0, 3 - w.stars));
+    this.starsEl.textContent = filledStars + emptyStars;
+    this.starsEl.classList.toggle('chased', w.stars > 0 && w.state === 'chased');
+    this.starsEl.classList.toggle('evading', w.stars > 0 && w.state === 'evading');
+    this.cashEl.textContent = `$ ${w.cash}`;
+
+    if (w.stars > 0) {
+      this.wantedStatusEl.classList.remove('hidden');
+      this.wantedStatusEl.classList.toggle('evading', w.state === 'evading');
+      if (w.state === 'evading') {
+        this.wantedStatusEl.textContent = `已脱离视线 · 摆脱倒计时 ${w.cooldownRemaining.toFixed(1)}s`;
+      } else {
+        this.wantedStatusEl.textContent = `警方追捕中 · 甩开并脱离视线即可逃脱`;
+      }
+    } else {
+      this.wantedStatusEl.classList.add('hidden');
+    }
+
+    // Busted progress warning bar
+    if (w.bustedProgress > 0.02) {
+      this.bustedWrapEl.classList.remove('hidden');
+      this.bustedTextEl.textContent = `已被警方合围逼停！加速突围 (${w.bustedSecondsLeft.toFixed(1)}s)`;
+      this.bustedFillEl.style.width = `${Math.round(w.bustedProgress * 100)}%`;
+    } else {
+      this.bustedWrapEl.classList.add('hidden');
+    }
+
+    // Delivery mission card
+    const m = state.delivery;
+    if (m.active && m.targetLabel) {
+      this.missionCardEl.classList.remove('hidden');
+      this.missionTitleEl.textContent = `送达目标：${m.targetLabel}`;
+      this.missionMetaEl.textContent = `剩余 ${Math.ceil(m.timeRemaining)}s · 赏金 $${m.reward}`;
+    } else {
+      this.missionCardEl.classList.add('hidden');
+    }
+
+    // Center Banner (Wanted Escaped / Busted / Mission Result)
+    const banner = w.bannerText ?? m.bannerText;
+    if (banner) {
+      this.bannerEl.classList.remove('hidden');
+      this.bannerEl.textContent = banner;
+      this.bannerEl.classList.toggle('busted', w.state === 'busted');
+      this.bannerEl.classList.toggle('escaped', w.state === 'escaped');
+    } else {
+      this.bannerEl.classList.add('hidden');
+    }
+
     this.zoneEl.textContent = this.resolveZoneName(state.playerX, state.playerZ);
     this.modeEl.textContent = state.twilightMode ? '☾ 霓虹暮色' : '☀ 黄金落日';
     this.modeEl.classList.toggle('twilight', state.twilightMode);
@@ -115,6 +202,10 @@ export class S1Hud {
       : '点击画面锁定视角 / ESC 释放鼠标';
     const d = state.driving;
 
+    const pickupHint = m.nearbyPickup
+      ? `[E] 接取送达任务 · ${m.nearbyPickup.label} (${m.nearbyPickup.rewardPreview})`
+      : null;
+
     if (d.isDriving) {
       this.speedoEl.classList.remove('hidden');
       this.speedNumEl.textContent = String(d.speedKmh);
@@ -123,16 +214,29 @@ export class S1Hud {
       this.driftEl.classList.toggle('hidden', !d.isDrifting);
 
       const lightHint = d.lightsOn ? '关灯' : '开灯';
-      this.promptEl.textContent = `[WASD] 驾驶 · [Space] 手刹漂移 · [F] 下车 · [L] ${lightHint} · [T] 氛围切换 · ${d.vehicleLabel ?? ''}`;
-      this.promptEl.classList.remove('highlight');
+      if (pickupHint) {
+        this.promptEl.textContent = `${pickupHint} · [F] 下车`;
+        this.promptEl.classList.add('highlight');
+      } else {
+        this.promptEl.textContent = `[WASD] 驾驶 · [Space] 手刹漂移 · [F] 下车 · [L] ${lightHint} · [T] 氛围切换 · ${d.vehicleLabel ?? ''}`;
+        this.promptEl.classList.remove('highlight');
+      }
     } else {
       this.speedoEl.classList.add('hidden');
-      if (d.nearestEnterable) {
-        this.promptEl.textContent = `[F] 上车 · ${d.nearestEnterable.label} · [WASD] 步行 · [T] 氛围切换 · ${lockHint}`;
+      if (d.nearestEnterable && pickupHint) {
+        const actionLabel = d.nearestEnterable.isCarjack ? '抢车' : '上车';
+        this.promptEl.textContent = `${pickupHint} · [F] ${actionLabel} (${d.nearestEnterable.label})`;
+        this.promptEl.classList.add('highlight');
+      } else if (pickupHint) {
+        this.promptEl.textContent = `${pickupHint} · [F] 上车/抢车 · ${lockHint}`;
+        this.promptEl.classList.add('highlight');
+      } else if (d.nearestEnterable) {
+        const actionLabel = d.nearestEnterable.isCarjack ? '抢车' : '上车';
+        this.promptEl.textContent = `[F] ${actionLabel} · ${d.nearestEnterable.label} · [WASD] 步行 · ${lockHint}`;
         this.promptEl.classList.add('highlight');
       } else {
         const modeHint = state.twilightMode ? '切回黄金落日' : '切至霓虹暮色';
-        this.promptEl.textContent = `[WASD] 步行 · [Shift] 奔跑 · [F] 上车 · [T] 氛围切换(${modeHint}) · ${lockHint}`;
+        this.promptEl.textContent = `[WASD] 步行 · [Shift] 奔跑 · [F] 上车/抢车 · [T] 氛围切换(${modeHint}) · ${lockHint}`;
         this.promptEl.classList.remove('highlight');
       }
     }
@@ -237,14 +341,58 @@ export class S1Hud {
       ctx.fillRect(lx - 2.5, ly - 2.5, 5, 5);
     }
 
-    // Vehicles
+    // Delivery pickup beacons (gold)
+    for (const p of state.delivery.pickupBlips) {
+      const [px, py] = toMap(p.x, p.z);
+      ctx.fillStyle = '#ffd166';
+      ctx.strokeStyle = '#181422';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Active delivery dropoff target (cyan/gold beacon + edge clamp if off-radar)
+    if (
+      state.delivery.active &&
+      state.delivery.targetX !== null &&
+      state.delivery.targetZ !== null
+    ) {
+      let [tx, ty] = toMap(state.delivery.targetX, state.delivery.targetZ);
+      const dx = tx - half;
+      const dy = ty - half;
+      const dist = Math.hypot(dx, dy);
+      const maxR = half - 8;
+      if (dist > maxR) {
+        tx = half + (dx / dist) * maxR;
+        ty = half + (dy / dist) * maxR;
+      }
+      ctx.fillStyle = '#38f2e6';
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Vehicles (flashing red/blue for active pursuing police)
+    const sirenFlash = Math.floor(state.elapsed * 7) % 2 === 0;
     for (const v of state.driving.vehicleBlips) {
       if (v.isCurrent) continue;
       const [vx, vy] = toMap(v.x, v.z);
-      ctx.fillStyle = v.typeId === 'car_police' ? '#38bdf8' : '#ffd166';
-      ctx.beginPath();
-      ctx.arc(vx, vy, 2.8, 0, Math.PI * 2);
-      ctx.fill();
+      if (v.driverMode === 'police') {
+        ctx.fillStyle = v.lightbarActive ? (sirenFlash ? '#ff2e63' : '#38bdf8') : '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(vx, vy, v.lightbarActive ? 4.0 : 3.0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = v.driverMode === 'traffic' ? '#f4dc8d' : '#ffd166';
+        ctx.beginPath();
+        ctx.arc(vx, vy, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Player / Driven Vehicle heading arrow at center

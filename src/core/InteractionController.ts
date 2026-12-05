@@ -7,8 +7,9 @@ import { SkidAndSmoke } from '../vehicles/SkidAndSmoke';
 import { VehicleCatalog, type VehicleTypeId } from '../vehicles/VehicleCatalog';
 import { type SurfaceType, VehiclePhysics } from '../vehicles/VehiclePhysics';
 import { VehicleVisuals } from '../vehicles/VehicleVisuals';
-import { type KnockablePropSpec } from '../world/StreetDressing';
-import { getGroundHeight } from '../world/WorldLayout';
+import { type DestructibleProp, type DestructibleProps } from '../world/DestructibleProps';
+
+export type VehicleDriverMode = 'parked' | 'traffic' | 'police' | 'player';
 
 export interface VehicleSpawnSpec {
   typeId: VehicleTypeId;
@@ -16,12 +17,14 @@ export interface VehicleSpawnSpec {
   z: number;
   yaw: number;
   paintHex?: string;
+  driverMode?: VehicleDriverMode;
 }
 
 export interface VehicleEntity {
   id: string;
   typeId: VehicleTypeId;
   label: string;
+  driverMode: VehicleDriverMode;
   physics: VehiclePhysics;
   visuals: VehicleVisuals;
 }
@@ -29,6 +32,8 @@ export interface VehicleEntity {
 export interface VehicleMapBlip {
   id: string;
   typeId: VehicleTypeId;
+  driverMode: VehicleDriverMode;
+  lightbarActive: boolean;
   x: number;
   z: number;
   yaw: number;
@@ -44,28 +49,22 @@ export interface DrivingHudSnapshot {
   isDrifting: boolean;
   surface: SurfaceType | null;
   lightsOn: boolean;
-  nearestEnterable: { label: string; dist: number } | null;
+  nearestEnterable: { label: string; dist: number; isCarjack: boolean } | null;
   vehicleBlips: VehicleMapBlip[];
 }
 
-interface DynamicPropBody {
-  spec: KnockablePropSpec;
-  intact: boolean;
-  settled: boolean;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  rotX: number;
-  rotY: number;
-  rotZ: number;
-  angX: number;
-  angY: number;
-  angZ: number;
-  geyserTimer: number;
-  geyserTick: number;
+export interface InteractionCallbacks {
+  onToast?: (msg: string, dur?: number) => void;
+  onCarjack?: (
+    vehicle: VehicleEntity,
+    prevMode: 'traffic' | 'police',
+    ejectX: number,
+    ejectZ: number,
+    awayYaw: number,
+  ) => void;
+  onPropDestroyed?: (prop: DestructibleProp, byPlayer: boolean) => void;
+  onPoliceRam?: () => void;
+  onPoliceImpact?: (policeVehicle: VehicleEntity, impactSpeed: number) => void;
 }
 
 const ENTER_MAX_DISTANCE = 3.2;
@@ -103,7 +102,10 @@ export class InteractionController {
   public readonly vehicles: VehicleEntity[] = [];
   public activeVehicle: VehicleEntity | null = null;
 
-  private readonly props: DynamicPropBody[] = [];
+  private readonly catalog: VehicleCatalog;
+  private readonly destructibles: DestructibleProps;
+  private dynamicIdCounter = 0;
+
   private driveCamYaw = 0;
   private driveCamPitch = 0.22;
   private driveCamDist = BASE_DRIVE_CAM_DIST;
@@ -117,70 +119,88 @@ export class InteractionController {
   private readonly tmpHeadL = new THREE.Vector3();
   private readonly tmpHeadR = new THREE.Vector3();
   private readonly tmpHeadDir = new THREE.Vector3();
-  private toastCallback: ((msg: string, dur?: number) => void) | null = null;
+  private callbacks: InteractionCallbacks = {};
 
-  private constructor(vehicles: VehicleEntity[], propSpecs: KnockablePropSpec[]) {
+  private constructor(
+    catalog: VehicleCatalog,
+    destructibles: DestructibleProps,
+    spawns: readonly VehicleSpawnSpec[],
+  ) {
+    this.catalog = catalog;
+    this.destructibles = destructibles;
     this.vehiclesGroup.name = 'Vehicles';
-    for (const v of vehicles) {
-      this.vehiclesGroup.add(v.visuals.root);
-      this.vehicles.push(v);
-    }
 
     // Dual shared headlight SpotLights for the active vehicle (intensity=0 when off to avoid shader recompiles)
     this.spotLeft = new THREE.SpotLight(0xfff1c4, 0, 28, Math.PI * 0.22, 0.58, 1.5);
     this.spotRight = new THREE.SpotLight(0xfff1c4, 0, 28, Math.PI * 0.22, 0.58, 1.5);
     this.vehiclesGroup.add(this.spotLeft, this.spotLeft.target, this.spotRight, this.spotRight.target);
-    for (const spec of propSpecs) {
-      this.props.push({
-        spec,
-        intact: true,
-        settled: false,
-        x: spec.x,
-        y: spec.y,
-        z: spec.z,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        rotX: 0,
-        rotY: spec.yaw,
-        rotZ: 0,
-        angX: 0,
-        angY: 0,
-        angZ: 0,
-        geyserTimer: 0,
-        geyserTick: 0,
-      });
+
+    for (const sp of spawns) {
+      this.spawnDynamicVehicle(
+        sp.typeId,
+        sp.x,
+        sp.z,
+        sp.yaw,
+        sp.driverMode ?? 'parked',
+        sp.paintHex,
+      );
     }
   }
 
   public static async create(
     assets: AssetLoader,
     spawns: readonly VehicleSpawnSpec[],
-    propSpecs: KnockablePropSpec[],
+    destructibles: DestructibleProps,
   ): Promise<InteractionController> {
     const catalog = await VehicleCatalog.loadAll(assets);
-    const entities: VehicleEntity[] = await Promise.all(
-      spawns.map(async (sp, idx) => {
-        const def = catalog.getDefinition(sp.typeId);
-        const physics = new VehiclePhysics(def, sp.x, sp.z, sp.yaw);
-        const visuals = await VehicleVisuals.create(assets, def, sp.paintHex);
-        visuals.sync(physics, 0.016, 0);
-        return {
-          id: `${sp.typeId}_${idx}`,
-          typeId: sp.typeId,
-          label: def.tuning.label,
-          physics,
-          visuals,
-        };
-      }),
-    );
+    return new InteractionController(catalog, destructibles, spawns);
+  }
 
-    return new InteractionController(entities, propSpecs);
+  public setCallbacks(callbacks: InteractionCallbacks): void {
+    this.callbacks = callbacks;
   }
 
   public setToastCallback(cb: (msg: string, dur?: number) => void): void {
-    this.toastCallback = cb;
+    this.callbacks.onToast = cb;
   }
+
+  public readonly spawnDynamicVehicle = (
+    typeId: VehicleTypeId,
+    x: number,
+    z: number,
+    yaw: number,
+    driverMode: VehicleDriverMode,
+    paintHex?: string,
+  ): VehicleEntity => {
+    const def = this.catalog.getDefinition(typeId);
+    const physics = new VehiclePhysics(def, x, z, yaw);
+    const visuals = VehicleVisuals.createSync(def, paintHex);
+    visuals.sync(physics, 0.016, 0);
+
+    const entity: VehicleEntity = {
+      id: `${typeId}_${this.dynamicIdCounter++}`,
+      typeId,
+      label: def.tuning.label,
+      driverMode,
+      physics,
+      visuals,
+    };
+    this.vehiclesGroup.add(visuals.root);
+    this.vehicles.push(entity);
+    return entity;
+  };
+
+  public readonly removeDynamicVehicle = (entity: VehicleEntity): void => {
+    if (entity === this.activeVehicle) return;
+    this.vehiclesGroup.remove(entity.visuals.root);
+    this.skidAndSmoke.forgetVehicle(entity.physics);
+    const idx = this.vehicles.indexOf(entity);
+    if (idx !== -1) {
+      this.vehicles.splice(idx, 1);
+    }
+  };
+
+  public readonly getAllVehicles = (): readonly VehicleEntity[] => this.vehicles;
 
   public findNearestVehicle(px: number, pz: number, maxDist = ENTER_MAX_DISTANCE): VehicleEntity | null {
     let best: VehicleEntity | null = null;
@@ -232,7 +252,6 @@ export class InteractionController {
           rx += (fwdX * nFwd + rightX * nRight) * push;
           rz += (fwdZ * nFwd + rightZ * nRight) * push;
         } else {
-          // Push toward nearest side
           const pushRight = localRight >= 0 ? halfW + radius : -(halfW + radius);
           rx = v.physics.position.x + fwdX * localFwd + rightX * pushRight;
           rz = v.physics.position.z + fwdZ * localFwd + rightZ * pushRight;
@@ -240,26 +259,35 @@ export class InteractionController {
       }
     }
 
-    for (const p of this.props) {
-      if (!p.intact) continue;
-      const dx = rx - p.x;
-      const dz = rz - p.z;
-      const minDist = radius + p.spec.radius;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < minDist * minDist) {
-        const dist = Math.max(1e-4, Math.sqrt(distSq));
-        const push = minDist - dist;
-        rx += (dx / dist) * push;
-        rz += (dz / dist) * push;
-      }
-    }
-
-    return { x: rx, z: rz };
+    const propRes = this.destructibles.resolvePlayerCollision(rx, rz, radius);
+    return { x: propRes.x, z: propRes.z };
   };
 
   public enterVehicle(vehicle: VehicleEntity, player: PlayerController): void {
+    const prevMode = vehicle.driverMode;
+    if (prevMode === 'traffic' || prevMode === 'police') {
+      const halfW = vehicle.physics.def.entry.bounds.width * 0.5;
+      const rightX = -Math.cos(vehicle.physics.yaw);
+      const rightZ = Math.sin(vehicle.physics.yaw);
+      const ejectX = vehicle.physics.position.x - rightX * (halfW + 0.95);
+      const ejectZ = vehicle.physics.position.z - rightZ * (halfW + 0.95);
+      const awayYaw = Math.atan2(-rightX, -rightZ);
+
+      // Briefly halt carjacked vehicle as driver is pulled out
+      vehicle.physics.velX *= 0.18;
+      vehicle.physics.velZ *= 0.18;
+      vehicle.physics.forwardSpeed *= 0.18;
+      vehicle.driverMode = 'player';
+
+      this.callbacks.onCarjack?.(vehicle, prevMode, ejectX, ejectZ, awayYaw);
+    } else {
+      vehicle.driverMode = 'player';
+    }
+
     this.activeVehicle = vehicle;
     player.active = false;
+    player.velocityX = 0;
+    player.velocityZ = 0;
     player.root.visible = false;
 
     vehicle.visuals.lightsOn = true;
@@ -272,7 +300,9 @@ export class InteractionController {
     this.driveCamDist = BASE_DRIVE_CAM_DIST;
     this.manualOrbitIdleTime = 0.25;
 
-    this.toastCallback?.(`已驾驶 ${vehicle.label} · [Space] 手刹漂移 · [F] 下车`, 3.0);
+    if (prevMode === 'parked') {
+      this.callbacks.onToast?.(`已驾驶 ${vehicle.label} · [Space] 手刹漂移 · [F] 下车`, 3.0);
+    }
   }
 
   public exitVehicle(player: PlayerController, collider: WorldCollider): void {
@@ -286,7 +316,6 @@ export class InteractionController {
     const fwdX = Math.sin(vehicle.physics.yaw);
     const fwdZ = Math.cos(vehicle.physics.yaw);
 
-    // Try driver-side (+X left) first, then passenger-side (-X right), then rear/front
     const candidates: readonly [number, number][] = [
       [vehicle.physics.position.x - rightX * (halfW + 0.9), vehicle.physics.position.z - rightZ * (halfW + 0.9)],
       [vehicle.physics.position.x + rightX * (halfW + 0.9), vehicle.physics.position.z + rightZ * (halfW + 0.9)],
@@ -313,18 +342,22 @@ export class InteractionController {
     player.root.visible = true;
     player.active = true;
 
+    vehicle.driverMode = 'parked';
     this.activeVehicle = null;
   }
 
-  public update(
+  /**
+   * Step player vehicle input & parked coasting vehicles.
+   * Call AI vehicle updates (TrafficManager / PoliceDirector) right after this,
+   * then call finalizeFrame() to resolve collisions, props, visuals & camera.
+   */
+  public stepPlayerAndParkedVehicles(
     dt: number,
     input: Input,
     player: PlayerController,
     collider: WorldCollider,
-    camera: THREE.PerspectiveCamera,
-    twilightFactor: number,
   ): void {
-    // 1. [F] Enter / Exit nearest vehicle
+    // 1. [F] Enter / Carjack / Exit nearest vehicle
     if (input.consumePressed('KeyF')) {
       if (this.activeVehicle) {
         this.exitVehicle(player, collider);
@@ -333,7 +366,7 @@ export class InteractionController {
         if (nearest) {
           this.enterVehicle(nearest, player);
         } else {
-          this.toastCallback?.('附近暂无可驾驶车辆（靠近车辆 3.2m 内按 F 上车）', 2.4);
+          this.callbacks.onToast?.('附近暂无可驾驶车辆（靠近车辆 3.2m 内按 F 上车/抢车）', 2.4);
         }
       }
     }
@@ -345,13 +378,13 @@ export class InteractionController {
       if (v.physics.def.tuning.hasLightbar) {
         v.visuals.lightbarActive = v.visuals.lightsOn;
       }
-      this.toastCallback?.(
+      this.callbacks.onToast?.(
         v.visuals.lightsOn ? `${v.label} 车灯已开启` : `${v.label} 车灯已关闭`,
         2.0,
       );
     }
 
-    // 3. Step all vehicles (active driven vs parked coasting)
+    // 3. Step player-driven & parked vehicles
     for (const v of this.vehicles) {
       if (v === this.activeVehicle) {
         let throttle = 0;
@@ -371,7 +404,7 @@ export class InteractionController {
             events.impactSpeed / 12,
           );
         }
-      } else {
+      } else if (v.driverMode === 'parked') {
         const hasMomentum =
           Math.abs(v.physics.velX) > 0.04 ||
           Math.abs(v.physics.velZ) > 0.04 ||
@@ -385,14 +418,31 @@ export class InteractionController {
         }
       }
     }
+  }
 
-    // 4. Vehicle-to-vehicle impulse collisions
+  public finalizeFrame(
+    dt: number,
+    input: Input,
+    collider: WorldCollider,
+    camera: THREE.PerspectiveCamera,
+    twilightFactor: number,
+  ): void {
+    // 1. Vehicle-to-vehicle impulse collisions
     this.resolveVehicleToVehicleCollisions();
 
-    // 5. Vehicle-to-prop impulse collisions & flying prop simulation
-    this.updateDynamicProps(dt, collider);
+    // 2. Destructible hydrants & crates physics + wanted triggers
+    this.destructibles.step(
+      dt,
+      this.vehicles.map((v) => ({
+        physics: v.physics,
+        isPlayerControlled: v === this.activeVehicle,
+      })),
+      collider,
+      this.skidAndSmoke,
+      this.callbacks.onPropDestroyed,
+    );
 
-    // 6. Sync visuals, active headlight SpotLights & skid/smoke effects
+    // 3. Sync visuals, active headlight SpotLights & skid/smoke effects
     for (const v of this.vehicles) {
       v.visuals.sync(v.physics, dt, twilightFactor);
       this.skidAndSmoke.recordVehicle(v.physics, dt);
@@ -400,7 +450,7 @@ export class InteractionController {
     this.updateHeadlightSpotLights(twilightFactor);
     this.skidAndSmoke.update(dt, camera);
 
-    // 7. Camera management (driving chase camera + smooth FOV recovery on foot)
+    // 4. Camera management (driving chase camera + smooth FOV recovery on foot)
     if (this.activeVehicle) {
       this.updateDrivingCamera(dt, input, this.activeVehicle, collider, camera);
     } else if (Math.abs(camera.fov - BASE_ONFOOT_FOV) > 0.05) {
@@ -419,10 +469,27 @@ export class InteractionController {
     return { x: player.position.x, z: player.position.z };
   }
 
+  public getPlayerVelocity(player: PlayerController): { vx: number; vz: number; speed: number } {
+    if (this.activeVehicle) {
+      return {
+        vx: this.activeVehicle.physics.velX,
+        vz: this.activeVehicle.physics.velZ,
+        speed: this.activeVehicle.physics.totalSpeed,
+      };
+    }
+    return {
+      vx: player.velocityX,
+      vz: player.velocityZ,
+      speed: Math.hypot(player.velocityX, player.velocityZ),
+    };
+  }
+
   public getHudSnapshot(player: PlayerController): DrivingHudSnapshot {
     const vehicleBlips: VehicleMapBlip[] = this.vehicles.map((v) => ({
       id: v.id,
       typeId: v.typeId,
+      driverMode: v.driverMode,
+      lightbarActive: v.visuals.lightbarActive,
       x: v.physics.position.x,
       z: v.physics.position.z,
       yaw: v.physics.yaw,
@@ -466,6 +533,7 @@ export class InteractionController {
         ? {
             label: nearest.label,
             dist: distanceToVehicleOBB(player.position.x, player.position.z, nearest),
+            isCarjack: nearest.driverMode === 'traffic' || nearest.driverMode === 'police',
           }
         : null,
       vehicleBlips,
@@ -502,6 +570,30 @@ export class InteractionController {
         const rvx = b.physics.velX - a.physics.velX;
         const rvz = b.physics.velZ - a.physics.velZ;
         const velAlongNormal = rvx * nx + rvz * nz;
+
+        const isPlayerPolicePair =
+          (a === this.activeVehicle && b.driverMode === 'police') ||
+          (b === this.activeVehicle && a.driverMode === 'police');
+        const playerVeh = isPlayerPolicePair
+          ? a === this.activeVehicle
+            ? a
+            : b
+          : null;
+        const copVeh = isPlayerPolicePair
+          ? a.driverMode === 'police'
+            ? a
+            : b
+          : null;
+
+        // Capture pre-impulse player velocity toward the police car for aggressor detection
+        const nxToCop = a === this.activeVehicle ? nx : -nx;
+        const nzToCop = a === this.activeVehicle ? nz : -nz;
+        const playerTotalSpeed = playerVeh ? playerVeh.physics.totalSpeed : 0;
+        const playerTowardCop = playerVeh
+          ? playerVeh.physics.velX * nxToCop + playerVeh.physics.velZ * nzToCop
+          : 0;
+        const playerIsBraking = playerVeh ? playerVeh.physics.isBraking : false;
+
         if (velAlongNormal < 0) {
           const restitution = 0.25;
           const jImpulse = (-(1 + restitution) * velAlongNormal) / invMassSum;
@@ -510,122 +602,42 @@ export class InteractionController {
           b.physics.velX += jImpulse * invMassB * nx;
           b.physics.velZ += jImpulse * invMassB * nz;
 
-          if (-velAlongNormal > 5.0) {
+          const impact = -velAlongNormal;
+          if (impact > 5.0) {
             this.skidAndSmoke.emitImpactDust(
               (a.physics.position.x + b.physics.position.x) * 0.5,
               a.physics.position.y,
               (a.physics.position.z + b.physics.position.z) * 0.5,
-              Math.min(1.5, -velAlongNormal / 10),
+              Math.min(1.5, impact / 10),
             );
           }
-        }
-      }
-    }
-  }
 
-  private updateDynamicProps(dt: number, collider: WorldCollider): void {
-    for (const p of this.props) {
-      if (p.intact) {
-        for (const v of this.vehicles) {
-          if (v.physics.totalSpeed < 1.0) continue;
-          const fwdX = Math.sin(v.physics.yaw);
-          const fwdZ = Math.cos(v.physics.yaw);
-          const halfSpan = v.physics.getAxleHalfSpan();
-          const hitRadius = v.physics.getAxleRadius() + p.spec.radius;
+          if (copVeh && playerVeh) {
+            // Damp police car forward momentum on impact so it doesn't endlessly bulldoze the player
+            const copDamp = impact > 3.0 ? 0.35 : 0.55;
+            copVeh.physics.velX *= copDamp;
+            copVeh.physics.velZ *= copDamp;
+            copVeh.physics.forwardSpeed *= copDamp;
+            this.callbacks.onPoliceImpact?.(copVeh, impact);
 
-          let hit = false;
-          for (const sign of [1, -1] as const) {
-            const ax = v.physics.position.x + fwdX * halfSpan * sign;
-            const az = v.physics.position.z + fwdZ * halfSpan * sign;
-            if (Math.hypot(p.x - ax, p.z - az) < hitRadius) {
-              hit = true;
-              break;
+            // Only escalate Wanted when the player actively rams the police car
+            if (
+              impact > 4.0 &&
+              !playerIsBraking &&
+              playerTotalSpeed > 6.5 &&
+              playerTowardCop > 6.5
+            ) {
+              this.callbacks.onPoliceRam?.();
             }
           }
-          if (!hit) continue;
-
-          // Launch prop away from vehicle impact
-          p.intact = false;
-          const outX = p.x - v.physics.position.x;
-          const outZ = p.z - v.physics.position.z;
-          const outLen = Math.max(0.1, Math.hypot(outX, outZ));
-          const speed = v.physics.totalSpeed;
-
-          p.vx = v.physics.velX * 1.18 + (outX / outLen) * (3.5 + speed * 0.2);
-          p.vz = v.physics.velZ * 1.18 + (outZ / outLen) * (3.5 + speed * 0.2);
-          p.vy = 3.8 + Math.min(5.5, speed * 0.26);
-          p.angX = (Math.random() - 0.5) * 11;
-          p.angY = (Math.random() - 0.5) * 9;
-          p.angZ = (Math.random() - 0.5) * 11;
-
-          // Vehicle velocity scrub
-          const scrub = p.spec.kind === 'hydrant' ? 0.9 : 0.95;
-          v.physics.velX *= scrub;
-          v.physics.velZ *= scrub;
-
-          if (p.spec.kind === 'hydrant') {
-            p.geyserTimer = 2.0;
-            this.skidAndSmoke.emitWaterBurst(p.spec.x, p.spec.y, p.spec.z);
-          } else {
-            this.skidAndSmoke.emitImpactDust(p.x, p.y, p.z, 1.0);
-          }
-          break;
-        }
-        continue;
-      }
-
-      if (p.geyserTimer > 0) {
-        p.geyserTimer -= dt;
-        p.geyserTick += dt;
-        if (p.geyserTick >= 0.14) {
-          p.geyserTick = 0;
-          this.skidAndSmoke.emitWaterBurst(p.spec.x, p.spec.y, p.spec.z);
+        } else if (copVeh && playerVeh && copVeh.physics.totalSpeed > 2.2) {
+          // Sustained contact: damp police momentum and trigger recovery cooldown
+          copVeh.physics.velX *= 0.6;
+          copVeh.physics.velZ *= 0.6;
+          copVeh.physics.forwardSpeed *= 0.6;
+          this.callbacks.onPoliceImpact?.(copVeh, 2.0);
         }
       }
-
-      if (p.settled) continue;
-
-      p.vy -= 18.5 * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      p.rotX += p.angX * dt;
-      p.rotY += p.angY * dt;
-      p.rotZ += p.angZ * dt;
-
-      const resolved = collider.resolveHorizontalCircle(p.x, p.z, p.spec.radius);
-      if (resolved.collided) {
-        p.vx *= -0.35;
-        p.vz *= -0.35;
-        p.x = resolved.x;
-        p.z = resolved.z;
-      }
-
-      const groundY = getGroundHeight(p.x, p.z) - p.spec.minY + 0.15;
-      if (p.y <= groundY) {
-        p.y = groundY;
-        if (Math.abs(p.vy) > 2.2) {
-          p.vy = -p.vy * 0.34;
-          p.vx *= 0.65;
-          p.vz *= 0.65;
-          p.angX *= 0.6;
-          p.angY *= 0.6;
-          p.angZ *= 0.6;
-        } else {
-          p.vy = 0;
-          p.vx *= Math.exp(-7.5 * dt);
-          p.vz *= Math.exp(-7.5 * dt);
-          p.angX *= Math.exp(-8.0 * dt);
-          p.angY *= Math.exp(-8.0 * dt);
-          p.angZ *= Math.exp(-8.0 * dt);
-          if (Math.hypot(p.vx, p.vz) < 0.12) {
-            p.settled = true;
-          }
-        }
-      }
-
-      p.spec.mesh.position.set(p.x, p.y, p.z);
-      p.spec.mesh.rotation.set(p.rotX, p.rotY, p.rotZ);
     }
   }
 
@@ -650,7 +662,6 @@ export class InteractionController {
       this.driveCamDist = THREE.MathUtils.clamp(this.driveCamDist + wheel * 0.0035, 5.4, 11.0);
     }
 
-    // Smooth auto-behind alignment when driving and not actively orbiting
     const p = vehicle.physics;
     if (!input.isOrbitActive() && this.manualOrbitIdleTime > 0.65 && p.totalSpeed > 1.8) {
       const targetYaw = p.forwardSpeed >= -1.0 ? p.yaw : p.yaw + Math.PI;

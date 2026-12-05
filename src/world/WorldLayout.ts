@@ -51,6 +51,11 @@ export function getOceanDriveCenterX(z: number): number {
   return 34 + 4.0 * (1 - Math.cos((Math.PI * z) / 110));
 }
 
+export function getOceanDriveTangentYaw(z: number, headingSouth = true): number {
+  const dxDz = (4.0 * Math.PI / 110) * Math.sin((Math.PI * z) / 110);
+  return headingSouth ? Math.atan2(dxDz, 1) : Math.atan2(-dxDz, -1);
+}
+
 export function isOnRampSpan(z: number): boolean {
   for (const rz of RAMP_ZS) {
     if (Math.abs(z - rz) <= RAMP_HALF_WIDTH) {

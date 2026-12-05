@@ -1,3 +1,4 @@
+import { type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { type AssetLoader, type ModelEntry } from '../core/AssetLoader';
 
 export type VehicleTypeId = 'car_sport' | 'car_sedan' | 'car_suv' | 'car_police';
@@ -38,6 +39,7 @@ export interface WheelOffset {
 export interface VehicleDefinition {
   tuning: VehicleTuning;
   entry: ModelEntry;
+  gltf: GLTF;
   wheelBase: number;
   trackWidth: number;
   wheels: {
@@ -182,11 +184,12 @@ export class VehicleCatalog {
 
   public static async loadAll(assets: AssetLoader): Promise<VehicleCatalog> {
     const ids = Object.keys(VEHICLE_TUNINGS) as VehicleTypeId[];
-    const entries = await Promise.all(ids.map((id) => assets.getModelEntry(id)));
-    // Pre-warm GLTF cache for all 4 vehicles
-    await Promise.all(ids.map((id) => assets.loadGltfById(id)));
+    const [entries, gltfs] = await Promise.all([
+      Promise.all(ids.map((id) => assets.getModelEntry(id))),
+      Promise.all(ids.map((id) => assets.loadGltfById(id))),
+    ]);
 
-    const defs: VehicleDefinition[] = entries.map((entry) => {
+    const defs: VehicleDefinition[] = entries.map((entry, idx) => {
       const id = entry.id as VehicleTypeId;
       const tuning = VEHICLE_TUNINGS[id];
       const fl = extractWheelOffset(entry, 'wheel_fl');
@@ -198,6 +201,7 @@ export class VehicleCatalog {
       return {
         tuning,
         entry,
+        gltf: gltfs[idx]!,
         wheelBase,
         trackWidth,
         wheels: { fl, fr, rl, rr },

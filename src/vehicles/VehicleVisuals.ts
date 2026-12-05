@@ -523,6 +523,12 @@ export class VehicleVisuals {
     brakeParent.add(this.brakeHaloR);
   }
 
+  public static createSync(def: VehicleDefinition, paintHex?: string): VehicleVisuals {
+    const cloned = def.gltf.scene.clone(true);
+    cloned.name = `Vehicle_${def.tuning.id}`;
+    return new VehicleVisuals(cloned, def, paintHex);
+  }
+
   public static async create(
     assets: AssetLoader,
     def: VehicleDefinition,

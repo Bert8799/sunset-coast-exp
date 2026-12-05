@@ -25,6 +25,8 @@ export class PlayerController {
   public orbitPitch = 0.24;
   public cameraDistance = DEFAULT_CAMERA_DIST;
   public active = true;
+  public velocityX = 0;
+  public velocityZ = 0;
 
   private readonly mixer: THREE.AnimationMixer;
   private readonly actions = new Map<AnimState, THREE.AnimationAction>();
@@ -146,6 +148,8 @@ export class PlayerController {
     const isMoving = forwardInput !== 0 || rightInput !== 0;
     const isRunning = isMoving && input.isAnyDown(['ShiftLeft', 'ShiftRight']);
     const targetSpeed = isMoving ? (isRunning ? RUN_SPEED : WALK_SPEED) : 0;
+    this.velocityX = 0;
+    this.velocityZ = 0;
 
     if (isMoving) {
       const fwdX = Math.sin(this.orbitYaw);
@@ -159,6 +163,8 @@ export class PlayerController {
       if (len > 1e-4) {
         moveX /= len;
         moveZ /= len;
+        this.velocityX = moveX * targetSpeed;
+        this.velocityZ = moveZ * targetSpeed;
 
         // Smooth yaw slerp toward movement vector
         const desiredYaw = Math.atan2(moveX, moveZ);

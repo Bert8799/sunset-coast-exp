@@ -134,6 +134,10 @@ export class SkidAndSmoke {
     this.group.add(this.particleMesh);
   }
 
+  public forgetVehicle(vehicle: VehiclePhysics): void {
+    this.wheelHistory.delete(vehicle);
+  }
+
   public recordVehicle(vehicle: VehiclePhysics, dt: number): void {
     let hist = this.wheelHistory.get(vehicle);
     if (!hist) {
