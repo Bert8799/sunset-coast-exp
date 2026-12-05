@@ -398,6 +398,7 @@ export class World {
         });
         this.scene.add(group);
         this.colliders.addSquare(bx, cz, w / 2 + 0.1, 'building');
+        this.addTowerCollider(group, bx, cz);
       }
     } else {
       const h = beachSide ? randRange(rng, 14, 30) : randRange(rng, 9, 20);
@@ -413,7 +414,15 @@ export class World {
       });
       this.scene.add(group);
       this.colliders.addSquare(cx, cz, 9.3, 'building');
+      this.addTowerCollider(group, cx, cz);
     }
+  }
+
+  /** Round corner towers stick out of the square footprint - collider them. */
+  private addTowerCollider(group: THREE.Group, cx: number, cz: number): void {
+    const tower = group.userData.tower as { x: number; z: number; r: number } | undefined;
+    if (!tower) return;
+    this.colliders.addSquare(cx + tower.x, cz + tower.z, tower.r * 0.8, 'building');
   }
 
   private buildBeach(): void {

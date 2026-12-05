@@ -196,10 +196,10 @@ export function buildArtDecoBuilding(opts: BuildOptions): THREE.Group {
     const offset = t * (width - 1.4);
     const finH = height * 0.5;
     if (finFace === 0 || finFace === 1) {
-      const x = (finFace === 0 ? 1 : -1) * (width / 2 + 0.16);
+      const x = (finFace === 0 ? 1 : -1) * (width / 2 + 0.02);
       addBox(trimGeos, 0.34, finH, 0.5, x, finH / 2 + height * 0.05, offset);
     } else {
-      const z = (finFace === 2 ? 1 : -1) * (depth / 2 + 0.16);
+      const z = (finFace === 2 ? 1 : -1) * (depth / 2 + 0.02);
       addBox(trimGeos, 0.5, finH, 0.34, offset, finH / 2 + height * 0.05, z);
     }
   }
@@ -211,11 +211,11 @@ export function buildArtDecoBuilding(opts: BuildOptions): THREE.Group {
     const t = (i + 0.5) / awningCount - 0.5;
     const offset = t * (width - 2.2);
     if (finFace === 0 || finFace === 1) {
-      const x = (finFace === 0 ? 1 : -1) * (width / 2 + 1.05);
-      addBox(awningGeos, 2.1, 0.14, 2.0, x, 3.05, offset);
+      const x = (finFace === 0 ? 1 : -1) * (width / 2 + 0.62);
+      addBox(awningGeos, 1.3, 0.14, 2.0, x, 3.15, offset);
     } else {
-      const z = (finFace === 2 ? 1 : -1) * (depth / 2 + 1.05);
-      addBox(awningGeos, 2.0, 0.14, 2.1, offset, 3.05, z);
+      const z = (finFace === 2 ? 1 : -1) * (depth / 2 + 0.62);
+      addBox(awningGeos, 2.0, 0.14, 1.3, offset, 3.15, z);
     }
   }
 
@@ -262,10 +262,10 @@ export function buildArtDecoBuilding(opts: BuildOptions): THREE.Group {
 
   // Rounded corner tower for the taller beach-facing blocks.
   if (height > 12 && rng() > 0.35) {
-    const radius = Math.min(width, depth) * 0.19;
+    const radius = Math.min(width, depth) * 0.13;
     const towerH = height * 1.06;
-    const tx = width / 2 - radius * 0.35;
-    const tz = depth / 2 - radius * 0.35;
+    const tx = width / 2 - radius * 0.55;
+    const tz = depth / 2 - radius * 0.55;
     const tower = new THREE.Mesh(
       new THREE.CylinderGeometry(radius, radius, towerH, 18),
       new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.72 }),
@@ -288,6 +288,7 @@ export function buildArtDecoBuilding(opts: BuildOptions): THREE.Group {
       ring.position.set(tx, (towerH / 6) * i, tz);
       group.add(ring);
     }
+    group.userData.tower = { x: tx, z: tz, r: radius };
     const cap = new THREE.Mesh(
       new THREE.CylinderGeometry(radius * 0.42, radius * 0.95, radius * 0.7, 18),
       new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.8 }),

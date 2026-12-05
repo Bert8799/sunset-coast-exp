@@ -65,6 +65,8 @@ export class Vehicle {
 
   private readonly wheels: Wheels = { front: [], rear: [] };
   private wheelSpin = 0;
+  /** Visual steering angle; reduced for cars with very wide front tyres. */
+  private steerVisual = 0.42;
   private suspension = 0;
   private lastImpact = 0;
   private sirenTimer = 0;
@@ -128,6 +130,21 @@ export class Vehicle {
     for (const name of ['wheel_rl', 'wheel_rr']) {
       const n = grab(name);
       if (n) this.wheels.rear.push(n);
+    }
+
+    // The sport car ships 0.58m-wide front tyres (rear is 0.28m), which sweep
+    // into the fender when steered. Narrow them to a sane width and soften the
+    // visual steering angle.
+    for (const pivot of this.wheels.front) {
+      const node = pivot.children[0];
+      if (!node) continue;
+      const box = new THREE.Box3().setFromObject(node);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      if (size.x > 0.45) {
+        node.scale.x *= 0.55;
+        this.steerVisual = 0.2;
+      }
     }
 
     if (this.spec.id === 'police') this.addLightBar();
@@ -308,7 +325,7 @@ export class Vehicle {
     for (const w of this.wheels.rear) w.rotation.x = this.wheelSpin;
     for (const w of this.wheels.front) {
       w.rotation.x = this.wheelSpin;
-      w.rotation.y = this.steer * 0.42;
+      w.rotation.y = this.steer * this.steerVisual;
     }
 
     const latAccel = vr * grip;
