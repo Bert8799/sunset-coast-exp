@@ -1,0 +1,21 @@
+{
+  "planner": {
+    "harness": "agy",
+    "model": "",
+    "extraArgs": []
+  },
+  "builder": {
+    "harness": "agy",
+    "model": "",
+    "extraArgs": []
+  },
+  "critic": {
+    "harness": "agy",
+    "model": "",
+    "extraArgs": []
+  },
+  "maxGateRepairs": 2,
+  "maxReviewRepairs": 1,
+  "idleTimeoutMs": 600000,
+  "maxWallClockMs": 2700000
+}

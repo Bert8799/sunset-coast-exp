@@ -11,3 +11,10 @@ dist/
 
 # CodeGraph Generated files
 .codegraph/
+
+# Temporary files
+backups/
+
+# Workflow runner config & runtime state
+workflow.config.json
+.workflow/
