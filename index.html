@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sunset Coast</title>
+    <title>Sunset Coast — 迈阿密落日海岸</title>
     <style>
       html,
       body,
@@ -13,23 +13,180 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #4a4e69;
+        background: #231f33;
         color: #fff4e6;
-        font-family: system-ui, -apple-system, sans-serif;
+        font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+        user-select: none;
       }
-      .placeholder {
+      canvas {
+        display: block;
+      }
+      #loading-overlay {
+        position: fixed;
+        inset: 0;
         display: grid;
         place-items: center;
-        height: 100%;
+        background: linear-gradient(180deg, #415274 0%, #c97b74 55%, #ffb48a 100%);
+        z-index: 30;
+        transition: opacity 0.45s ease;
+      }
+      #loading-overlay.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .loading-card {
+        padding: 24px 34px;
+        border-radius: 16px;
+        background: rgba(20, 18, 32, 0.72);
+        backdrop-filter: blur(10px);
+        border: 1px solid rgba(255, 209, 102, 0.35);
         text-align: center;
       }
-      a {
+      .loading-card h1 {
+        margin: 0 0 8px;
+        font-size: 24px;
+        letter-spacing: 0.08em;
         color: #ffd166;
+      }
+      .loading-card p {
+        margin: 0;
+        font-size: 14px;
+        color: #f6ede4;
+      }
+
+      /* Sunset Coast HUD */
+      #sunset-hud {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 15;
+      }
+      .hud-top-right {
+        position: absolute;
+        top: 18px;
+        right: 20px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 6px;
+      }
+      .hud-stats-row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 8px 16px;
+        border-radius: 12px;
+        background: rgba(18, 18, 30, 0.68);
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+      }
+      .hud-stars {
+        font-size: 17px;
+        letter-spacing: 2px;
+        color: rgba(255, 255, 255, 0.55);
+      }
+      .hud-cash {
+        font-size: 18px;
+        font-weight: 700;
+        color: #6ee7b7;
+        font-variant-numeric: tabular-nums;
+      }
+      .hud-zone-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(18, 18, 30, 0.62);
+        border: 1px solid rgba(255, 209, 102, 0.25);
+        font-size: 12px;
+      }
+      .hud-zone {
+        color: #ffe6c7;
+        font-weight: 600;
+      }
+      .hud-mode {
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(255, 180, 138, 0.22);
+        color: #ffd166;
+        font-weight: 600;
+      }
+      .hud-mode.twilight {
+        background: rgba(56, 242, 230, 0.18);
+        color: #38f2e6;
+      }
+
+      .hud-minimap-wrap {
+        position: absolute;
+        left: 18px;
+        bottom: 18px;
+        width: 152px;
+        height: 152px;
+        border-radius: 50%;
+        border: 3px solid rgba(255, 209, 102, 0.7);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        background: #1b1e2b;
+        overflow: hidden;
+      }
+      .hud-minimap-label {
+        position: absolute;
+        top: 5px;
+        left: 50%;
+        transform: translateX(-50%);
+        font-size: 10px;
+        font-weight: 700;
+        color: #ffd166;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+      }
+
+      .hud-bottom-center {
+        position: absolute;
+        left: 50%;
+        bottom: 20px;
+        transform: translateX(-50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+      }
+      .hud-toast {
+        padding: 8px 18px;
+        border-radius: 999px;
+        background: rgba(255, 46, 99, 0.88);
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 600;
+        box-shadow: 0 6px 20px rgba(255, 46, 99, 0.35);
+        transition: opacity 0.25s ease;
+      }
+      .hud-toast.hidden {
+        opacity: 0;
+      }
+      .hud-prompt {
+        padding: 8px 16px;
+        border-radius: 999px;
+        background: rgba(18, 18, 30, 0.68);
+        backdrop-filter: blur(6px);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        font-size: 12px;
+        color: #f8efe6;
+        white-space: nowrap;
+      }
+      .hud-prompt.highlight {
+        border-color: rgba(56, 242, 230, 0.75);
+        color: #38f2e6;
       }
     </style>
   </head>
   <body>
     <div id="app"></div>
+    <div id="loading-overlay">
+      <div class="loading-card">
+        <h1>SUNSET COAST</h1>
+        <p>正在加载落日海岸城区与光影资源…</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
