@@ -20,27 +20,66 @@ export function buildPistol(): THREE.Group {
   return g;
 }
 
+/** Simple low-poly rifle, barrel along +Z. */
+export function buildRifle(): THREE.Group {
+  const g = new THREE.Group();
+  const dark = new THREE.MeshStandardMaterial({ color: 0x22242a, roughness: 0.5, metalness: 0.6 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.8 });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.5), dark);
+  body.position.set(0, 0.03, 0.14);
+  const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.032, 0.34), dark);
+  barrel.position.set(0, 0.045, 0.52);
+  const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 0.26), wood);
+  handguard.position.set(0, 0.02, 0.36);
+  const magazine = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.09), dark);
+  magazine.position.set(0, -0.09, 0.12);
+  magazine.rotation.x = 0.16;
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.1, 0.26), wood);
+  stock.position.set(0, 0.005, -0.16);
+  const scope = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.14), dark);
+  scope.position.set(0, 0.1, 0.1);
+
+  g.add(body, barrel, handguard, magazine, stock, scope);
+  return g;
+}
+
+export interface WeaponModels {
+  pistol: THREE.Group;
+  rifle: THREE.Group;
+}
+
 /**
- * Parents a pistol to the character's right hand.
+ * Parents pistol + rifle to the character's right hand.
  * Mixamo bone local +Y runs toward the fingers, so rotating -90° about X aims
- * the barrel down the arm.
+ * the barrels down the arm.
  */
-export function attachPistol(model: THREE.Object3D): THREE.Group {
+export function attachWeapons(model: THREE.Object3D): WeaponModels {
   let hand: THREE.Object3D | null = null;
   model.traverse((o) => {
     if (!hand && /RightHand$/.test(o.name)) hand = o;
   });
 
-  const gun = buildPistol();
-  if (hand) {
-    const target = hand as THREE.Object3D;
-    target.add(gun);
+  const pistol = buildPistol();
+  const rifle = buildRifle();
+  const anchor = hand ?? model;
+  for (const [gun, y, z] of [
+    [pistol, 0.055, 0.0],
+    [rifle, 0.075, 0.02],
+  ] as const) {
+    anchor.add(gun);
     gun.rotation.set(-Math.PI / 2, 0, 0);
-    gun.position.set(0, 0.055, 0.0);
-    gun.scale.setScalar(1.15);
-  } else {
-    model.add(gun);
-    gun.position.set(0.3, 1.12, 0.24);
+    gun.position.set(0, y, z);
+    if (!hand) {
+      gun.position.set(0.3, 1.12 + y, 0.24);
+      gun.rotation.set(0, 0, 0);
+    }
   }
-  return gun;
+  rifle.visible = false;
+  return { pistol, rifle };
+}
+
+/** Backwards-compatible single-pistol attach (used for foot cops). */
+export function attachPistol(model: THREE.Object3D): THREE.Group {
+  return attachWeapons(model).pistol;
 }

@@ -117,6 +117,7 @@ check('hud shows cash + stars + speed', /\$0/.test(hudText) && hudText.includes(
 const canvasInfo = await evaluate("JSON.stringify([...document.querySelectorAll('canvas')].map(c => [c.width, c.height]))");
 check('webgl canvas present', JSON.parse(canvasInfo).some(([w, h]) => w > 300 && h > 200), canvasInfo);
 check('loaded', ready && s0.mode === 'walk', s0);
+check('police patrol the streets with no wanted level', s0.cops >= 1 && s0.wanted === 0, { cops: s0.cops, wanted: s0.wanted });
 check('spawn on boulevard', Math.abs(s0.player.x - 74) < 1 && Math.abs(s0.player.z - 14) < 1, s0.player);
 
 // 1. walk
@@ -664,23 +665,39 @@ if (drivingOk) {
   check('car body does not sink into walls', clearance !== null && clearance < 0.25, { clearance });
 }
 
-// 8m. 1/2 switch between fists and the pistol
+// 8m. weapon slots: 1 rifle, 2 pistol, 3 fists
 await evaluate('window.__game.teleport(74, 14, 0)');
 await tick(0.3);
-await key('Digit1', true);
-await tick(0.06);
-await key('Digit1', false);
-await tick(0.12);
-const fistState = await state();
+const slotStates = {};
+for (const [keyCode, expected] of [
+  ['Digit1', 'rifle'],
+  ['Digit2', 'pistol'],
+  ['Digit3', 'fists'],
+]) {
+  await key(keyCode, true);
+  await tick(0.06);
+  await key(keyCode, false);
+  await tick(0.12);
+  slotStates[expected] = await state();
+}
+check(
+  'weapon slots 1 rifle / 2 pistol / 3 fists',
+  slotStates.rifle.weapon === 'rifle' &&
+    slotStates.pistol.weapon === 'pistol' &&
+    slotStates.fists.weapon === 'fists' &&
+    slotStates.rifle.reserve === 90,
+  {
+    rifle: slotStates.rifle.weapon,
+    pistol: slotStates.pistol.weapon,
+    fists: slotStates.fists.weapon,
+    rifleReserve: slotStates.rifle.reserve,
+    rifleAmmo: slotStates.rifle.ammo,
+  },
+);
 await key('Digit2', true);
 await tick(0.06);
 await key('Digit2', false);
-await tick(0.12);
-const pistolState = await state();
-check('1/2 switch fists and pistol', fistState.weapon === 'fists' && pistolState.weapon === 'pistol', {
-  fists: fistState.weapon,
-  pistol: pistolState.weapon,
-});
+await tick(0.1);
 
 // 8n. a punch damages a nearby pedestrian
 const punchInfo = await evaluate(`(() => {

@@ -33,7 +33,7 @@ export class TrafficCar {
 
   constructor(
     public readonly vehicle: Vehicle,
-    private readonly loop: THREE.Vector2[],
+    private loop: THREE.Vector2[],
   ) {}
 
   update(
@@ -101,6 +101,7 @@ export class Pedestrian {
   dead = false;
   deadTimer = 0;
   hitFlash = 0;
+  patrolling = false;
   private targetIndex = 0;
   private mixer: THREE.AnimationMixer;
   private readonly actions = new Map<string, THREE.AnimationAction>();
@@ -110,7 +111,7 @@ export class Pedestrian {
 
   constructor(
     model: THREE.Object3D,
-    private readonly loop: THREE.Vector2[],
+    private loop: THREE.Vector2[],
     startIndex: number,
     role: PedRole = 'civilian',
   ) {
@@ -211,7 +212,27 @@ export class Pedestrian {
     this.finishFrame(dt, ctx);
   }
 
+  /** Go back to walking the beat (sirens off, no chasing). */
+  startPatrol(loop: THREE.Vector2[]): void {
+    this.patrolling = true;
+    this.loop = loop;
+    this.targetIndex = 0;
+    this.fleeing = 0;
+  }
+
   private updateCop(dt: number, ctx: PedContext): void {
+    if (this.patrolling) {
+      const target = this.loop[this.targetIndex];
+      if (target) {
+        this.speed = 1.55;
+        const dist = Math.hypot(target.x - this.pos.x, target.y - this.pos.z);
+        if (dist < 1.4) this.targetIndex = (this.targetIndex + 1) % this.loop.length;
+        this.move(dt, target.x, target.y);
+        this.play('Walk');
+      }
+      this.finishFrame(dt, ctx);
+      return;
+    }
     const player = ctx.player;
     if (!player) return;
     const dx = player.x - this.pos.x;

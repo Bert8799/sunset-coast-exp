@@ -19,7 +19,7 @@ import { Missions } from './missions.ts';
 import { Player } from './player.ts';
 import { PoliceUnit } from './police.ts';
 import { ServicePoints } from './shops.ts';
-import { attachPistol } from './weapon-model.ts';
+import { attachPistol, attachWeapons } from './weapon-model.ts';
 import { Vehicle, loadCarModel, makeVehicle, preloadCars } from './vehicles.ts';
 import { World } from './world.ts';
 
@@ -87,11 +87,11 @@ export class Game {
   private playerClips: THREE.AnimationClip[] = [];
   private policeModel: THREE.Object3D | null = null;
   health = 100;
-  ammo = 12;
-  reserve = 48;
+  /** Rounds in the magazine / reserve, per firearm. */
+  private mags: Record<'pistol' | 'rifle', number> = { pistol: 12, rifle: 30 };
+  private reserves: Record<'pistol' | 'rifle', number> = { pistol: 48, rifle: 90 };
   kills = 0;
   private readonly maxHealth = 100;
-  private readonly magSize = 12;
   private fireCooldown = 0;
   private lastDamageAt = -99;
   private wastedSequence = 0;
@@ -139,6 +139,9 @@ export class Game {
     this.pickups = new PickupManager(this.scene);
 
     await this.loadActors();
+
+    this.spawnFootCop(true);
+    this.spawnFootCop(true);
 
     this.missions = new Missions(
       this.scene,
@@ -210,9 +213,9 @@ export class Game {
         o.receiveShadow = true;
       }
     });
-    const playerGun = attachPistol(playerRoot);
+    const playerGuns = attachWeapons(playerRoot);
     this.player = new Player(playerRoot);
-    this.player.setGun(playerGun);
+    this.player.setGuns(playerGuns);
     this.scene.add(this.player.root);
     this.policeModel = await loadCarModel('police');
 
@@ -239,6 +242,20 @@ export class Game {
       car.routeIndex = 1 % loop.length;
       this.traffic.push(car);
       this.vehicles.push(v);
+    }
+
+    // A police cruiser on patrol even when nobody is wanted.
+    const patrolLoop = this.world.trafficLoops[1] ?? this.world.trafficLoops[0];
+    if (patrolLoop) {
+      const patrol = makeVehicle('police', this.scene, this.skids, this.smoke, await loadCarModel('police'));
+      const start = patrolLoop[0] ?? new THREE.Vector2();
+      patrol.placeAt(start.x, start.y, 0);
+      patrol.driver = 'ai';
+      patrol.sirenOn = false;
+      const car = new TrafficCar(patrol, patrolLoop);
+      car.routeIndex = 1 % patrolLoop.length;
+      this.traffic.push(car);
+      this.vehicles.push(patrol);
     }
 
     // Pedestrians around the block sidewalks.
@@ -326,7 +343,7 @@ export class Game {
 
   private update(dt: number): void {
     const down = new Set<string>();
-    for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyR', 'Space', 'ShiftLeft', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Digit1', 'Digit2']) {
+    for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyR', 'Space', 'ShiftLeft', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Digit1', 'Digit2', 'Digit3']) {
       if (this.input.isDown(code)) down.add(code);
     }
     const pressed = (code: string): boolean => down.has(code) && !this.lastDown.has(code);
@@ -349,8 +366,9 @@ export class Game {
     }
     if (!lockInput && pressed('KeyE')) this.tryPurchase();
     if (!lockInput && pressed('Space') && this.mode === 'walk') this.player.jump();
-    if (!lockInput && pressed('Digit1')) this.selectWeapon('fists');
+    if (!lockInput && pressed('Digit1')) this.selectWeapon('rifle');
     if (!lockInput && pressed('Digit2')) this.selectWeapon('pistol');
+    if (!lockInput && pressed('Digit3')) this.selectWeapon('fists');
     if (!lockInput && this.mode === 'walk' && this.input.firing) {
       if (this.player.weapon.current === 'fists') this.punch();
       else this.tryShoot();
@@ -474,7 +492,7 @@ export class Game {
     this.hud.setSpeed((this.playerCar?.speed ?? this.player.speed) * 3.6, this.mode === 'drive');
     this.hud.setHealth(this.health, this.maxHealth);
     this.hud.setWeapon(this.player.weapon.current);
-    this.hud.setAmmo(this.ammo, this.reserve);
+    this.hud.setAmmo(this.currentMag(), this.currentReserve());
     this.hud.setCrosshair(this.mode === 'walk');
 
     const service = this.mode === 'walk' ? this.services.nearest(this.player.pos.x, this.player.pos.z) : null;
@@ -698,14 +716,29 @@ export class Game {
 
     const livingCops = this.peds.filter((p) => p.role === 'cop' && !p.dead).length;
     this.copSpawnTimer -= dt;
+    if (this.wanted > 0) {
+      for (const ped of this.peds) {
+        if (ped.role === 'cop' && !ped.dead && ped.patrolling) ped.patrolling = false;
+      }
+    }
     if (this.wanted > 0 && livingCops < Math.min(2, this.wanted) && this.copSpawnTimer <= 0) {
       this.copSpawnTimer = 5;
       this.spawnFootCop();
     }
     if (this.wanted === 0) {
+      let patrols = 0;
       for (let i = this.peds.length - 1; i >= 0; i--) {
         const ped = this.peds[i];
-        if (ped && ped.role === 'cop' && !ped.dead) {
+        if (!ped || ped.role !== 'cop' || ped.dead) continue;
+        if (ped.patrolling) {
+          patrols++;
+          continue;
+        }
+        if (patrols < 2) {
+          const route = this.world.pedLoops[Math.floor(Math.random() * this.world.pedLoops.length)];
+          if (route) ped.startPatrol(route.points);
+          patrols++;
+        } else {
           ped.root.removeFromParent();
           this.peds.splice(i, 1);
         }
@@ -713,16 +746,27 @@ export class Game {
     }
   }
 
-  private spawnFootCop(): void {
+  private spawnFootCop(patrol = false): void {
     if (!this.playerModel) return;
     const target = this.mode === 'drive' && this.playerCar ? this.playerCar.pos : this.player.pos;
     let best: { x: number; z: number } | null = null;
     let bestD = Infinity;
-    for (const n of this.world.nodes) {
-      const d = Math.hypot(n.x - target.x, n.z - target.z);
-      if (d > 24 && d < 48 && d < bestD) {
-        bestD = d;
-        best = n;
+    if (patrol) {
+      // Somewhere on the boulevard beat.
+      const candidates = [
+        { x: 70, z: 26 },
+        { x: 70, z: -6 },
+        { x: -18, z: 20 },
+        { x: 36, z: 40 },
+      ];
+      best = candidates[Math.floor(Math.random() * candidates.length)] ?? candidates[0] ?? null;
+    } else {
+      for (const n of this.world.nodes) {
+        const d = Math.hypot(n.x - target.x, n.z - target.z);
+        if (d > 24 && d < 48 && d < bestD) {
+          bestD = d;
+          best = n;
+        }
       }
     }
     if (!best) return;
@@ -743,13 +787,18 @@ export class Game {
       }
     });
     attachPistol(model);
-    const loop = [new THREE.Vector2(best.x, best.z), new THREE.Vector2(best.x, best.z)];
+    const route = this.world.pedLoops[Math.floor(Math.random() * this.world.pedLoops.length)];
+    const loop = route
+      ? route.points
+      : [new THREE.Vector2(best.x, best.z), new THREE.Vector2(best.x, best.z)];
     const ped = new Pedestrian(model, loop, 0, 'cop');
     ped.pos.set(best.x, 0, best.z);
     ped.root.position.set(best.x, 0, best.z);
+    ped.root.position.y = 0;
+    if (patrol) ped.startPatrol(loop);
     this.scene.add(ped.root);
     this.peds.push(ped);
-    this.hud.subtitle('巡警正在步行包抄', 1.6);
+    if (!patrol) this.hud.subtitle('巡警正在步行包抄', 1.6);
   }
 
   private copShoot(fromX: number, fromZ: number): void {
@@ -769,11 +818,30 @@ export class Game {
     if (Math.random() < hitChance) this.damagePlayer(9 + Math.random() * 4);
   }
 
-  private selectWeapon(weapon: 'fists' | 'pistol'): void {
+  private selectWeapon(weapon: 'fists' | 'pistol' | 'rifle'): void {
     this.player.setWeapon(weapon);
     this.hud.setWeapon(weapon);
-    this.hud.setAmmo(this.ammo, this.reserve);
-    this.audio.blip(weapon === 'fists' ? 300 : 520, 0.06);
+    this.hud.setAmmo(this.currentMag(), this.currentReserve());
+    this.audio.blip(weapon === 'fists' ? 300 : weapon === 'rifle' ? 420 : 520, 0.06);
+  }
+
+  private get activeGun(): 'pistol' | 'rifle' | null {
+    const w = this.player.weapon.current;
+    return w === 'fists' ? null : w;
+  }
+
+  private currentMag(): number {
+    const g = this.activeGun;
+    return g ? this.mags[g] : 0;
+  }
+
+  private currentReserve(): number {
+    const g = this.activeGun;
+    return g ? this.reserves[g] : 0;
+  }
+
+  private magSizeOf(gun: 'pistol' | 'rifle'): number {
+    return gun === 'rifle' ? 30 : 12;
   }
 
   /** Melee: short reach, no ammo, still knocks people out and drops loot. */
@@ -815,24 +883,33 @@ export class Game {
   }
 
   private tryShoot(): void {
+    const gun = this.activeGun;
+    if (!gun) return;
     if (this.fireCooldown > 0) return;
-    if (this.ammo <= 0) {
+    if (this.mags[gun] <= 0) {
       this.reload();
       return;
     }
-    this.fireCooldown = 0.2;
-    this.ammo -= 1;
-    this.hud.setAmmo(this.ammo, this.reserve);
+    const rifle = gun === 'rifle';
+    this.fireCooldown = rifle ? 0.1 : 0.2;
+    this.mags[gun] -= 1;
+    this.hud.setAmmo(this.currentMag(), this.currentReserve());
     this.audio.shot();
 
     const cam = this.cam.camera;
     const origin = cam.position.clone();
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion).normalize();
-    this.fireRay(origin, dir);
+    if (rifle) {
+      // Slight spread for the automatic weapon.
+      dir.x += (Math.random() - 0.5) * 0.012;
+      dir.y += (Math.random() - 0.5) * 0.012;
+      dir.normalize();
+    }
+    this.fireRay(origin, dir, rifle ? 26 : 38);
   }
 
   /** Hitscan along a ray: humans, cars, then static geometry. */
-  private fireRay(origin: THREE.Vector3, dir: THREE.Vector3): void {
+  private fireRay(origin: THREE.Vector3, dir: THREE.Vector3, damage = 38): void {
     let bestT = 70;
     let hitPed: Pedestrian | null = null;
     for (const ped of this.peds) {
@@ -862,7 +939,7 @@ export class Game {
     this.cam.kick(0.05);
 
     if (hitPed) {
-      const died = hitPed.hurt(38, this.player.pos.x, this.player.pos.z);
+      const died = hitPed.hurt(damage, this.player.pos.x, this.player.pos.z);
       if (died) {
         this.kills++;
         this.dropLoot(hitPed);
@@ -887,11 +964,14 @@ export class Game {
 
   private reload(): void {
     if (this.mode !== 'walk') return;
-    if (this.ammo >= this.magSize || this.reserve <= 0) return;
-    const take = Math.min(this.magSize - this.ammo, this.reserve);
-    this.ammo += take;
-    this.reserve -= take;
-    this.hud.setAmmo(this.ammo, this.reserve);
+    const gun = this.activeGun;
+    if (!gun) return;
+    const size = this.magSizeOf(gun);
+    if (this.mags[gun] >= size || this.reserves[gun] <= 0) return;
+    const take = Math.min(size - this.mags[gun], this.reserves[gun]);
+    this.mags[gun] += take;
+    this.reserves[gun] -= take;
+    this.hud.setAmmo(this.currentMag(), this.currentReserve());
     this.audio.blip(620, 0.08);
   }
 
@@ -919,10 +999,10 @@ export class Game {
     this.wastedSequence = 2.6;
     this.combo = 0;
     this.health = this.maxHealth;
-    this.ammo = this.magSize;
-    this.reserve = 48;
+    this.mags = { pistol: 12, rifle: 30 };
+    this.reserves = { pistol: 48, rifle: 90 };
     this.hud.setHealth(this.health, this.maxHealth);
-    this.hud.setAmmo(this.ammo, this.reserve);
+    this.hud.setAmmo(this.currentMag(), this.currentReserve());
     this.missions.cancel();
     this.mode = 'walk';
     this.player.setVisible(true);
@@ -964,8 +1044,9 @@ export class Game {
         this.hud.setHealth(this.health, this.maxHealth);
         this.hud.toast('+' + item.amount + ' 生命', 'good');
       } else {
-        this.reserve += item.amount;
-        this.hud.setAmmo(this.ammo, this.reserve);
+        const gun = this.activeGun ?? 'pistol';
+        this.reserves[gun] += item.amount;
+        this.hud.setAmmo(this.currentMag(), this.currentReserve());
         this.hud.toast('+' + item.amount + ' 发子弹', 'good');
       }
       this.audio.blip(880, 0.09);
@@ -1411,8 +1492,8 @@ export class Game {
         elapsed: this.elapsed,
         stars: this.wanted,
         health: Math.round(this.health),
-        ammo: this.ammo,
-        reserve: this.reserve,
+        ammo: this.currentMag(),
+        reserve: this.currentReserve(),
         kills: this.kills,
         cops: this.peds.filter((p) => p.role === 'cop' && !p.dead).length,
         pickups: this.pickups.items.length,
@@ -1537,13 +1618,13 @@ export class Game {
       }),
       jump: () => this.player.jump(),
       fire: () => this.tryShoot(),
-      weapon: (w: 'fists' | 'pistol') => this.selectWeapon(w),
+      weapon: (w: 'fists' | 'pistol' | 'rifle') => this.selectWeapon(w),
       punch: () => this.punch(),
       gunInfo: () => this.player.gunInfo(),
       fireAt: (x: number, y: number, z: number) => {
         const o = new THREE.Vector3(this.player.pos.x, this.player.pos.y + 1.3, this.player.pos.z);
         const d = new THREE.Vector3(x - o.x, y - o.y, z - o.z).normalize();
-        this.fireRay(o, d);
+        this.fireRay(o, d, 38);
       },
       reloadNow: () => this.reload(),
       hurtPlayer: (n: number) => this.damagePlayer(n),

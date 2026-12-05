@@ -104,10 +104,22 @@ export class Vehicle {
     });
     this.body.add(model);
 
+    // Wheels are reparented under pivots aligned with the chassis. Some GLBs
+    // (the sport car) bake a rotation into the wheel node, which made the old
+    // "rotate the node's local X" spin look wrong and the steering axis skew.
     const grab = (name: string): THREE.Object3D | null => {
       const node = model.getObjectByName(name) ?? null;
-      if (node) node.rotation.order = 'YXZ';
-      return node;
+      if (!node) return null;
+      const parent = node.parent;
+      const pivot = new THREE.Group();
+      pivot.rotation.order = 'YXZ';
+      pivot.position.copy(node.position);
+      if (parent) {
+        parent.add(pivot);
+        pivot.add(node);
+      }
+      node.position.set(0, 0, 0);
+      return pivot;
     };
     for (const name of ['wheel_fl', 'wheel_fr']) {
       const n = grab(name);

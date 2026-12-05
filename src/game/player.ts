@@ -14,8 +14,8 @@ export class Player {
   private grounded = true;
   private groundY = 0;
 
-  readonly weapon: { current: 'fists' | 'pistol' } = { current: 'pistol' };
-  private gun: THREE.Object3D | null = null;
+  readonly weapon: { current: 'fists' | 'pistol' | 'rifle' } = { current: 'pistol' };
+  private guns: { pistol: THREE.Object3D; rifle: THREE.Object3D } | null = null;
   private punchTime = 0;
   private squash = 0;
   private bones: {
@@ -62,29 +62,33 @@ export class Player {
     };
   }
 
-  /** Attach the visible pistol (built by attachPistol). */
-  setGun(gun: THREE.Object3D): void {
-    this.gun = gun;
+  /** Attach the visible weapons (built by attachWeapons). */
+  setGuns(guns: { pistol: THREE.Object3D; rifle: THREE.Object3D }): void {
+    this.guns = guns;
     this.applyWeapon();
   }
 
-  /** Debug: where the pistol ended up. */
+  /** Debug: where the weapons ended up. */
   gunInfo(): { attached: boolean; visible: boolean; parent: string } {
+    const active = this.weapon.current === 'rifle' ? this.guns?.rifle : this.guns?.pistol;
     return {
-      attached: !!this.gun,
-      visible: !!this.gun?.visible,
-      parent: this.gun?.parent?.name ?? 'none',
+      attached: !!this.guns,
+      visible: !!active?.visible,
+      parent: active?.parent?.name ?? 'none',
     };
   }
 
-  setWeapon(weapon: 'fists' | 'pistol'): void {
+  setWeapon(weapon: 'fists' | 'pistol' | 'rifle'): void {
     if (this.weapon.current === weapon) return;
     this.weapon.current = weapon;
     this.applyWeapon();
   }
 
   private applyWeapon(): void {
-    if (this.gun) this.gun.visible = this.weapon.current === 'pistol' && this.visible;
+    if (!this.guns) return;
+    const active = this.weapon.current;
+    this.guns.pistol.visible = this.visible && active === 'pistol';
+    this.guns.rifle.visible = this.visible && active === 'rifle';
   }
 
   /** Trigger the punch swing pose. */

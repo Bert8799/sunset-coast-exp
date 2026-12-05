@@ -22,6 +22,18 @@ const STYLES = `
   font-weight: 700; letter-spacing: 1px; display: none; }
 #hud-timer .label { color: #ffe066; }
 #hud-timer.low { color: #ff6b6b; animation: starPulse 0.6s infinite alternate; }
+#hud-weapons { position: absolute; right: 18px; bottom: 58px; display: flex; gap: 8px; }
+#hud-weapons .slot { width: 62px; height: 38px; border-radius: 10px;
+  background: rgba(16, 20, 28, 0.68); border: 1.5px solid rgba(255, 240, 218, 0.16);
+  display: flex; align-items: center; justify-content: center; position: relative;
+  color: rgba(255, 246, 234, 0.5); transition: all .12s ease; }
+#hud-weapons .slot svg { width: 42px; height: 20px; }
+#hud-weapons .slot b { position: absolute; right: 5px; bottom: 2px; font-size: 10px; font-weight: 700; opacity: .6; }
+#hud-weapons .slot.active { border-color: #ffd166; color: #fff6ea;
+  background: rgba(60, 48, 20, 0.85); box-shadow: 0 0 14px rgba(255, 209, 102, 0.35); }
+#hud-weapons .slot.active b { opacity: 1; color: #ffd166; }
+#hud-ammo { position: absolute; right: 20px; bottom: 34px; font-size: 13px; letter-spacing: .5px;
+  color: #ffe9cf; opacity: .85; text-align: right; }
 #hud-escape { position: absolute; top: 58px; left: 50%; transform: translateX(-50%);
   font-size: 13px; letter-spacing: 1px; color: #ffd166; opacity: 0; transition: opacity .2s ease; }
 #hud-escape.show { opacity: .92; }
@@ -107,12 +119,13 @@ export class Hud {
   private readonly healthBar: HTMLDivElement;
   private readonly healthFill: HTMLElement;
   private readonly ammoEl: HTMLDivElement;
+  private readonly weaponSlots: HTMLDivElement[];
   private readonly crossEl: HTMLDivElement;
   private readonly wastedEl: HTMLDivElement;
   private readonly escapeEl: HTMLDivElement;
   private health = -1;
   private ammoLabel = '';
-  private weapon: 'fists' | 'pistol' = 'pistol';
+  private weapon: 'fists' | 'pistol' | 'rifle' = 'pistol';
   private crossVisible = true;
   private readonly cashPanel: HTMLDivElement;
   private readonly canvas: HTMLCanvasElement;
@@ -139,7 +152,13 @@ export class Hud {
       <div id="hud-prompt"></div>
       <div id="hud-toast"></div>
       <div id="hud-sub"></div>
-      <div id="hud-vitals"><div class="bar"><i></i></div><div class="ammo">弹药 12 / 48</div></div>
+      <div id="hud-vitals"><div class="bar"><i></i></div></div>
+      <div id="hud-weapons">
+        <div class="slot" data-weapon="rifle"><svg viewBox="0 0 64 24" fill="currentColor"><path d="M1 14h9l3-4h7l2 4h9v3h-9l-2 4h-6l-1-4H8v3H1z"/><rect x="30" y="10" width="10" height="3"/></svg><b>1</b></div>
+        <div class="slot active" data-weapon="pistol"><svg viewBox="0 0 64 24" fill="currentColor"><path d="M14 8h22v5h-6l-2 7h-6l2-7H14z"/><rect x="34" y="10" width="8" height="3"/></svg><b>2</b></div>
+        <div class="slot" data-weapon="fists"><svg viewBox="0 0 64 24" fill="currentColor"><path d="M18 9h22a5 5 0 0 1 5 5v2a7 7 0 0 1-7 7H22a7 7 0 0 1-7-7v-3a4 4 0 0 1 3-4z"/><rect x="22" y="11" width="2" height="10" fill="#1a1d24" opacity=".55"/><rect x="28" y="11" width="2" height="10" fill="#1a1d24" opacity=".55"/><rect x="34" y="11" width="2" height="10" fill="#1a1d24" opacity=".55"/></svg><b>3</b></div>
+      </div>
+      <div id="hud-ammo"></div>
       <div id="hud-cross"></div>
       <div id="hud-busted"><span>BUSTED</span><em>罚款 $150 · 已送回海滨大道</em></div>
       <div id="hud-wasted"><span>WASTED</span><em>医疗费 20% · 已送回海滨大道</em></div>
@@ -159,7 +178,8 @@ export class Hud {
     this.hintEl = root.querySelector('#hud-hint') as HTMLDivElement;
     this.healthBar = root.querySelector('#hud-vitals .bar') as HTMLDivElement;
     this.healthFill = root.querySelector('#hud-vitals .bar i') as HTMLElement;
-    this.ammoEl = root.querySelector('#hud-vitals .ammo') as HTMLDivElement;
+    this.ammoEl = root.querySelector('#hud-ammo') as HTMLDivElement;
+    this.weaponSlots = Array.from(root.querySelectorAll('#hud-weapons .slot')) as HTMLDivElement[];
     this.crossEl = root.querySelector('#hud-cross') as HTMLDivElement;
     this.wastedEl = root.querySelector('#hud-wasted') as HTMLDivElement;
     this.escapeEl = root.querySelector('#hud-escape') as HTMLDivElement;
@@ -219,17 +239,18 @@ export class Hud {
     this.healthBar.classList.toggle('low', pct <= 32);
   }
 
-  setWeapon(weapon: 'fists' | 'pistol'): void {
+  setWeapon(weapon: 'fists' | 'pistol' | 'rifle'): void {
     if (weapon === this.weapon) return;
     this.weapon = weapon;
     this.ammoLabel = '';
+    for (const slot of this.weaponSlots) {
+      slot.classList.toggle('active', slot.dataset.weapon === weapon);
+    }
   }
 
   setAmmo(magazine: number, reserve: number): void {
     const label =
-      this.weapon === 'fists'
-        ? '拳头 · 左键出拳'
-        : `手枪 ${magazine} / ${reserve}`;
+      this.weapon === 'fists' ? '近战' : `${magazine} / ${reserve}`;
     if (label === this.ammoLabel) return;
     this.ammoLabel = label;
     this.ammoEl.textContent = label;
