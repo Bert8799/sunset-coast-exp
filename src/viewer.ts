@@ -59,14 +59,19 @@ function createSkyDome(): THREE.Mesh {
       uniform vec3 sunColor;
       varying vec3 vWorldDir;
 
+      vec3 safeNormalize(vec3 v, vec3 fallback) {
+        float lenSq = dot(v, v);
+        return lenSq > 1e-8 ? v * inversesqrt(lenSq) : fallback;
+      }
+
       void main() {
-        vec3 d = normalize(vWorldDir);
+        vec3 d = safeNormalize(vWorldDir, vec3(0.0, 1.0, 0.0));
         float h = clamp(d.y, 0.0, 1.0);
         vec3 sky = mix(horizonColor, midColor, smoothstep(0.0, 0.28, h));
         sky = mix(sky, topColor, smoothstep(0.24, 0.85, h));
 
-        float sunDot = max(dot(d, normalize(sunDir)), 0.0);
-        float halo = pow(sunDot, 10.0) * 0.45;
+        float sunDot = max(dot(d, safeNormalize(sunDir, vec3(0.0, 1.0, 0.0))), 0.0);
+        float halo = pow(max(sunDot, 1e-4), 10.0) * 0.45;
         float core = smoothstep(0.9965, 0.9985, sunDot);
         sky += sunColor * halo;
         sky = mix(sky, sunColor * 1.9, core);

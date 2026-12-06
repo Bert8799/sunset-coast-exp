@@ -419,18 +419,44 @@ export class RoadGraph {
     return choices;
   }
 
-  public findNearestNavNode(x: number, z: number): { id: string; x: number; z: number } | null {
-    let best: NavNode | null = null;
-    let bestDistSq = Infinity;
+  private findPreferredNavNode(
+    x: number,
+    z: number,
+    hasLineOfSight?: (ax: number, az: number, bx: number, bz: number) => boolean,
+  ): NavNode | null {
+    if (!hasLineOfSight) {
+      let best: NavNode | null = null;
+      let bestDistSq = Infinity;
+      for (const n of this.navNodes.values()) {
+        const dx = n.x - x;
+        const dz = n.z - z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = n;
+        }
+      }
+      return best;
+    }
+
+    const candidates: { node: NavNode; distSq: number }[] = [];
     for (const n of this.navNodes.values()) {
       const dx = n.x - x;
       const dz = n.z - z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        best = n;
+      candidates.push({ node: n, distSq: dx * dx + dz * dz });
+    }
+    candidates.sort((a, b) => a.distSq - b.distSq);
+
+    for (const c of candidates) {
+      if (hasLineOfSight(x, z, c.node.x, c.node.z)) {
+        return c.node;
       }
     }
+    return candidates[0]?.node ?? null;
+  }
+
+  public findNearestNavNode(x: number, z: number): { id: string; x: number; z: number } | null {
+    const best = this.findPreferredNavNode(x, z);
     return best ? { id: best.id, x: best.x, z: best.z } : null;
   }
 
@@ -443,10 +469,24 @@ export class RoadGraph {
     fromZ: number,
     toX: number,
     toZ: number,
+    hasLineOfSight?: (ax: number, az: number, bx: number, bz: number) => boolean,
   ): Waypoint {
-    const start = this.findNearestNavNode(fromX, fromZ);
-    const goal = this.findNearestNavNode(toX, toZ);
-    if (!start || !goal || start.id === goal.id) {
+    const start = this.findPreferredNavNode(fromX, fromZ, hasLineOfSight);
+    const goal = this.findPreferredNavNode(toX, toZ, hasLineOfSight);
+    if (!start || !goal) {
+      return { x: toX, z: toZ };
+    }
+
+    const startDist = Math.hypot(start.x - fromX, start.z - fromZ);
+    if (start.id === goal.id) {
+      if (
+        startDist > 5.5 &&
+        hasLineOfSight &&
+        !hasLineOfSight(fromX, fromZ, toX, toZ) &&
+        hasLineOfSight(fromX, fromZ, start.x, start.z)
+      ) {
+        return { x: start.x, z: start.z };
+      }
       return { x: toX, z: toZ };
     }
 
@@ -496,8 +536,25 @@ export class RoadGraph {
     path.reverse();
 
     if (path.length >= 2) {
-      const startDist = Math.hypot(start.x - fromX, start.z - fromZ);
-      const targetId = startDist > 12 ? path[0]! : path[1]!;
+      const nextNode = this.navNodes.get(path[1]!);
+      let targetId: string;
+      if (startDist > 12) {
+        // Prefer visible start node when far from graph; skip straight to path[1] only if directly visible
+        targetId =
+          hasLineOfSight && nextNode && hasLineOfSight(fromX, fromZ, nextNode.x, nextNode.z)
+            ? path[1]!
+            : path[0]!;
+      } else if (
+        startDist > 5.5 &&
+        hasLineOfSight &&
+        nextNode &&
+        !hasLineOfSight(fromX, fromZ, nextNode.x, nextNode.z) &&
+        hasLineOfSight(fromX, fromZ, start.x, start.z)
+      ) {
+        targetId = path[0]!;
+      } else {
+        targetId = path[1]!;
+      }
       const targetNode = this.navNodes.get(targetId);
       if (targetNode) {
         return { x: targetNode.x, z: targetNode.z };
@@ -524,11 +581,12 @@ export class RoadGraph {
     const dirX = speed > 1.5 ? playerVx / speed : 0;
     const dirZ = speed > 1.5 ? playerVz / speed : -1;
 
+    const fallbackZ = Math.max(-190, Math.min(190, playerZ > 0 ? playerZ - 65 : playerZ + 65));
     let bestScore = -Infinity;
     let best: { x: number; z: number; yaw: number } = {
-      x: getOceanDriveCenterX(playerZ - 65),
-      z: playerZ - 65,
-      yaw: 0,
+      x: getOceanDriveCenterX(fallbackZ),
+      z: fallbackZ,
+      yaw: playerZ > 0 ? 0 : Math.PI,
     };
 
     for (const lane of this.laneList) {

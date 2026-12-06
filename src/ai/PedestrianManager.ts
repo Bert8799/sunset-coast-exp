@@ -515,10 +515,15 @@ export class PedestrianManager {
       a.root.position.set(a.x, a.y - this.minYOffset, a.z);
       a.root.rotation.y = a.yaw;
 
+      const distToPlayerSq = (a.x - playerX) * (a.x - playerX) + (a.z - playerZ) * (a.z - playerZ);
+      a.root.visible = distToPlayerSq < 190 * 190;
+
       if (desiredAnim !== a.currentAnim) {
         this.crossfade(a, desiredAnim);
       }
-      a.mixer.update(clampedDt);
+      if (distToPlayerSq < 115 * 115) {
+        a.mixer.update(clampedDt);
+      }
     }
   }
 

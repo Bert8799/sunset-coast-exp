@@ -9,6 +9,9 @@ interface PoliceUnit {
   entity: VehicleEntity;
   roleIdx: number;
   stuckTimer: number;
+  cumulativeStuckTimer: number;
+  stuckRecoveryCount: number;
+  progressTimer: number;
   reverseTimer: number;
   reverseSteer: number;
   impactRecoveryTimer: number;
@@ -184,6 +187,14 @@ export class PoliceDirector {
         collider,
       );
 
+      if (ctrl === null) {
+        const roleIdx = u.roleIdx;
+        this.host.removeDynamicVehicle(u.entity);
+        this.units.splice(i, 1);
+        this.spawnPursuitUnit(playerPos, playerVel, collider, 42, 82, roleIdx);
+        continue;
+      }
+
       // Give pursuing police a subtle pursuit intercept boost only when closing from medium/long range
       const savedMax = vp.def.tuning.maxSpeed;
       if (dist > 16 && u.impactRecoveryTimer <= 0) {
@@ -200,8 +211,11 @@ export class PoliceDirector {
     playerPos: { x: number; z: number },
     playerVel: { vx: number; vz: number },
     collider: WorldCollider,
+    minDist = 48,
+    maxDist = 92,
+    fixedRoleIdx?: number,
   ): void {
-    const roleIdx = this.unitCounter++;
+    const roleIdx = fixedRoleIdx ?? this.unitCounter++;
     const preferAhead = roleIdx % 2 === 0;
     const allVehicles = this.host.getAllVehicles();
 
@@ -210,35 +224,46 @@ export class PoliceDirector {
       playerPos.z,
       playerVel.vx,
       playerVel.vz,
-      48,
-      92,
+      minDist,
+      maxDist,
       preferAhead,
     );
 
+    let chosenX = candidate.x;
+    let chosenZ = candidate.z;
+    let chosenYaw = candidate.yaw;
+
     // Ensure spawn doesn't overlap another vehicle or static obstacle
-    for (let retry = 0; retry < 5; retry++) {
+    for (let retry = 0; retry < 6; retry++) {
+      const resolved = collider.resolveHorizontalCircle(candidate.x, candidate.z, 1.6);
+      chosenX = resolved.x;
+      chosenZ = resolved.z;
+      chosenYaw = candidate.yaw;
       const overlaps = allVehicles.some(
-        (v) => Math.hypot(v.physics.position.x - candidate.x, v.physics.position.z - candidate.z) < 9.5,
+        (v) => Math.hypot(v.physics.position.x - resolved.x, v.physics.position.z - resolved.z) < 9.5,
       );
-      if (!overlaps) break;
+      if (!resolved.collided && !overlaps) break;
       candidate = this.roadGraph.findPoliceSpawnCandidate(
         playerPos.x,
         playerPos.z,
         playerVel.vx,
         playerVel.vz,
-        45,
-        102,
-        !preferAhead,
+        Math.max(34, minDist - 8),
+        maxDist + 12,
+        retry % 2 === 0 ? !preferAhead : preferAhead,
       );
     }
 
-    const resolved = collider.resolveHorizontalCircle(candidate.x, candidate.z, 1.4);
-    const yawToPlayer = Math.atan2(playerPos.x - resolved.x, playerPos.z - resolved.z);
+    const toPlayerYaw = Math.atan2(playerPos.x - chosenX, playerPos.z - chosenZ);
+    const diffFwd = Math.abs(shortestAngleDiff(chosenYaw, toPlayerYaw));
+    const diffRev = Math.abs(shortestAngleDiff(chosenYaw + Math.PI, toPlayerYaw));
+    const spawnYaw = diffFwd <= diffRev ? chosenYaw : chosenYaw + Math.PI;
+
     const entity = this.host.spawnDynamicVehicle(
       'car_police',
-      resolved.x,
-      resolved.z,
-      yawToPlayer,
+      chosenX,
+      chosenZ,
+      spawnYaw,
       'police',
     );
     entity.visuals.lightsOn = true;
@@ -248,6 +273,9 @@ export class PoliceDirector {
       entity,
       roleIdx,
       stuckTimer: 0,
+      cumulativeStuckTimer: 0,
+      stuckRecoveryCount: 0,
+      progressTimer: 0,
       reverseTimer: 0,
       reverseSteer: 1,
       impactRecoveryTimer: 0,
@@ -298,7 +326,7 @@ export class PoliceDirector {
     dist: number,
     isPlayerOnFoot: boolean,
     collider: WorldCollider,
-  ): VehicleControlInput {
+  ): VehicleControlInput | null {
     const vp = u.entity.physics;
 
     // 0. Post-impact brake & recovery cooldown after hitting the player
@@ -314,32 +342,76 @@ export class PoliceDirector {
       return { throttle: 0, steer: recoverySteer, handbrake: true };
     }
 
-    // 1. Stuck reverse + turn recovery
+    const hasPlayerLOS = this.hasLineOfSight(
+      vp.position.x,
+      vp.position.z,
+      playerPos.x,
+      playerPos.z,
+      collider,
+    );
+    const closeBoxIn = hasPlayerLOS && dist < 8.5 && (pSpeed < 3.5 || isPlayerOnFoot);
+
+    // 1. Stuck reverse + turn recovery & persistent wedge relocation
     if (u.reverseTimer > 0) {
       u.reverseTimer -= dt;
-      return {
-        throttle: -0.92,
-        steer: u.reverseSteer,
-        handbrake: false,
-      };
+      u.cumulativeStuckTimer += dt;
+      if (dist > 26 && (u.cumulativeStuckTimer > 3.5 || u.stuckRecoveryCount >= 2)) {
+        return null;
+      }
+      const rearClear = this.castWhisker(vp.position.x, vp.position.z, vp.yaw + Math.PI, 3.2, collider);
+      if (rearClear < 1.8 && u.reverseTimer < 0.55) {
+        u.reverseTimer = 0;
+      } else {
+        return {
+          throttle: -0.92,
+          steer: u.reverseSteer,
+          handbrake: false,
+        };
+      }
     }
 
-    const closeBoxIn = dist < 8.5 && (pSpeed < 3.5 || isPlayerOnFoot);
-    if (!closeBoxIn && dist > 5.5 && vp.totalSpeed < 1.15) {
-      u.stuckTimer += dt;
-      if (u.stuckTimer > 0.75) {
-        u.stuckTimer = 0;
-        u.reverseTimer = 0.85;
-        const leftStatic = this.castWhisker(vp.position.x, vp.position.z, vp.yaw + 0.5, 8.0, collider);
-        const rightStatic = this.castWhisker(vp.position.x, vp.position.z, vp.yaw - 0.5, 8.0, collider);
-        if (Math.abs(leftStatic - rightStatic) > 1.2) {
-          u.reverseSteer = leftStatic >= rightStatic ? -0.9 : 0.9;
-        } else {
-          const toPlayerYaw = Math.atan2(playerPos.x - vp.position.x, playerPos.z - vp.position.z);
-          const err = shortestAngleDiff(vp.yaw, toPlayerYaw);
-          u.reverseSteer = err >= 0 ? -0.9 : 0.9;
+    if (!closeBoxIn && dist > 5.5) {
+      if (vp.totalSpeed < 1.8) {
+        u.stuckTimer += dt;
+        u.cumulativeStuckTimer += dt;
+        u.progressTimer = 0;
+        if (dist > 26 && (u.cumulativeStuckTimer > 3.5 || u.stuckRecoveryCount >= 2)) {
+          return null;
         }
-        return { throttle: -0.92, steer: u.reverseSteer, handbrake: false };
+        if (u.stuckTimer > 0.75) {
+          u.stuckTimer = 0;
+          u.stuckRecoveryCount += 1;
+          if (dist > 26 && u.stuckRecoveryCount >= 2) {
+            return null;
+          }
+          u.reverseTimer = 0.85;
+          const leftStatic = this.castWhisker(vp.position.x, vp.position.z, vp.yaw + 0.5, 8.5, collider);
+          const rightStatic = this.castWhisker(vp.position.x, vp.position.z, vp.yaw - 0.5, 8.5, collider);
+          const wideLeftStatic = this.castWhisker(vp.position.x, vp.position.z, vp.yaw + 0.9, 8.5, collider);
+          const wideRightStatic = this.castWhisker(vp.position.x, vp.position.z, vp.yaw - 0.9, 8.5, collider);
+          const leftTotal = leftStatic * 0.65 + wideLeftStatic * 0.35;
+          const rightTotal = rightStatic * 0.65 + wideRightStatic * 0.35;
+          if (Math.abs(leftTotal - rightTotal) > 1.0) {
+            u.reverseSteer = leftTotal >= rightTotal ? -0.95 : 0.95;
+          } else {
+            const toPlayerYaw = Math.atan2(playerPos.x - vp.position.x, playerPos.z - vp.position.z);
+            const err = shortestAngleDiff(vp.yaw, toPlayerYaw);
+            u.reverseSteer = err >= 0 ? -0.95 : 0.95;
+          }
+          return { throttle: -0.92, steer: u.reverseSteer, handbrake: false };
+        }
+      } else if (vp.totalSpeed >= 5.5) {
+        u.stuckTimer = Math.max(0, u.stuckTimer - dt * 2.5);
+        u.cumulativeStuckTimer = Math.max(0, u.cumulativeStuckTimer - dt * 0.75);
+        u.progressTimer += dt;
+        if (u.progressTimer > 3.5) {
+          u.stuckRecoveryCount = 0;
+        }
+      } else {
+        u.stuckTimer = Math.max(0, u.stuckTimer - dt * 1.5);
+        if (dist > 26 && u.cumulativeStuckTimer > 3.5) {
+          return null;
+        }
       }
     } else {
       u.stuckTimer = Math.max(0, u.stuckTimer - dt * 2.5);
@@ -397,20 +469,23 @@ export class PoliceDirector {
     // Keep beach targets out of ocean bounce wall
     targetX = Math.min(targetX, 150);
 
-    // 3. Road-graph routing around Art Deco blocks when LOS to target is obstructed
-    const clearLOS = this.hasLineOfSight(vp.position.x, vp.position.z, targetX, targetZ, collider);
-    if (!clearLOS && dist > 16) {
+    // 3. Road-graph routing around Art Deco blocks whenever LOS to player is obstructed
+    if (!hasPlayerLOS) {
       const wp = this.roadGraph.findNextWaypointToward(
         vp.position.x,
         vp.position.z,
         playerPos.x,
         playerPos.z,
+        (ax, az, bx, bz) => this.hasLineOfSight(ax, az, bx, bz, collider),
       );
       targetX = wp.x;
       targetZ = wp.z;
+    } else if (!this.hasLineOfSight(vp.position.x, vp.position.z, targetX, targetZ, collider)) {
+      targetX = playerPos.x;
+      targetZ = playerPos.z;
     }
 
-    // 4. Desired heading + static whisker & dynamic vehicle left/right obstacle avoidance
+    // 4. Desired heading + static whisker (±0.42 & ±0.90 rad) & vehicle obstacle avoidance
     const desiredYaw = Math.atan2(targetX - vp.position.x, targetZ - vp.position.z);
     let yawErr = shortestAngleDiff(vp.yaw, desiredYaw);
 
@@ -419,10 +494,25 @@ export class PoliceDirector {
     const rightX = -Math.cos(vp.yaw);
     const rightZ = Math.sin(vp.yaw);
 
-    const feelerLen = 10.5;
+    const feelerLen = 11.0;
+    const wideFeelerLen = 9.0;
     const staticFwd = this.castWhisker(vp.position.x, vp.position.z, vp.yaw, feelerLen, collider);
-    const staticLeft = this.castWhisker(vp.position.x, vp.position.z, vp.yaw + 0.45, feelerLen, collider);
-    const staticRight = this.castWhisker(vp.position.x, vp.position.z, vp.yaw - 0.45, feelerLen, collider);
+    const staticLeft = this.castWhisker(vp.position.x, vp.position.z, vp.yaw + 0.42, feelerLen, collider);
+    const staticRight = this.castWhisker(vp.position.x, vp.position.z, vp.yaw - 0.42, feelerLen, collider);
+    const staticWideLeft = this.castWhisker(
+      vp.position.x,
+      vp.position.z,
+      vp.yaw + 0.9,
+      wideFeelerLen,
+      collider,
+    );
+    const staticWideRight = this.castWhisker(
+      vp.position.x,
+      vp.position.z,
+      vp.yaw - 0.9,
+      wideFeelerLen,
+      collider,
+    );
 
     let minVehBlockDist = Infinity;
     let blockerLocalRight = 0;
@@ -451,12 +541,15 @@ export class PoliceDirector {
       }
     }
 
-    const leftClear = Math.min(staticLeft, leftVehClear);
-    const rightClear = Math.min(staticRight, rightVehClear);
+    const leftClear = Math.min(staticLeft, staticWideLeft, leftVehClear);
+    const rightClear = Math.min(staticRight, staticWideRight, rightVehClear);
+    const leftScore = Math.min(staticLeft, leftVehClear) * 0.65 + staticWideLeft * 0.35;
+    const rightScore = Math.min(staticRight, rightVehClear) * 0.65 + staticWideRight * 0.35;
+    const openSideDir: 1 | -1 = leftScore >= rightScore ? 1 : -1;
 
-    if (staticFwd < 8.5 && (dist > 5.0 || staticFwd < 5.5)) {
-      const avoidStrength = ((8.5 - staticFwd) / 8.5) * 0.95;
-      yawErr += (leftClear >= rightClear ? 1 : -1) * avoidStrength;
+    if (staticFwd < 9.0 && (dist > 5.0 || staticFwd < 5.5)) {
+      const avoidStrength = ((9.0 - staticFwd) / 9.0) * 1.1;
+      yawErr += openSideDir * avoidStrength;
     }
 
     if (minVehBlockDist < 12.5) {
@@ -470,9 +563,22 @@ export class PoliceDirector {
       yawErr += steerDir * strength;
     }
 
-    const steer = THREE.MathUtils.clamp(yawErr / 0.48, -1, 1);
+    let steer = THREE.MathUtils.clamp(yawErr / 0.48, -1, 1);
 
-    // 5. Close-range box-in & braking when player is slow (< 3.5 m/s) or on foot (< 8.5m)
+    // 5. Slow down / brake when wall is < 5.0m ahead while turning hard toward open side
+    if (staticFwd < 5.0 && !(closeBoxIn && dist < 4.0)) {
+      const hardTurnAlpha = THREE.MathUtils.clamp((5.0 - staticFwd) / 3.0, 0.6, 1.0);
+      steer = THREE.MathUtils.lerp(steer, openSideDir, hardTurnAlpha);
+      if (vp.forwardSpeed > 5.5) {
+        return { throttle: -0.75, steer, handbrake: vp.forwardSpeed > 9.0 };
+      }
+      if (vp.forwardSpeed > 2.8) {
+        return { throttle: -0.25, steer, handbrake: false };
+      }
+      return { throttle: 0.38, steer, handbrake: false };
+    }
+
+    // 6. Close-range box-in & braking when player is slow (< 3.5 m/s) or on foot (< 8.5m)
     if (closeBoxIn) {
       if (dist < 3.6) {
         if (vp.forwardSpeed > 0.9) {
@@ -500,7 +606,7 @@ export class PoliceDirector {
       };
     }
 
-    // 6. Aggressive pursuit acceleration, easing briefly if avoiding a close traffic blockage or hairpin
+    // 7. Aggressive pursuit acceleration, easing briefly if avoiding a close traffic blockage or hairpin
     const tightAvoid = minVehBlockDist < 4.2 && vp.forwardSpeed > 7.5;
     if (tightAvoid) {
       return { throttle: -0.3, steer, handbrake: false };

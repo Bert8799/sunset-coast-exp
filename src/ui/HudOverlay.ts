@@ -1,16 +1,17 @@
+import { type AudioHudSnapshot } from '../audio/AudioManager';
 import { type DrivingHudSnapshot } from '../core/InteractionController';
 import { type DeliveryHudSnapshot } from '../gameplay/DeliveryMission';
 import { type WantedSnapshot } from '../gameplay/WantedSystem';
 import { type SurfaceType } from '../vehicles/VehiclePhysics';
 import {
-  LIFEGUARD_TOWER_COORDS,
   RAMP_ZS,
   ROUNDABOUT_OUTER_R,
   SEAWALL_X,
   getOceanDriveCenterX,
 } from '../world/WorldLayout';
+import { Minimap } from './Minimap';
 
-export interface S1HudState {
+export interface HudOverlayState {
   playerX: number;
   playerZ: number;
   playerYaw: number;
@@ -19,6 +20,8 @@ export interface S1HudState {
   driving: DrivingHudSnapshot;
   wanted: WantedSnapshot;
   delivery: DeliveryHudSnapshot;
+  audio: AudioHudSnapshot;
+  hornActive: boolean;
   elapsed: number;
   fps: number;
 }
@@ -30,7 +33,7 @@ const SURFACE_LABELS: Record<SurfaceType, string> = {
   sand: '白沙海滩',
 };
 
-export class S1Hud {
+export class HudOverlay {
   private readonly root: HTMLElement;
   private readonly starsEl: HTMLElement;
   private readonly cashEl: HTMLElement;
@@ -38,12 +41,14 @@ export class S1Hud {
   private readonly missionCardEl: HTMLElement;
   private readonly missionTitleEl: HTMLElement;
   private readonly missionMetaEl: HTMLElement;
+  private readonly missionProgressEl: HTMLElement;
   private readonly bannerEl: HTMLElement;
   private readonly bustedWrapEl: HTMLElement;
   private readonly bustedTextEl: HTMLElement;
   private readonly bustedFillEl: HTMLElement;
   private readonly zoneEl: HTMLElement;
   private readonly modeEl: HTMLElement;
+  private readonly audioEl: HTMLElement;
   private readonly promptEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private readonly speedoEl: HTMLElement;
@@ -51,8 +56,8 @@ export class S1Hud {
   private readonly gearEl: HTMLElement;
   private readonly surfaceEl: HTMLElement;
   private readonly driftEl: HTMLElement;
-  private readonly minimapCanvas: HTMLCanvasElement;
-  private readonly minimapCtx: CanvasRenderingContext2D | null;
+  private readonly minimap: Minimap;
+  private readonly minimapModeTagEl: HTMLElement;
   private toastTimer = 0;
 
   constructor(container: HTMLElement) {
@@ -67,19 +72,22 @@ export class S1Hud {
         <div class="hud-zone-row">
           <span class="hud-zone" id="hud-zone">海洋大道 · 南滩</span>
           <span class="hud-mode" id="hud-mode">☀ 黄金落日</span>
+          <span class="hud-audio" id="hud-audio">♪ 点击开启音效</span>
         </div>
         <div class="hud-wanted-status hidden" id="hud-wanted-status"></div>
         <div class="hud-mission-card hidden" id="hud-mission-card">
           <div class="hud-mission-title" id="hud-mission-title"></div>
           <div class="hud-mission-meta" id="hud-mission-meta"></div>
+          <div class="hud-mission-track"><div class="hud-mission-fill" id="hud-mission-fill"></div></div>
         </div>
       </div>
 
       <div class="hud-banner hidden" id="hud-banner"></div>
 
       <div class="hud-minimap-wrap">
-        <canvas id="hud-minimap" width="152" height="152"></canvas>
-        <div class="hud-minimap-label">N</div>
+        <canvas id="hud-minimap" width="156" height="156"></canvas>
+        <div class="hud-minimap-label" id="hud-minimap-compass">N</div>
+        <div class="hud-minimap-mode" id="hud-minimap-mode">北向</div>
       </div>
 
       <div class="hud-bottom-center">
@@ -111,12 +119,14 @@ export class S1Hud {
     this.missionCardEl = this.root.querySelector('#hud-mission-card') as HTMLElement;
     this.missionTitleEl = this.root.querySelector('#hud-mission-title') as HTMLElement;
     this.missionMetaEl = this.root.querySelector('#hud-mission-meta') as HTMLElement;
+    this.missionProgressEl = this.root.querySelector('#hud-mission-fill') as HTMLElement;
     this.bannerEl = this.root.querySelector('#hud-banner') as HTMLElement;
     this.bustedWrapEl = this.root.querySelector('#hud-busted-wrap') as HTMLElement;
     this.bustedTextEl = this.root.querySelector('#hud-busted-text') as HTMLElement;
     this.bustedFillEl = this.root.querySelector('#hud-busted-fill') as HTMLElement;
     this.zoneEl = this.root.querySelector('#hud-zone') as HTMLElement;
     this.modeEl = this.root.querySelector('#hud-mode') as HTMLElement;
+    this.audioEl = this.root.querySelector('#hud-audio') as HTMLElement;
     this.promptEl = this.root.querySelector('#hud-prompt') as HTMLElement;
     this.toastEl = this.root.querySelector('#hud-toast') as HTMLElement;
     this.speedoEl = this.root.querySelector('#hud-speedo') as HTMLElement;
@@ -124,8 +134,17 @@ export class S1Hud {
     this.gearEl = this.root.querySelector('#hud-speed-gear') as HTMLElement;
     this.surfaceEl = this.root.querySelector('#hud-surface-tag') as HTMLElement;
     this.driftEl = this.root.querySelector('#hud-drift-badge') as HTMLElement;
-    this.minimapCanvas = this.root.querySelector('#hud-minimap') as HTMLCanvasElement;
-    this.minimapCtx = this.minimapCanvas.getContext('2d');
+    this.minimapModeTagEl = this.root.querySelector('#hud-minimap-mode') as HTMLElement;
+
+    const minimapCanvas = this.root.querySelector('#hud-minimap') as HTMLCanvasElement;
+    const compassEl = this.root.querySelector('#hud-minimap-compass') as HTMLElement;
+    this.minimap = new Minimap(minimapCanvas, compassEl, 156);
+  }
+
+  public toggleMinimapMode(): boolean {
+    const rotating = this.minimap.toggleMode();
+    this.minimapModeTagEl.textContent = rotating ? '旋转' : '北向';
+    return rotating;
   }
 
   public showToast(text: string, duration = 4.0): void {
@@ -134,7 +153,7 @@ export class S1Hud {
     this.toastTimer = duration;
   }
 
-  public update(dt: number, state: S1HudState): void {
+  public update(dt: number, state: HudOverlayState): void {
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) {
@@ -157,7 +176,7 @@ export class S1Hud {
       if (w.state === 'evading') {
         this.wantedStatusEl.textContent = `已脱离视线 · 摆脱倒计时 ${w.cooldownRemaining.toFixed(1)}s`;
       } else {
-        this.wantedStatusEl.textContent = `警方追捕中 · 甩开并脱离视线即可逃脱`;
+        this.wantedStatusEl.textContent = '警方追捕中 · 甩开并脱离视线即可逃脱';
       }
     } else {
       this.wantedStatusEl.classList.add('hidden');
@@ -172,12 +191,15 @@ export class S1Hud {
       this.bustedWrapEl.classList.add('hidden');
     }
 
-    // Delivery mission card
+    // Delivery mission card + countdown bar
     const m = state.delivery;
     if (m.active && m.targetLabel) {
       this.missionCardEl.classList.remove('hidden');
       this.missionTitleEl.textContent = `送达目标：${m.targetLabel}`;
       this.missionMetaEl.textContent = `剩余 ${Math.ceil(m.timeRemaining)}s · 赏金 $${m.reward}`;
+      const ratio = m.timeTotal > 0 ? Math.max(0, Math.min(1, m.timeRemaining / m.timeTotal)) : 0;
+      this.missionProgressEl.style.width = `${Math.round(ratio * 100)}%`;
+      this.missionProgressEl.classList.toggle('urgent', m.timeRemaining <= 12);
     } else {
       this.missionCardEl.classList.add('hidden');
     }
@@ -197,9 +219,20 @@ export class S1Hud {
     this.modeEl.textContent = state.twilightMode ? '☾ 霓虹暮色' : '☀ 黄金落日';
     this.modeEl.classList.toggle('twilight', state.twilightMode);
 
+    if (state.audio.muted) {
+      this.audioEl.textContent = '🔇 静音 [M]';
+      this.audioEl.classList.add('muted');
+    } else if (state.audio.unlocked) {
+      this.audioEl.textContent = '🔊 音效 [M]';
+      this.audioEl.classList.remove('muted');
+    } else {
+      this.audioEl.textContent = '♪ 任意点击开启音效';
+      this.audioEl.classList.remove('muted');
+    }
+
     const lockHint = state.pointerLocked
-      ? '已锁定视角 · ESC 释放鼠标'
-      : '点击画面锁定视角 / ESC 释放鼠标';
+      ? '已锁定视角 · ESC 释放'
+      : '点击锁定视角';
     const d = state.driving;
 
     const pickupHint = m.nearbyPickup
@@ -217,8 +250,11 @@ export class S1Hud {
       if (pickupHint) {
         this.promptEl.textContent = `${pickupHint} · [F] 下车`;
         this.promptEl.classList.add('highlight');
+      } else if (state.hornActive) {
+        this.promptEl.textContent = `♪ 鸣笛中 · ${d.vehicleLabel ?? ''} · [Space] 漂移 · [F] 下车`;
+        this.promptEl.classList.add('highlight');
       } else {
-        this.promptEl.textContent = `[WASD] 驾驶 · [Space] 手刹漂移 · [F] 下车 · [L] ${lightHint} · [T] 氛围切换 · ${d.vehicleLabel ?? ''}`;
+        this.promptEl.textContent = `[WASD] 驾驶 · [Space] 漂移 · [H] 鸣笛 · [L] ${lightHint} · [F] 下车 · [T] 氛围 · [N] 雷达`;
         this.promptEl.classList.remove('highlight');
       }
     } else {
@@ -235,13 +271,21 @@ export class S1Hud {
         this.promptEl.textContent = `[F] ${actionLabel} · ${d.nearestEnterable.label} · [WASD] 步行 · ${lockHint}`;
         this.promptEl.classList.add('highlight');
       } else {
-        const modeHint = state.twilightMode ? '切回黄金落日' : '切至霓虹暮色';
-        this.promptEl.textContent = `[WASD] 步行 · [Shift] 奔跑 · [F] 上车/抢车 · [T] 氛围切换(${modeHint}) · ${lockHint}`;
+        const modeHint = state.twilightMode ? '黄金落日' : '霓虹暮色';
+        this.promptEl.textContent = `[WASD] 步行 · [Shift] 奔跑 · [F] 上车/抢车 · [T] ${modeHint} · [N] 雷达 · ${lockHint}`;
         this.promptEl.classList.remove('highlight');
       }
     }
 
-    this.renderMinimap(state);
+    this.minimap.render({
+      playerX: state.playerX,
+      playerZ: state.playerZ,
+      playerYaw: state.playerYaw,
+      isDriving: d.isDriving,
+      elapsed: state.elapsed,
+      delivery: state.delivery,
+      vehicleBlips: d.vehicleBlips,
+    });
   }
 
   private resolveZoneName(x: number, z: number): string {
@@ -255,163 +299,5 @@ export class S1Hud {
     if (Math.hypot(x, z) <= ROUNDABOUT_OUTER_R + 4) return '中心棕榈环岛';
     if (Math.abs(x - getOceanDriveCenterX(z)) <= 16) return '海洋大道 · Art Deco 街区';
     return '装饰艺术西区大道';
-  }
-
-  private renderMinimap(state: S1HudState): void {
-    const ctx = this.minimapCtx;
-    if (!ctx) return;
-
-    const size = this.minimapCanvas.width;
-    const half = size * 0.5;
-    const scale = 0.72;
-
-    ctx.clearRect(0, 0, size, size);
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(half, half, half - 2, 0, Math.PI * 2);
-    ctx.clip();
-
-    ctx.fillStyle = '#25293a';
-    ctx.fillRect(0, 0, size, size);
-
-    const toMap = (wx: number, wz: number): [number, number] => [
-      half + (wx - state.playerX) * scale,
-      half + (wz - state.playerZ) * scale,
-    ];
-
-    // Beach & Ocean
-    const [beachX] = toMap(SEAWALL_X, 0);
-    const [oceanX] = toMap(152, 0);
-    ctx.fillStyle = '#d9c5a0';
-    ctx.fillRect(beachX, 0, Math.max(0, oceanX - beachX), size);
-    ctx.fillStyle = '#1b5f6e';
-    ctx.fillRect(oceanX, 0, size - oceanX, size);
-
-    // Coastal park strip
-    const [parkLeft] = toMap(50, 0);
-    ctx.fillStyle = '#386647';
-    ctx.fillRect(parkLeft, 0, Math.max(0, beachX - parkLeft), size);
-
-    // West N-S avenues
-    ctx.strokeStyle = '#585f78';
-    ctx.lineWidth = 10 * scale;
-    for (const ax of [-205, -145, -85, -32]) {
-      const [mx, my0] = toMap(ax, -190);
-      const [, my1] = toMap(ax, 190);
-      ctx.beginPath();
-      ctx.moveTo(mx, my0);
-      ctx.lineTo(mx, my1);
-      ctx.stroke();
-    }
-
-    // West E-W avenues & ramp connectors
-    for (const az of [-185, -110, 0, 110, 185]) {
-      const [mx0, my] = toMap(-210, az);
-      const isRamp = az === -110 || az === 0 || az === 110;
-      const [mx1] = toMap(isRamp ? SEAWALL_X : 42, az);
-      ctx.lineWidth = (az === 0 ? 14 : 10) * scale;
-      ctx.beginPath();
-      ctx.moveTo(mx0, my);
-      ctx.lineTo(mx1, my);
-      ctx.stroke();
-    }
-
-    // Winding Ocean Drive
-    ctx.strokeStyle = '#737b96';
-    ctx.lineWidth = 14 * scale;
-    ctx.beginPath();
-    for (let z = -210; z <= 210; z += 10) {
-      const [mx, my] = toMap(getOceanDriveCenterX(z), z);
-      if (z === -210) ctx.moveTo(mx, my);
-      else ctx.lineTo(mx, my);
-    }
-    ctx.stroke();
-
-    // Central Palm Roundabout
-    const [rx, ry] = toMap(0, 0);
-    ctx.beginPath();
-    ctx.arc(rx, ry, 19 * scale, 0, Math.PI * 2);
-    ctx.lineWidth = 14 * scale;
-    ctx.stroke();
-
-    // Lifeguard towers
-    ctx.fillStyle = '#38f2e6';
-    for (const lt of LIFEGUARD_TOWER_COORDS) {
-      const [lx, ly] = toMap(lt.x, lt.z);
-      ctx.fillRect(lx - 2.5, ly - 2.5, 5, 5);
-    }
-
-    // Delivery pickup beacons (gold)
-    for (const p of state.delivery.pickupBlips) {
-      const [px, py] = toMap(p.x, p.z);
-      ctx.fillStyle = '#ffd166';
-      ctx.strokeStyle = '#181422';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(px, py, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Active delivery dropoff target (cyan/gold beacon + edge clamp if off-radar)
-    if (
-      state.delivery.active &&
-      state.delivery.targetX !== null &&
-      state.delivery.targetZ !== null
-    ) {
-      let [tx, ty] = toMap(state.delivery.targetX, state.delivery.targetZ);
-      const dx = tx - half;
-      const dy = ty - half;
-      const dist = Math.hypot(dx, dy);
-      const maxR = half - 8;
-      if (dist > maxR) {
-        tx = half + (dx / dist) * maxR;
-        ty = half + (dy / dist) * maxR;
-      }
-      ctx.fillStyle = '#38f2e6';
-      ctx.strokeStyle = '#ffd166';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(tx, ty, 5.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Vehicles (flashing red/blue for active pursuing police)
-    const sirenFlash = Math.floor(state.elapsed * 7) % 2 === 0;
-    for (const v of state.driving.vehicleBlips) {
-      if (v.isCurrent) continue;
-      const [vx, vy] = toMap(v.x, v.z);
-      if (v.driverMode === 'police') {
-        ctx.fillStyle = v.lightbarActive ? (sirenFlash ? '#ff2e63' : '#38bdf8') : '#38bdf8';
-        ctx.beginPath();
-        ctx.arc(vx, vy, v.lightbarActive ? 4.0 : 3.0, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.fillStyle = v.driverMode === 'traffic' ? '#f4dc8d' : '#ffd166';
-        ctx.beginPath();
-        ctx.arc(vx, vy, 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    // Player / Driven Vehicle heading arrow at center
-    ctx.save();
-    ctx.translate(half, half);
-    ctx.rotate(-state.playerYaw);
-    ctx.fillStyle = state.driving.isDriving ? '#38f2e6' : '#ff2e63';
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(0, 7);
-    ctx.lineTo(-5, -5);
-    ctx.lineTo(0, -2.5);
-    ctx.lineTo(5, -5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.restore();
   }
 }

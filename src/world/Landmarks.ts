@@ -558,7 +558,7 @@ export function buildLandmarks(): LandmarksResult {
   const globeMat = new THREE.MeshStandardMaterial({
     color: 0xffe4a0,
     emissive: 0xffc864,
-    emissiveIntensity: 1.9,
+    emissiveIntensity: 0.08,
     roughness: 0.2,
   });
   const globesInst = new THREE.InstancedMesh(globeGeo, globeMat, lightSpots.length);
@@ -634,7 +634,7 @@ export function buildLandmarks(): LandmarksResult {
     map: skylineTex,
     emissiveMap: skylineTex,
     emissive: new THREE.Color(0xffc988),
-    emissiveIntensity: 0.45,
+    emissiveIntensity: 0.05,
     roughness: 0.85,
   });
   group.add(new THREE.Mesh(mergeGeometries(skylineGeos), skylineMat));
@@ -662,8 +662,8 @@ export function buildLandmarks(): LandmarksResult {
       }
     },
     setTwilightFactor: (t: number) => {
-      globeMat.emissiveIntensity = 1.9 + t * 1.4;
-      skylineMat.emissiveIntensity = 0.45 + t * 0.8;
+      globeMat.emissiveIntensity = THREE.MathUtils.lerp(0.08, 2.2, t);
+      skylineMat.emissiveIntensity = THREE.MathUtils.lerp(0.05, 1.1, t);
     },
   };
 }

@@ -28,6 +28,7 @@ export class WantedSystem {
   private bannerTimer = 0;
   private bannerText: string | null = null;
   private ramCooldown = 0;
+  private trafficCrashCooldown = 0;
   private toastCallback: ((msg: string, dur?: number) => void) | null = null;
 
   public setToastCallback(cb: (msg: string, dur?: number) => void): void {
@@ -64,13 +65,43 @@ export class WantedSystem {
 
   public reportPedestrianHit(): void {
     const prevStars = this.stars;
-    this.heat = Math.min(5.0, this.heat + 0.85);
+    this.heat = Math.min(5.0, this.heat + 1.1);
     this.syncStarsFromHeat();
     if (this.stars > 0) {
       this.refreshPursuitState();
       if (this.stars > prevStars) {
         this.toastCallback?.(`危险驾驶伤人触发 ${this.stars}★ 通缉！`, 3.0);
       }
+    }
+  }
+
+  public reportTrafficCrash(impactSpeed: number): void {
+    if (impactSpeed <= 5.0 || this.trafficCrashCooldown > 0) return;
+    this.trafficCrashCooldown = 1.5;
+    const prevStars = this.stars;
+    const t = Math.max(0, Math.min(1, (impactSpeed - 5.0) / 10.0));
+    const heatGain = 0.65 + 0.4 * t;
+    this.heat = Math.min(5.0, this.heat + heatGain);
+    this.syncStarsFromHeat();
+    if (this.stars > 0) {
+      this.refreshPursuitState();
+      if (this.stars > prevStars) {
+        this.toastCallback?.(`恶意撞车肇事触发 ${this.stars}★ 通缉！`, 3.0);
+      }
+    }
+  }
+
+  public reportSidewalkSpeeding(dt: number, speed: number): void {
+    if (speed <= 11.0 || dt <= 0) return;
+    const clampedDt = Math.min(dt, 0.05);
+    const prevStars = this.stars;
+    const speedRatio = Math.min(1, (speed - 11.0) / 14.0);
+    const heatRate = 0.55 + 0.35 * speedRatio;
+    this.heat = Math.min(5.0, this.heat + heatRate * clampedDt);
+    this.syncStarsFromHeat();
+    if (this.stars > prevStars) {
+      this.refreshPursuitState();
+      this.toastCallback?.(`人行道危险飙车触发 ${this.stars}★ 通缉！`, 3.0);
     }
   }
 
@@ -119,6 +150,9 @@ export class WantedSystem {
     const clampedDt = Math.min(dt, 0.05);
     if (this.ramCooldown > 0) {
       this.ramCooldown = Math.max(0, this.ramCooldown - clampedDt);
+    }
+    if (this.trafficCrashCooldown > 0) {
+      this.trafficCrashCooldown = Math.max(0, this.trafficCrashCooldown - clampedDt);
     }
 
     if (this.stars === 0) {

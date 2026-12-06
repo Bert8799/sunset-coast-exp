@@ -573,7 +573,7 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoBuildResult {
         map: signTex,
         emissiveMap: signTex,
         emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: spec.isHero ? 2.1 : 1.5,
+        emissiveIntensity: 0.25,
         roughness: 0.35,
       });
       neonMatCache.set(signKey, signMat);
@@ -642,7 +642,7 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoBuildResult {
     map: warmWindowTex,
     emissiveMap: warmWindowTex,
     emissive: new THREE.Color(0xffc971),
-    emissiveIntensity: 0.85,
+    emissiveIntensity: 0.04,
     roughness: 0.25,
   });
   if (warmWindowGeos.length > 0) {
@@ -653,7 +653,7 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoBuildResult {
     map: storefrontTex,
     emissiveMap: storefrontTex,
     emissive: new THREE.Color(0xffb860),
-    emissiveIntensity: 0.72,
+    emissiveIntensity: 0.06,
     roughness: 0.28,
   });
   if (storefrontGeos.length > 0) {
@@ -734,10 +734,10 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoBuildResult {
     group,
     colliders,
     setTwilightFactor: (t: number) => {
-      warmWindowMat.emissiveIntensity = 0.85 + t * 1.15;
-      storefrontMat.emissiveIntensity = 0.72 + t * 0.95;
+      warmWindowMat.emissiveIntensity = THREE.MathUtils.lerp(0.04, 1.7, t);
+      storefrontMat.emissiveIntensity = THREE.MathUtils.lerp(0.06, 1.4, t);
       for (const mat of neonMatCache.values()) {
-        mat.emissiveIntensity = 1.85 + t * 1.45;
+        mat.emissiveIntensity = THREE.MathUtils.lerp(0.25, 2.4, t);
       }
     },
   };

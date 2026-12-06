@@ -1,15 +1,17 @@
 import * as THREE from 'three';
+import { AudioManager, type AudioHudSnapshot } from './audio/AudioManager';
 import { PedestrianManager } from './ai/PedestrianManager';
 import { PoliceDirector } from './ai/PoliceDirector';
 import { RoadGraph } from './ai/RoadGraph';
 import { TrafficManager } from './ai/TrafficManager';
 import { Engine } from './core/Engine';
 import { InteractionController, type VehicleSpawnSpec } from './core/InteractionController';
+import { PostProcessPipeline } from './core/PostProcess';
 import { PlayerController } from './entities/PlayerController';
 import { DeliveryMission, type DeliveryHudSnapshot } from './gameplay/DeliveryMission';
 import { type WantedSnapshot, WantedSystem } from './gameplay/WantedSystem';
 import { WorldCollider } from './physics/WorldCollider';
-import { S1Hud } from './ui/S1Hud';
+import { HudOverlay } from './ui/HudOverlay';
 import { buildArtDecoDistrict } from './world/ArtDecoBuilder';
 import { DestructibleProps } from './world/DestructibleProps';
 import { buildLandmarks } from './world/Landmarks';
@@ -48,6 +50,9 @@ declare global {
         pedestrianCount: number;
         intactProps: number;
       };
+      getAudioState: () => AudioHudSnapshot;
+      isBloomEnabled: () => boolean;
+      setBloomEnabled: (enabled: boolean) => void;
     };
   }
 }
@@ -182,7 +187,9 @@ async function bootstrap(): Promise<void> {
   engine.scene.add(interaction.skidAndSmoke.group);
   engine.setShadowFocus(player.position.x, player.position.z);
 
-  const hud = new S1Hud(container);
+  const hud = new HudOverlay(container);
+  const audio = new AudioManager();
+  const postProcess = new PostProcessPipeline(engine);
   wanted.setToastCallback((msg, dur) => hud.showToast(msg, dur));
   delivery.setToastCallback((msg, dur) => hud.showToast(msg, dur));
 
@@ -198,19 +205,31 @@ async function bootstrap(): Promise<void> {
         prevMode === 'police' ? '#1e3a8a' : shirtHex,
       );
       wanted.reportCarjack();
+      audio.playCrash(7.5);
     },
     onPropDestroyed: (prop, byPlayer) => {
       if (byPlayer) {
         wanted.reportPropHit(prop.kind);
+        audio.playCrash(7.0);
       }
     },
     onPoliceRam: () => {
       wanted.reportPoliceRam();
     },
+    onTrafficCrash: (impactSpeed) => {
+      wanted.reportTrafficCrash(impactSpeed);
+    },
     onPoliceImpact: (policeVehicle, impactSpeed) => {
       police.notifyPlayerImpact(policeVehicle, impactSpeed);
     },
+    onVehicleImpact: (impactSpeed, isPlayerInvolved) => {
+      if (isPlayerInvolved) {
+        audio.playCrash(impactSpeed);
+      }
+    },
   });
+
+  const camRight = new THREE.Vector3();
 
   let twilightMode = false;
   let lastDeliverySnap: DeliveryHudSnapshot = {
@@ -281,7 +300,7 @@ async function bootstrap(): Promise<void> {
       if (interaction.activeVehicle) return true;
       const nearest = interaction.findNearestVehicle(player.position.x, player.position.z, 15.0);
       if (!nearest) return false;
-      interaction.enterVehicle(nearest, player);
+      interaction.enterVehicle(nearest, player, engine.getTwilightFactor());
       return true;
     },
     getWantedState: () => wanted.getSnapshot(),
@@ -292,10 +311,16 @@ async function bootstrap(): Promise<void> {
       pedestrianCount: pedestrians.getCount(),
       intactProps: destructibles.getIntactCount(),
     }),
+    getAudioState: () => audio.getSnapshot(),
+    isBloomEnabled: () => postProcess.isEnabled(),
+    setBloomEnabled: (enabled: boolean) => postProcess.setEnabled(enabled),
   };
 
   engine.start((dt, elapsed) => {
     const twilightFactor = engine.getTwilightFactor();
+    const prevStars = wanted.stars;
+    const prevCash = wanted.cash;
+    const prevMissionActive = lastDeliverySnap.active;
 
     player.update(
       dt,
@@ -308,7 +333,19 @@ async function bootstrap(): Promise<void> {
       },
     );
 
-    interaction.stepPlayerAndParkedVehicles(dt, engine.input, player, collider);
+    interaction.stepPlayerAndParkedVehicles(dt, engine.input, player, collider, twilightFactor);
+
+    const activeVeh = interaction.activeVehicle;
+    if (
+      activeVeh &&
+      activeVeh.physics.surface === 'cobble' &&
+      activeVeh.physics.totalSpeed > 11.0 &&
+      activeVeh.physics.position.x >= -215 &&
+      activeVeh.physics.position.x <= 52 &&
+      Math.abs(activeVeh.physics.position.z) <= 215
+    ) {
+      wanted.reportSidewalkSpeeding(dt, activeVeh.physics.totalSpeed);
+    }
 
     const isPlayerOnFoot = interaction.activeVehicle === null;
     const focus = interaction.getCameraFocusPosition(player);
@@ -383,17 +420,61 @@ async function bootstrap(): Promise<void> {
 
     lastDeliverySnap = delivery.update(dt, elapsed, engine.input, updatedFocus, wanted);
 
+    if (wanted.stars > prevStars) {
+      audio.playWantedTrigger();
+    }
+    if (!prevMissionActive && lastDeliverySnap.active) {
+      audio.playMissionAccept();
+    } else if (prevMissionActive && !lastDeliverySnap.active && wanted.state !== 'busted') {
+      if (wanted.cash > prevCash) {
+        audio.playMissionComplete();
+      } else {
+        audio.playMissionFail();
+      }
+    }
+
     if (engine.input.consumePressed('KeyT')) {
       twilightMode = !twilightMode;
       engine.setTwilightMode(twilightMode);
       hud.showToast(twilightMode ? '已切换至霓虹暮色 · 招牌与灯火增强' : '已恢复黄金落日模式');
     }
 
+    if (engine.input.consumePressed('KeyM')) {
+      const nowMuted = audio.toggleMute();
+      hud.showToast(nowMuted ? '已静音所有游戏音效' : '已恢复游戏音效与背景音乐', 2.2);
+    }
+
+    if (engine.input.consumePressed('KeyN')) {
+      const rotating = hud.toggleMinimapMode();
+      hud.showToast(rotating ? '小地图已切换为车头朝上旋转模式' : '小地图已恢复正北朝上模式', 2.2);
+    }
+
     artDeco.setTwilightFactor(twilightFactor);
     landmarks.setTwilightFactor(twilightFactor);
+    postProcess.setTwilightFactor(twilightFactor);
 
     ocean.update(elapsed, engine.camera.position, fog.color);
     landmarks.update(elapsed);
+
+    let throttleInput = 0;
+    if (engine.input.isAnyDown(['KeyW', 'ArrowUp'])) throttleInput += 1;
+    if (engine.input.isAnyDown(['KeyS', 'ArrowDown'])) throttleInput -= 1;
+    const hornPressed = interaction.activeVehicle !== null && engine.input.isDown('KeyH');
+
+    camRight.set(1, 0, 0).applyQuaternion(engine.camera.quaternion);
+    audio.update(dt, {
+      playerX: updatedFocus.x,
+      playerZ: updatedFocus.z,
+      cameraRightX: camRight.x,
+      cameraRightZ: camRight.z,
+      isOnFoot: interaction.activeVehicle === null,
+      onFootSpeed: Math.hypot(player.velocityX, player.velocityZ),
+      onFootGrounded: player.isGrounded,
+      activeVehicle: interaction.activeVehicle,
+      throttleInput,
+      hornPressed,
+      vehicles: interaction.vehicles,
+    });
 
     const driving = interaction.getHudSnapshot(player);
     const activeYaw = interaction.activeVehicle
@@ -409,6 +490,8 @@ async function bootstrap(): Promise<void> {
       driving,
       wanted: wanted.getSnapshot(),
       delivery: lastDeliverySnap,
+      audio: audio.getSnapshot(),
+      hornActive: hornPressed,
       elapsed,
       fps: dt > 0 ? Math.round(1 / dt) : 60,
     });

@@ -235,6 +235,10 @@ export class PlayerController {
     this.updateCamera(1, collider, camera);
   }
 
+  public get isGrounded(): boolean {
+    return this.grounded;
+  }
+
   private crossfadeTo(nextState: AnimState): void {
     const prev = this.actions.get(this.currentAnim);
     const next = this.actions.get(nextState);

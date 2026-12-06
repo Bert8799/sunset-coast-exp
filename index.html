@@ -132,6 +132,22 @@
         color: #ffe6c7;
         font-variant-numeric: tabular-nums;
       }
+      .hud-mission-track {
+        margin-top: 5px;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.14);
+        overflow: hidden;
+      }
+      .hud-mission-fill {
+        height: 100%;
+        width: 100%;
+        background: linear-gradient(90deg, #38f2e6, #ffd166);
+        transition: width 0.15s linear;
+      }
+      .hud-mission-fill.urgent {
+        background: linear-gradient(90deg, #ff2e63, #ff8552);
+      }
       .hud-wanted-status {
         padding: 5px 12px;
         border-radius: 999px;
@@ -232,15 +248,26 @@
         background: rgba(56, 242, 230, 0.18);
         color: #38f2e6;
       }
+      .hud-audio {
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(110, 231, 183, 0.16);
+        color: #6ee7b7;
+        font-weight: 600;
+      }
+      .hud-audio.muted {
+        background: rgba(255, 46, 99, 0.2);
+        color: #ff8aa8;
+      }
 
       .hud-minimap-wrap {
         position: absolute;
         left: 18px;
         bottom: 18px;
-        width: 152px;
-        height: 152px;
+        width: 156px;
+        height: 156px;
         border-radius: 50%;
-        border: 3px solid rgba(255, 209, 102, 0.7);
+        border: 3px solid rgba(255, 209, 102, 0.72);
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
         background: #1b1e2b;
         overflow: hidden;
@@ -251,9 +278,23 @@
         left: 50%;
         transform: translateX(-50%);
         font-size: 10px;
-        font-weight: 700;
+        font-weight: 800;
         color: #ffd166;
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+        pointer-events: none;
+      }
+      .hud-minimap-mode {
+        position: absolute;
+        bottom: 5px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: rgba(18, 18, 30, 0.72);
+        font-size: 9px;
+        font-weight: 600;
+        color: rgba(255, 244, 230, 0.78);
+        pointer-events: none;
       }
 
       .hud-bottom-center {

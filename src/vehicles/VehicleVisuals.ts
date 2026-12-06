@@ -85,13 +85,18 @@ function createHeadlightBeamMaterial(originY: number): {
       varying vec3 vViewNormal;
       varying vec3 vViewDir;
 
+      vec3 safeNormalize(vec3 v, vec3 fallback) {
+        float lenSq = dot(v, v);
+        return lenSq > 1e-8 ? v * inversesqrt(lenSq) : fallback;
+      }
+
       void main() {
         vProgress = clamp(position.z / uBeamLength, 0.0, 1.0);
         // Track height in vehicle-root space across the fixed ~2.1 deg downward pitch
         vRootY = uOriginY + position.y * 0.99935 - position.z * 0.03599;
-        vViewNormal = normalize(normalMatrix * normal);
+        vViewNormal = safeNormalize(normalMatrix * normal, vec3(0.0, 1.0, 0.0));
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vViewDir = normalize(-mvPos.xyz);
+        vViewDir = safeNormalize(-mvPos.xyz, vec3(0.0, 0.0, 1.0));
         gl_Position = projectionMatrix * mvPos;
       }
     `,
@@ -104,11 +109,19 @@ function createHeadlightBeamMaterial(originY: number): {
       varying vec3 vViewNormal;
       varying vec3 vViewDir;
 
+      vec3 safeNormalize(vec3 v, vec3 fallback) {
+        float lenSq = dot(v, v);
+        return lenSq > 1e-8 ? v * inversesqrt(lenSq) : fallback;
+      }
+
       void main() {
-        float fresnel = pow(abs(dot(normalize(vViewNormal), normalize(vViewDir))), 1.65);
-        float distFade = pow(1.0 - vProgress, 1.65) * smoothstep(0.0, 0.035, vProgress + 0.02);
+        vec3 n = safeNormalize(vViewNormal, vec3(0.0, 1.0, 0.0));
+        vec3 v = safeNormalize(vViewDir, vec3(0.0, 0.0, 1.0));
+        float ndotv = abs(dot(n, v));
+        float fresnel = pow(max(ndotv, 1e-4), 1.65);
+        float distFade = pow(max(1.0 - vProgress, 1e-4), 1.65) * smoothstep(0.0, 0.035, vProgress + 0.02);
         float groundFade = smoothstep(-0.04, 0.24, vRootY);
-        float alpha = uOpacity * distFade * fresnel * groundFade;
+        float alpha = clamp(uOpacity * distFade * fresnel * groundFade, 0.0, 1.0);
         if (alpha <= 0.002) discard;
         vec3 col = mix(uColorNear, uColorFar, smoothstep(0.0, 0.85, vProgress));
         gl_FragColor = vec4(col, alpha);

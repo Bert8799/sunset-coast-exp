@@ -64,7 +64,9 @@ export interface InteractionCallbacks {
   ) => void;
   onPropDestroyed?: (prop: DestructibleProp, byPlayer: boolean) => void;
   onPoliceRam?: () => void;
+  onTrafficCrash?: (impactSpeed: number) => void;
   onPoliceImpact?: (policeVehicle: VehicleEntity, impactSpeed: number) => void;
+  onVehicleImpact?: (impactSpeed: number, isPlayerInvolved: boolean) => void;
 }
 
 const ENTER_MAX_DISTANCE = 3.2;
@@ -263,7 +265,11 @@ export class InteractionController {
     return { x: propRes.x, z: propRes.z };
   };
 
-  public enterVehicle(vehicle: VehicleEntity, player: PlayerController): void {
+  public enterVehicle(
+    vehicle: VehicleEntity,
+    player: PlayerController,
+    twilightFactor = 0,
+  ): void {
     const prevMode = vehicle.driverMode;
     if (prevMode === 'traffic' || prevMode === 'police') {
       const halfW = vehicle.physics.def.entry.bounds.width * 0.5;
@@ -290,7 +296,7 @@ export class InteractionController {
     player.velocityZ = 0;
     player.root.visible = false;
 
-    vehicle.visuals.lightsOn = true;
+    vehicle.visuals.lightsOn = twilightFactor >= 0.35;
     if (vehicle.physics.def.tuning.hasLightbar) {
       vehicle.visuals.lightbarActive = true;
     }
@@ -356,6 +362,7 @@ export class InteractionController {
     input: Input,
     player: PlayerController,
     collider: WorldCollider,
+    twilightFactor = 0,
   ): void {
     // 1. [F] Enter / Carjack / Exit nearest vehicle
     if (input.consumePressed('KeyF')) {
@@ -364,7 +371,7 @@ export class InteractionController {
       } else {
         const nearest = this.findNearestVehicle(player.position.x, player.position.z);
         if (nearest) {
-          this.enterVehicle(nearest, player);
+          this.enterVehicle(nearest, player, twilightFactor);
         } else {
           this.callbacks.onToast?.('附近暂无可驾驶车辆（靠近车辆 3.2m 内按 F 上车/抢车）', 2.4);
         }
@@ -396,6 +403,9 @@ export class InteractionController {
         const handbrake = input.isDown('Space');
 
         const events = v.physics.step(dt, { throttle, steer, handbrake }, collider);
+        if (events.impactSpeed > 3.2) {
+          this.callbacks.onVehicleImpact?.(events.impactSpeed, true);
+        }
         if (events.impactSpeed > 6.5) {
           this.skidAndSmoke.emitImpactDust(
             v.physics.position.x,
@@ -571,26 +581,17 @@ export class InteractionController {
         const rvz = b.physics.velZ - a.physics.velZ;
         const velAlongNormal = rvx * nx + rvz * nz;
 
-        const isPlayerPolicePair =
-          (a === this.activeVehicle && b.driverMode === 'police') ||
-          (b === this.activeVehicle && a.driverMode === 'police');
-        const playerVeh = isPlayerPolicePair
-          ? a === this.activeVehicle
-            ? a
-            : b
-          : null;
-        const copVeh = isPlayerPolicePair
-          ? a.driverMode === 'police'
-            ? a
-            : b
-          : null;
+        const playerInvolved = a === this.activeVehicle || b === this.activeVehicle;
+        const playerVeh = playerInvolved ? (a === this.activeVehicle ? a : b) : null;
+        const otherVeh = playerInvolved ? (a === this.activeVehicle ? b : a) : null;
+        const copVeh = otherVeh && otherVeh.driverMode === 'police' ? otherVeh : null;
 
-        // Capture pre-impulse player velocity toward the police car for aggressor detection
-        const nxToCop = a === this.activeVehicle ? nx : -nx;
-        const nzToCop = a === this.activeVehicle ? nz : -nz;
+        // Capture pre-impulse player velocity toward the other vehicle for aggressor detection
+        const nxToOther = a === this.activeVehicle ? nx : -nx;
+        const nzToOther = a === this.activeVehicle ? nz : -nz;
         const playerTotalSpeed = playerVeh ? playerVeh.physics.totalSpeed : 0;
-        const playerTowardCop = playerVeh
-          ? playerVeh.physics.velX * nxToCop + playerVeh.physics.velZ * nzToCop
+        const playerTowardOther = playerVeh
+          ? playerVeh.physics.velX * nxToOther + playerVeh.physics.velZ * nzToOther
           : 0;
         const playerIsBraking = playerVeh ? playerVeh.physics.isBraking : false;
 
@@ -603,6 +604,9 @@ export class InteractionController {
           b.physics.velZ += jImpulse * invMassB * nz;
 
           const impact = -velAlongNormal;
+          if (impact > 3.2 && playerInvolved) {
+            this.callbacks.onVehicleImpact?.(impact, true);
+          }
           if (impact > 5.0) {
             this.skidAndSmoke.emitImpactDust(
               (a.physics.position.x + b.physics.position.x) * 0.5,
@@ -625,10 +629,19 @@ export class InteractionController {
               impact > 4.0 &&
               !playerIsBraking &&
               playerTotalSpeed > 6.5 &&
-              playerTowardCop > 6.5
+              playerTowardOther > 6.5
             ) {
               this.callbacks.onPoliceRam?.();
             }
+          } else if (
+            playerVeh &&
+            otherVeh &&
+            impact > 5.0 &&
+            !playerIsBraking &&
+            playerTotalSpeed > 5.0 &&
+            playerTowardOther > 4.0
+          ) {
+            this.callbacks.onTrafficCrash?.(impact);
           }
         } else if (copVeh && playerVeh && copVeh.physics.totalSpeed > 2.2) {
           // Sustained contact: damp police momentum and trigger recovery cooldown
@@ -716,7 +729,7 @@ export class InteractionController {
     }
 
     v.visuals.getHeadlightWorldAnchors(this.tmpHeadL, this.tmpHeadR, this.tmpHeadDir);
-    const intensity = THREE.MathUtils.lerp(24, 52, twilightFactor);
+    const intensity = THREE.MathUtils.lerp(10, 26, twilightFactor);
 
     this.spotLeft.position.copy(this.tmpHeadL);
     this.spotLeft.target.position.copy(this.tmpHeadL).addScaledVector(this.tmpHeadDir, 12);

@@ -80,8 +80,13 @@ function createSunsetSkyDome(sunDir: THREE.Vector3): { mesh: THREE.Mesh; uniform
         return v;
       }
 
+      vec3 safeNormalize(vec3 v, vec3 fallback) {
+        float lenSq = dot(v, v);
+        return lenSq > 1e-8 ? v * inversesqrt(lenSq) : fallback;
+      }
+
       void main() {
-        vec3 d = normalize(vWorldDir);
+        vec3 d = safeNormalize(vWorldDir, vec3(0.0, 1.0, 0.0));
         float h = clamp(d.y, -0.05, 1.0);
 
         vec3 top = mix(topColor, vec3(0.15, 0.16, 0.30), uTwilight);
@@ -91,10 +96,10 @@ function createSunsetSkyDome(sunDir: THREE.Vector3): { mesh: THREE.Mesh; uniform
         vec3 sky = mix(hor, mid, smoothstep(0.0, 0.20, max(h, 0.0)));
         sky = mix(sky, top, smoothstep(0.16, 0.66, max(h, 0.0)));
 
-        vec3 sDir = normalize(sunDir);
+        vec3 sDir = safeNormalize(sunDir, vec3(0.0, 1.0, 0.0));
         float sunDot = max(dot(d, sDir), 0.0);
-        float wideGlow = pow(sunDot, 5.0) * mix(0.24, 0.14, uTwilight);
-        float halo = pow(sunDot, 42.0) * mix(0.62, 0.35, uTwilight);
+        float wideGlow = pow(max(sunDot, 1e-4), 5.0) * mix(0.24, 0.14, uTwilight);
+        float halo = pow(max(sunDot, 1e-4), 42.0) * mix(0.62, 0.35, uTwilight);
         float core = smoothstep(0.9991, 0.99955, sunDot);
         sky += sunColor * (wideGlow + halo);
         sky = mix(sky, sunColor * 2.2, core);
@@ -110,7 +115,7 @@ function createSunsetSkyDome(sunDir: THREE.Vector3): { mesh: THREE.Mesh; uniform
 
           vec3 cloudShadow = mix(vec3(0.42, 0.31, 0.44), vec3(0.18, 0.16, 0.30), uTwilight);
           vec3 cloudLit = mix(vec3(1.0, 0.80, 0.56), vec3(0.95, 0.52, 0.48), uTwilight);
-          float sunRim = pow(sunDot, 2.2) * 0.85 + 0.22;
+          float sunRim = pow(max(sunDot, 1e-4), 2.2) * 0.85 + 0.22;
           vec3 cloudCol = mix(cloudShadow, cloudLit, clamp(sunRim * (1.15 - c2 * 0.45), 0.0, 1.0));
           sky = mix(sky, cloudCol, density * 0.74);
         }
@@ -144,6 +149,7 @@ export class Engine {
   private twilightCurrent = 0;
   private frameCallback: FrameCallback | null = null;
   private customRender: RenderHook | null = null;
+  private resizeListeners = new Set<(w: number, h: number) => void>();
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -232,6 +238,13 @@ export class Engine {
     this.customRender = hook;
   }
 
+  public addResizeListener(listener: (w: number, h: number) => void): () => void {
+    this.resizeListeners.add(listener);
+    return () => {
+      this.resizeListeners.delete(listener);
+    };
+  }
+
   public start(onFrame: FrameCallback): void {
     this.frameCallback = onFrame;
     this.clock.start();
@@ -284,5 +297,8 @@ export class Engine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    for (const listener of this.resizeListeners) {
+      listener(w, h);
+    }
   };
 }

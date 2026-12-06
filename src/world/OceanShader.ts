@@ -76,29 +76,36 @@ export function createSunsetOcean(sunDir: THREE.Vector3, fogColor: THREE.Color, 
         );
       }
 
+      vec3 safeNormalize(vec3 v, vec3 fallback) {
+        float lenSq = dot(v, v);
+        return lenSq > 1e-8 ? v * inversesqrt(lenSq) : fallback;
+      }
+
       void main() {
         vec2 p = vWorldPos.xz;
         float n1 = noise(p * 0.22 + vec2(uTime * 0.45, uTime * 0.12));
         float n2 = noise(p * 0.65 - vec2(uTime * 0.72, uTime * 0.35));
         float ripple = (n1 * 0.6 + n2 * 0.4) - 0.5;
 
-        vec3 normal = normalize(vec3(
+        vec3 normal = safeNormalize(vec3(
           ripple * 0.26 + sin(p.x * 0.35 + uTime * 1.8) * 0.08,
           1.0,
           (n2 - 0.5) * 0.22 + cos(p.y * 0.28 - uTime * 1.4) * 0.07
-        ));
+        ), vec3(0.0, 1.0, 0.0));
 
-        vec3 viewDir = normalize(uCameraPos - vWorldPos);
-        float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 3.4);
+        vec3 viewDir = safeNormalize(uCameraPos - vWorldPos, vec3(0.0, 1.0, 0.0));
+        float fresnel = pow(max(1.0 - max(dot(viewDir, normal), 0.0), 1e-4), 3.4);
 
         float depthFactor = smoothstep(uShoreX - 4.0, uShoreX + 52.0, vWorldPos.x);
         vec3 baseWater = mix(uShallowColor, uDeepColor, depthFactor);
         vec3 color = mix(baseWater, uSkyColor, clamp(fresnel * 0.42, 0.0, 0.48));
 
         // Sunset specular path
-        vec3 halfVec = normalize(normalize(uSunDir) + viewDir);
-        float specTight = pow(max(dot(normal, halfVec), 0.0), 160.0) * 2.2;
-        float specBroad = pow(max(dot(normal, halfVec), 0.0), 22.0) * 0.35;
+        vec3 sunD = safeNormalize(uSunDir, vec3(0.0, 1.0, 0.0));
+        vec3 halfVec = safeNormalize(sunD + viewDir, normal);
+        float ndoth = max(dot(normal, halfVec), 0.0);
+        float specTight = pow(max(ndoth, 1e-4), 160.0) * 2.2;
+        float specBroad = pow(max(ndoth, 1e-4), 22.0) * 0.35;
         color += uSunColor * (specTight + specBroad);
 
         // Rolling shoreline foam bands
