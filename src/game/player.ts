@@ -20,6 +20,11 @@ export class Player {
   private guns: { pistol: THREE.Object3D; rifle: THREE.Object3D } | null = null;
   private punchTime = 0;
   private gunKick = 0;
+  /** Bones we touched last frame, with the quaternion we left and the offset applied. */
+  private readonly poseMemory = new Map<
+    THREE.Bone,
+    { written: THREE.Quaternion; offset: THREE.Quaternion }
+  >();
   private squash = 0;
   private bones: {
     upLegL?: THREE.Bone;
@@ -69,6 +74,22 @@ export class Player {
   setGuns(guns: { pistol: THREE.Object3D; rifle: THREE.Object3D }): void {
     this.guns = guns;
     this.applyWeapon();
+  }
+
+  /** Debug: bone stability probe (detects limbs spinning on their own). */
+  poseInfo(): unknown {
+    this.root.updateMatrixWorld(true);
+    const b = this.bones;
+    const v = new THREE.Vector3();
+    b.foreArmR?.getWorldPosition(v);
+    const q = new THREE.Quaternion();
+    b.spine?.getWorldQuaternion(q);
+    const e = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+    return {
+      hand: [v.x, v.y, v.z].map((n) => Number(n.toFixed(3))),
+      spineYaw: Number(e.y.toFixed(3)),
+      yaw: Number(this.yaw.toFixed(3)),
+    };
   }
 
   /** Debug: world transform of the active weapon. */
@@ -270,11 +291,20 @@ export class Player {
    */
   private rotateAboutCharacterX(bone: THREE.Bone, angle: number): void {
     if (!bone.parent) return;
+    const memory = this.poseMemory.get(bone);
+    // If the clip did not overwrite this bone this frame, remove last frame's
+    // offset first - otherwise the rotation accumulates and the character
+    // spins on its axis forever.
+    if (memory && bone.quaternion.angleTo(memory.written) < 1e-4) {
+      bone.quaternion.premultiply(memory.offset.clone().invert());
+    }
     bone.parent.updateWorldMatrix(true, false);
     const q = new THREE.Quaternion();
     bone.parent.getWorldQuaternion(q).invert();
     const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize();
-    bone.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, angle));
+    const offset = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+    bone.quaternion.premultiply(offset);
+    this.poseMemory.set(bone, { written: bone.quaternion.clone(), offset });
   }
 
   /** Additive bone offsets applied after the mixer so they are never overwritten. */

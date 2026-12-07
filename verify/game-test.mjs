@@ -390,7 +390,7 @@ await tick(0.4);
 const drivingReady = await ensureDriving(66.6, -72, 0);
 const destroyedBefore = (await state()).propsDestroyed;
 await key('KeyW', true);
-await tick(4.2);
+await tick(7);
 await key('KeyW', false);
 await tick(0.2);
 const s6 = await state();
@@ -857,6 +857,23 @@ await evaluate('window.__game.exitInterior()');
 await tick(0.2);
 const camOut = await evaluate('window.__game.interiorCam()');
 check('camera switches to interior framing', camIn === true && camOut === false, { camIn, camOut });
+
+// 8s. the character must not spin in place
+await evaluate('window.__game.teleport(74, 14, 0)');
+await tick(1.5);
+const poseA = JSON.parse(await evaluate('JSON.stringify(window.__game.poseInfo())'));
+await tick(3);
+const poseB = JSON.parse(await evaluate('JSON.stringify(window.__game.poseInfo())'));
+const handDrift = Math.hypot(
+  poseB.hand[0] - poseA.hand[0],
+  poseB.hand[1] - poseA.hand[1],
+  poseB.hand[2] - poseA.hand[2],
+);
+check('idle character does not spin', Math.abs(poseB.spineYaw - poseA.spineYaw) < 0.35 && handDrift < 0.25, {
+  spineYaw: [poseA.spineYaw, poseB.spineYaw],
+  handDrift: Math.round(handDrift * 1000) / 1000,
+  yaw: [poseA.yaw, poseB.yaw],
+});
 
 // 9. hero screenshots
 await evaluate('window.__game.teleport(96, 8, 1.35)');

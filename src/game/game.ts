@@ -1816,6 +1816,7 @@ export class Game {
       weapon: (w: 'fists' | 'pistol' | 'rifle') => this.selectWeapon(w),
       punch: () => this.punch(),
       gunInfo: () => this.player.gunInfo(),
+      poseInfo: () => this.player.poseInfo(),
       gunWorld: () => this.player.gunWorld(),
       fireAt: (x: number, y: number, z: number) => {
         const o = new THREE.Vector3(this.player.pos.x, this.player.pos.y + 1.3, this.player.pos.z);

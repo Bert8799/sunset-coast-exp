@@ -81,7 +81,7 @@ src/game/effects.ts    胎痕与烟尘粒子
 ## 验证
 
 ```bash
-node verify/game-test.mjs   # 无头 Chrome + 确定性 tick，断言 53 项玩法
+node verify/game-test.mjs   # 无头 Chrome + 确定性 tick，断言 54 项玩法
 node verify/shots.mjs       # 输出全画质截图到 verify-shots/
 ```
 
