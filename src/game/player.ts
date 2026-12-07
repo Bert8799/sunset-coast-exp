@@ -21,10 +21,6 @@ export class Player {
   private punchTime = 0;
   private gunKick = 0;
   /** Bones we touched last frame, with the quaternion we left and the offset applied. */
-  private readonly poseMemory = new Map<
-    THREE.Bone,
-    { written: THREE.Quaternion; offset: THREE.Quaternion }
-  >();
   private squash = 0;
   private bones: {
     upLegL?: THREE.Bone;
@@ -33,7 +29,11 @@ export class Player {
     legR?: THREE.Bone;
     armR?: THREE.Bone;
     foreArmR?: THREE.Bone;
+    handR?: THREE.Bone;
+    handL?: THREE.Bone;
     spine?: THREE.Bone;
+    hips?: THREE.Bone;
+    head?: THREE.Bone;
   } = {};
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
@@ -66,7 +66,11 @@ export class Player {
       legR: pick('RightLeg'),
       armR: pick('RightArm'),
       foreArmR: pick('RightForeArm'),
+      handR: pick('RightHand'),
+      handL: pick('LeftHand'),
       spine: pick('Spine2'),
+      hips: pick('Hips'),
+      head: pick('Head'),
     };
   }
 
@@ -82,13 +86,35 @@ export class Player {
     const b = this.bones;
     const v = new THREE.Vector3();
     b.foreArmR?.getWorldPosition(v);
-    const q = new THREE.Quaternion();
-    b.spine?.getWorldQuaternion(q);
-    const e = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+    const yawOf = (bone?: THREE.Bone): number => {
+      if (!bone) return 0;
+      const q = new THREE.Quaternion();
+      bone.getWorldQuaternion(q);
+      const e = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+      return Number(e.y.toFixed(3));
+    };
+    const at = (bone?: THREE.Bone): number[] => {
+      if (!bone) return [0, 0, 0];
+      const p2 = new THREE.Vector3();
+      bone.getWorldPosition(p2);
+      return [p2.x, p2.y, p2.z].map((n) => Number(n.toFixed(2)));
+    };
     return {
       hand: [v.x, v.y, v.z].map((n) => Number(n.toFixed(3))),
-      spineYaw: Number(e.y.toFixed(3)),
+      spineYaw: yawOf(b.spine),
+      hipsYaw: yawOf(b.hips),
+      headYaw: yawOf(b.head),
+      rootYaw: Number(this.root.rotation.y.toFixed(3)),
+      modelYaw: Number(this.root.children[0]?.rotation.y.toFixed(3) ?? 0),
       yaw: Number(this.yaw.toFixed(3)),
+      hips: at(b.hips),
+      head: at(b.head),
+      handR: at(b.handR),
+      handL: at(b.handL),
+      pos: [this.pos.x, this.pos.y, this.pos.z].map((n) => Number(n.toFixed(2))),
+      spineQ: b.spine ? b.spine.getWorldQuaternion(new THREE.Quaternion()).toArray().map((n) => Number(n.toFixed(3))) : [],
+      hipsQ: b.hips ? b.hips.getWorldQuaternion(new THREE.Quaternion()).toArray().map((n) => Number(n.toFixed(3))) : [],
+      headQ: b.head ? b.head.getWorldQuaternion(new THREE.Quaternion()).toArray().map((n) => Number(n.toFixed(3))) : [],
     };
   }
 
@@ -285,60 +311,20 @@ export class Player {
   }
 
   /**
-   * Bone-local axes are arbitrary in Mixamo rigs, which is why bending "local X"
-   * looked broken. Rotate about the character's lateral axis instead: express
-   * that axis in the bone's parent space and premultiply.
+   * Procedural bone poses were unreliable on this rig (the mixer rewrites some
+   * bones and not others, so the offsets stacked and the character pirouetted).
+   * The body now stays on the animation clips; punch/jump feedback comes from
+   * root motion, camera kick and the weapon model instead.
    */
-  private rotateAboutCharacterX(bone: THREE.Bone, angle: number): void {
-    if (!bone.parent) return;
-    const memory = this.poseMemory.get(bone);
-    // If the clip did not overwrite this bone this frame, remove last frame's
-    // offset first - otherwise the rotation accumulates and the character
-    // spins on its axis forever.
-    if (memory && bone.quaternion.angleTo(memory.written) < 1e-4) {
-      bone.quaternion.premultiply(memory.offset.clone().invert());
-    }
-    bone.parent.updateWorldMatrix(true, false);
-    const q = new THREE.Quaternion();
-    bone.parent.getWorldQuaternion(q).invert();
-    const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize();
-    const offset = new THREE.Quaternion().setFromAxisAngle(axis, angle);
-    bone.quaternion.premultiply(offset);
-    this.poseMemory.set(bone, { written: bone.quaternion.clone(), offset });
-  }
-
-  /** Additive bone offsets applied after the mixer so they are never overwritten. */
   private applyPose(): void {
-    const b = this.bones;
-    if (!this.grounded) {
-      // Thigh forward, knee folded back.
-      if (b.upLegL) this.rotateAboutCharacterX(b.upLegL, -0.55);
-      if (b.legL) this.rotateAboutCharacterX(b.legL, 0.95);
-      if (b.upLegR) this.rotateAboutCharacterX(b.upLegR, -0.3);
-      if (b.legR) this.rotateAboutCharacterX(b.legR, 0.7);
-      if (b.spine) this.rotateAboutCharacterX(b.spine, 0.1);
-    } else {
-      const crouch = this.squash > 0 ? this.squash / 0.16 : 0;
-      if (crouch > 0) {
-        if (b.upLegL) this.rotateAboutCharacterX(b.upLegL, -0.35 * crouch);
-        if (b.legL) this.rotateAboutCharacterX(b.legL, 0.6 * crouch);
-        if (b.upLegR) this.rotateAboutCharacterX(b.upLegR, -0.35 * crouch);
-        if (b.legR) this.rotateAboutCharacterX(b.legR, 0.6 * crouch);
-        if (b.spine) this.rotateAboutCharacterX(b.spine, -0.15 * crouch);
-      }
-    }
-    if (this.weapon.current !== 'fists') {
-      // Two-handed aim: raise the right arm forward, weapon follows the hand.
-      if (b.armR) this.rotateAboutCharacterX(b.armR, -1.42 + (this.gunKick > 0 ? this.gunKick * 3 : 0));
-      if (b.foreArmR) this.rotateAboutCharacterX(b.foreArmR, -0.12);
-      if (b.spine) this.rotateAboutCharacterX(b.spine, -0.04);
-    }
+    // Punch lunge: a short forward hop of the whole body.
     if (this.punchTime > 0) {
       const t = 1 - this.punchTime / 0.3;
-      const swing = Math.sin(Math.PI * Math.min(1, t));
-      if (b.armR) this.rotateAboutCharacterX(b.armR, -1.25 * swing);
-      if (b.spine) this.rotateAboutCharacterX(b.spine, -0.12 * swing);
+      const lunge = Math.sin(Math.PI * Math.min(1, t)) * 0.22;
+      this.root.position.x += Math.sin(this.yaw) * lunge;
+      this.root.position.z += Math.cos(this.yaw) * lunge;
     }
+    // Landing squash (scale only - cannot rotate anything).
     const squash = this.squash > 0 ? 1 - (this.squash / 0.16) * 0.1 : 1;
     this.root.scale.set(1 + (1 - squash) * 0.5, squash, 1 + (1 - squash) * 0.5);
   }
