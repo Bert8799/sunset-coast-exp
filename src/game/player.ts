@@ -21,7 +21,8 @@ export class Player {
   private guns: { pistol: THREE.Object3D; rifle: THREE.Object3D } | null = null;
   private punchTime = 0;
   private gunKick = 0;
-  private aimAction: THREE.AnimationAction | null = null;
+  private aimPistol: THREE.AnimationAction | null = null;
+  private aimRifle: THREE.AnimationAction | null = null;
   private punchAction: THREE.AnimationAction | null = null;
   private jumpAction: THREE.AnimationAction | null = null;
   /** Bones we touched last frame, with the quaternion we left and the offset applied. */
@@ -60,6 +61,11 @@ export class Player {
 
   private buildActions(model: THREE.Object3D): void {
     if (!this.mixer) return;
+    const idle = this.actions.get('Idle');
+    if (idle) {
+      idle.reset().play();
+      this.mixer.update(0.25);
+    }
     const clipBones = new Map<string, THREE.Bone>();
     const add = (suffix: string, bone?: THREE.Bone): void => {
       if (bone) clipBones.set(suffix, bone);
@@ -81,11 +87,15 @@ export class Player {
       return action;
     };
 
-    this.aimAction = additive(clips.aim);
-    this.aimAction.setLoop(THREE.LoopOnce, 1);
-    this.aimAction.clampWhenFinished = true;
-    this.aimAction.play();
-    this.aimAction.setEffectiveWeight(1);
+    this.aimPistol = additive(clips.aimPistol);
+    this.aimPistol.setLoop(THREE.LoopOnce, 1);
+    this.aimPistol.clampWhenFinished = true;
+    this.aimPistol.play();
+
+    this.aimRifle = additive(clips.aimRifle);
+    this.aimRifle.setLoop(THREE.LoopOnce, 1);
+    this.aimRifle.clampWhenFinished = true;
+    this.aimRifle.play();
 
     this.punchAction = additive(clips.punch);
     this.punchAction.setLoop(THREE.LoopOnce, 1);
@@ -159,7 +169,10 @@ export class Player {
       hips: at(b.hips),
       head: at(b.head),
       handR: at(b.handR),
+      elbowR: at(b.foreArmR),
+      shoulderR: at(b.armR),
       handL: at(b.handL),
+      elbowL: at(b.foreArmL),
       pos: [this.pos.x, this.pos.y, this.pos.z].map((n) => Number(n.toFixed(2))),
       spineQ: b.spine ? b.spine.getWorldQuaternion(new THREE.Quaternion()).toArray().map((n) => Number(n.toFixed(3))) : [],
       hipsQ: b.hips ? b.hips.getWorldQuaternion(new THREE.Quaternion()).toArray().map((n) => Number(n.toFixed(3))) : [],
@@ -208,11 +221,14 @@ export class Player {
   }
 
   private applyWeapon(): void {
-    if (this.aimAction) {
-      const armed = this.weapon.current !== 'fists';
-      this.aimAction.setEffectiveWeight(armed ? 1 : 0);
-      this.aimAction.enabled = armed;
-    }
+    const w = this.weapon.current;
+    const setAim = (action: THREE.AnimationAction | null, on: boolean): void => {
+      if (!action) return;
+      action.setEffectiveWeight(on ? 1 : 0);
+      action.enabled = on;
+    };
+    setAim(this.aimPistol, w === 'pistol');
+    setAim(this.aimRifle, w === 'rifle');
     if (!this.guns) return;
     const active = this.weapon.current;
     this.guns.pistol.visible = this.visible && active === 'pistol';

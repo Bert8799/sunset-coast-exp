@@ -63,7 +63,8 @@ function twistLocal(ref: BoneRef, angle: number): THREE.Quaternion {
 }
 
 export interface AimClips {
-  aim: THREE.AnimationClip;
+  aimPistol: THREE.AnimationClip;
+  aimRifle: THREE.AnimationClip;
   punch: THREE.AnimationClip;
   jump: THREE.AnimationClip;
 }
@@ -129,27 +130,35 @@ export function buildCharacterClips(model: THREE.Object3D, bones: Map<string, TH
     return new THREE.AnimationClip(name, times[times.length - 1] ?? 0.1, tracks);
   };
 
-  const aimSteps: Step[] = [];
-  if (spine) aimSteps.push({ kind: 'twist', ref: spine, angle: 0.18 });
-  if (armR) aimSteps.push({ kind: 'aim', ref: armR, dir: new THREE.Vector3(0.34, -0.3, 0.9).normalize() });
-  if (foreR) aimSteps.push({ kind: 'aim', ref: foreR, dir: new THREE.Vector3(0.05, 0.06, 1).normalize() });
-  if (armL) aimSteps.push({ kind: 'aim', ref: armL, dir: new THREE.Vector3(-0.4, -0.42, 0.8).normalize() });
-  if (foreL) aimSteps.push({ kind: 'aim', ref: foreL, dir: new THREE.Vector3(0.2, 0.12, 1).normalize() });
+  // Pistol: one-handed, right arm forward and slightly inward.
+  const pistolSteps: Step[] = [];
+  if (spine) pistolSteps.push({ kind: 'twist', ref: spine, angle: -0.12 });
+  if (armR) pistolSteps.push({ kind: 'aim', ref: armR, dir: new THREE.Vector3(-0.2, -0.34, 0.92).normalize() });
+  if (foreR) pistolSteps.push({ kind: 'aim', ref: foreR, dir: new THREE.Vector3(0.04, 0.08, 1).normalize() });
+
+  // Rifle: both hands forward, left hand supporting under the barrel (no crossing).
+  const rifleSteps: Step[] = [];
+  if (spine) rifleSteps.push({ kind: 'twist', ref: spine, angle: -0.1 });
+  if (armR) rifleSteps.push({ kind: 'aim', ref: armR, dir: new THREE.Vector3(-0.18, -0.32, 0.93).normalize() });
+  if (foreR) rifleSteps.push({ kind: 'aim', ref: foreR, dir: new THREE.Vector3(0.06, 0.06, 1).normalize() });
+  if (armL) rifleSteps.push({ kind: 'aim', ref: armL, dir: new THREE.Vector3(0.26, -0.45, 0.85).normalize() });
+  if (foreL) rifleSteps.push({ kind: 'aim', ref: foreL, dir: new THREE.Vector3(-0.18, 0.08, 0.98).normalize() });
 
   const punchSteps: Step[] = [];
   if (spine) punchSteps.push({ kind: 'twist', ref: spine, angle: -0.16 });
-  if (armR) punchSteps.push({ kind: 'aim', ref: armR, dir: new THREE.Vector3(0.1, -0.02, 1).normalize() });
-  if (foreR) punchSteps.push({ kind: 'aim', ref: foreR, dir: new THREE.Vector3(0.02, 0.02, 1).normalize() });
+  if (armR) punchSteps.push({ kind: 'aim', ref: armR, dir: new THREE.Vector3(-0.06, -0.04, 1).normalize() });
+  if (foreR) punchSteps.push({ kind: 'aim', ref: foreR, dir: new THREE.Vector3(0.0, 0.02, 1).normalize() });
 
   const jumpSteps: Step[] = [];
   if (upLegL) jumpSteps.push({ kind: 'aim', ref: upLegL, dir: new THREE.Vector3(0, -0.72, 0.66).normalize() });
   if (legL) jumpSteps.push({ kind: 'aim', ref: legL, dir: new THREE.Vector3(0, -0.42, 0.9).normalize() });
   if (upLegR) jumpSteps.push({ kind: 'aim', ref: upLegR, dir: new THREE.Vector3(0, -0.78, 0.58).normalize() });
   if (legR) jumpSteps.push({ kind: 'aim', ref: legR, dir: new THREE.Vector3(0, -0.5, 0.86).normalize() });
-  if (armR) jumpSteps.push({ kind: 'aim', ref: armR, dir: new THREE.Vector3(0.5, 0.55, 0.66).normalize() });
+  if (armR) jumpSteps.push({ kind: 'aim', ref: armR, dir: new THREE.Vector3(-0.5, 0.55, 0.66).normalize() });
   if (armL) jumpSteps.push({ kind: 'aim', ref: armL, dir: new THREE.Vector3(-0.5, 0.55, 0.66).normalize() });
 
-  const aim = build('Aim', [0, 0.18], [[], aimSteps], [spine, armR, foreR, armL, foreL]);
+  const aimPistol = build('AimPistol', [0, 0.18], [[], pistolSteps], [spine, armR, foreR]);
+  const aimRifle = build('AimRifle', [0, 0.18], [[], rifleSteps], [spine, armR, foreR, armL, foreL]);
   const punch = build('Punch', [0, 0.09, 0.18, 0.36], [[], punchSteps, punchSteps, []], [spine, armR, foreR]);
   const jump = build('Jump', [0, 0.16, 0.4, 0.62], [[], jumpSteps, jumpSteps, []], [
     upLegL,
@@ -160,5 +169,5 @@ export function buildCharacterClips(model: THREE.Object3D, bones: Map<string, TH
     armL,
   ]);
 
-  return { aim, punch, jump };
+  return { aimPistol, aimRifle, punch, jump };
 }
