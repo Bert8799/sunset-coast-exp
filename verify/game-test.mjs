@@ -294,6 +294,9 @@ const moved = t0.map((p, i) => Math.hypot((t1[i]?.x ?? p.x) - p.x, (t1[i]?.z ?? 
 check('traffic cars drive their loops', moved.filter((d) => d > 12).length >= t0.length - 1, { moved: moved.map(Math.round), count: t0.length, peds: ped0 });
 
 // 4c. exit the car, then carjack a cruising car
+await evaluate('window.__game.wanted(0)');
+await tick(3);
+await evaluate('window.__game.healPlayer()');
 const parkedNow = JSON.parse(await evaluate('JSON.stringify(window.__game.parkedPos())'));
 const parkedTarget = parkedNow.find((q) => q.id !== 'police') ?? parkedNow[0] ?? { x: 71.2, z: -14 };
 await evaluate(`window.__game.teleport(${parkedTarget.x + 1.4}, ${parkedTarget.z}, 0)`);
@@ -747,8 +750,10 @@ await evaluate('window.__game.wanted(0)');
 await tick(0.4);
 await evaluate('window.__game.healPlayer()');
 await evaluate('window.__game.teleport(74, 14, 0)');
-await evaluate('window.__game.wanted(1)');
-await tick(7);
+for (let i = 0; i < 12; i++) {
+  await evaluate('window.__game.wanted(1)');
+  await tick(0.6);
+}
 const afterRetaliate = await state();
 check('cops open fire on a wanted player', afterRetaliate.health < afterRetaliate.maxHealth, {
   health: afterRetaliate.health,
@@ -834,6 +839,7 @@ await evaluate('window.__game.exitInterior()');
 // 8q. cars take damage and explode
 const readyForCrash = await ensureDriving(70, 10, 0);
 if (readyForCrash) {
+  await evaluate('window.__game.healCar()');
   const hpBefore = (await state()).carHealth;
   await evaluate('window.__game.damageCar(45)');
   await tick(0.15);

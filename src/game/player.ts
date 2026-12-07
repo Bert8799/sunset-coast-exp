@@ -1,3 +1,4 @@
+import { buildCharacterClips } from './animations.ts';
 import * as THREE from 'three';
 import { groundHeightAt, type ColliderWorld } from './collision.ts';
 import { PLAYER } from './constants.ts';
@@ -20,6 +21,9 @@ export class Player {
   private guns: { pistol: THREE.Object3D; rifle: THREE.Object3D } | null = null;
   private punchTime = 0;
   private gunKick = 0;
+  private aimAction: THREE.AnimationAction | null = null;
+  private punchAction: THREE.AnimationAction | null = null;
+  private jumpAction: THREE.AnimationAction | null = null;
   /** Bones we touched last frame, with the quaternion we left and the offset applied. */
   private squash = 0;
   private bones: {
@@ -29,6 +33,8 @@ export class Player {
     legR?: THREE.Bone;
     armR?: THREE.Bone;
     foreArmR?: THREE.Bone;
+    armL?: THREE.Bone;
+    foreArmL?: THREE.Bone;
     handR?: THREE.Bone;
     handL?: THREE.Bone;
     spine?: THREE.Bone;
@@ -49,6 +55,47 @@ export class Player {
     }
     this.buildRing();
     this.cacheBones(model);
+    this.buildActions(model);
+  }
+
+  private buildActions(model: THREE.Object3D): void {
+    if (!this.mixer) return;
+    const clipBones = new Map<string, THREE.Bone>();
+    const add = (suffix: string, bone?: THREE.Bone): void => {
+      if (bone) clipBones.set(suffix, bone);
+    };
+    add('RightArm', this.bones.armR);
+    add('RightForeArm', this.bones.foreArmR);
+    add('LeftArm', this.bones.armL);
+    add('LeftForeArm', this.bones.foreArmL);
+    add('Spine2', this.bones.spine);
+    add('LeftUpLeg', this.bones.upLegL);
+    add('LeftLeg', this.bones.legL);
+    add('RightUpLeg', this.bones.upLegR);
+    add('RightLeg', this.bones.legR);
+
+    const clips = buildCharacterClips(model, clipBones);
+    const additive = (clip: THREE.AnimationClip): THREE.AnimationAction => {
+      const action = this.mixer!.clipAction(THREE.AnimationUtils.makeClipAdditive(clip, 0));
+      action.blendMode = THREE.AdditiveAnimationBlendMode;
+      return action;
+    };
+
+    this.aimAction = additive(clips.aim);
+    this.aimAction.setLoop(THREE.LoopOnce, 1);
+    this.aimAction.clampWhenFinished = true;
+    this.aimAction.play();
+    this.aimAction.setEffectiveWeight(1);
+
+    this.punchAction = additive(clips.punch);
+    this.punchAction.setLoop(THREE.LoopOnce, 1);
+    this.punchAction.clampWhenFinished = false;
+    this.punchAction.enabled = false;
+
+    this.jumpAction = additive(clips.jump);
+    this.jumpAction.setLoop(THREE.LoopOnce, 1);
+    this.jumpAction.clampWhenFinished = false;
+    this.jumpAction.enabled = false;
   }
 
   private cacheBones(model: THREE.Object3D): void {
@@ -66,6 +113,8 @@ export class Player {
       legR: pick('RightLeg'),
       armR: pick('RightArm'),
       foreArmR: pick('RightForeArm'),
+      armL: pick('LeftArm'),
+      foreArmL: pick('LeftForeArm'),
       handR: pick('RightHand'),
       handL: pick('LeftHand'),
       spine: pick('Spine2'),
@@ -159,6 +208,11 @@ export class Player {
   }
 
   private applyWeapon(): void {
+    if (this.aimAction) {
+      const armed = this.weapon.current !== 'fists';
+      this.aimAction.setEffectiveWeight(armed ? 1 : 0);
+      this.aimAction.enabled = armed;
+    }
     if (!this.guns) return;
     const active = this.weapon.current;
     this.guns.pistol.visible = this.visible && active === 'pistol';
@@ -173,6 +227,11 @@ export class Player {
   /** Trigger the punch swing pose. */
   punch(): void {
     this.punchTime = 0.3;
+    if (this.punchAction) {
+      this.punchAction.reset();
+      this.punchAction.setEffectiveWeight(1);
+      this.punchAction.play();
+    }
   }
 
   /** Plays the clip named `name` (Idle / Walk / Run) with a short crossfade. */
@@ -228,6 +287,11 @@ export class Player {
     if (!this.grounded) return;
     this.grounded = false;
     this.velY = PLAYER.jumpSpeed;
+    if (this.jumpAction) {
+      this.jumpAction.reset();
+      this.jumpAction.setEffectiveWeight(1);
+      this.jumpAction.play();
+    }
   }
 
   get airborne(): boolean {
