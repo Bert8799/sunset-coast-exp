@@ -15,6 +15,35 @@ Read `docs/GAME_BRIEF.md`, `contracts/DESIGN_CONTRACT.md`, and the active milest
 - Wire dependencies and lifecycle in `src/main.ts`. Keep private state mutations in the owning module. Use lightweight collision math and keep heavyweight physics engines out of the runtime.
 - Expose `window.__GAME_DEBUG__` as contracted. Route test input and frame advancement through the production simulation.
 
+## Working discipline
+
+Ship code. The milestone is judged on a running build, not on analysis.
+
+- **Deliver first, refine only if a check fails.** Write the whole milestone in one
+  pass. Do not aim for perfect geometry, perfect tuning, or exhaustive edge cases on
+  the first attempt. A build that runs and satisfies the assertions beats an elegant
+  one that never lands.
+- **Do not deliberate.** No long internal debate about approaches. Pick the simplest
+  implementation that meets the criterion and write it. If two options are close,
+  take the first.
+- **Read the inputs once.** Your prompt already carries the brief, both contracts,
+  and the milestone handoff. Do not re-open anything under `contracts/`, do not
+  re-`cat` `docs/GAME_BRIEF.md`, and do not run `git log` or `git show`. When you
+  need one exact literal from a contract, read that numbered range once.
+- **Never survey the package tree.** Import Three.js addons from their documented
+  paths: `three/examples/jsm/loaders/GLTFLoader.js`,
+  `three/examples/jsm/loaders/DRACOLoader.js`,
+  `three/examples/jsm/controls/OrbitControls.js`,
+  `three/examples/jsm/utils/SkeletonUtils.js`. Never `find`, `ls -R`, `rg`, or
+  `grep` inside `node_modules/`. A wrong import path reports itself.
+- **Write whole modules.** Create each file with its complete implementation in a
+  single write. Do not stub an interface and return to it three times.
+- **At most two fix rounds.** Run the checks once at the end. If they fail, fix the
+  reported errors in one batch and run them once more. If they still fail, stop and
+  report the exact error instead of iterating.
+- **Do not narrate.** Skip restating the plan, the contract, or your intentions.
+  Report only a build failure or the finished milestone.
+
 ## Build the simulation first
 
 - Give each state transition one owner. Sample held inputs on simulation ticks and consume pressed edges once. Use fixed steps for movement, collision, cooldowns, and transitions. Route normal rendering and deterministic advancement through the same simulation.

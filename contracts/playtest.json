@@ -1,0 +1,3112 @@
+{
+  "version": 2,
+  "assets": [
+    {
+      "id": "player",
+      "path": "/models/player.glb",
+      "bounds": {
+        "width": 1.733,
+        "height": 1.75,
+        "length": 0.315,
+        "minY": -0
+      }
+    },
+    {
+      "id": "car_sport",
+      "path": "/models/car_sport.glb",
+      "bounds": {
+        "width": 2.509,
+        "height": 1.134,
+        "length": 4.3,
+        "minY": 0
+      }
+    },
+    {
+      "id": "car_sedan",
+      "path": "/models/car_sedan.glb",
+      "bounds": {
+        "width": 1.959,
+        "height": 1.411,
+        "length": 4.5,
+        "minY": 0
+      }
+    },
+    {
+      "id": "car_suv",
+      "path": "/models/car_suv.glb",
+      "bounds": {
+        "width": 2.118,
+        "height": 1.785,
+        "length": 4.6,
+        "minY": 0
+      }
+    },
+    {
+      "id": "car_police",
+      "path": "/models/car_police.glb",
+      "bounds": {
+        "width": 2.166,
+        "height": 1.832,
+        "length": 4.55,
+        "minY": 0
+      }
+    },
+    {
+      "id": "prop_hydrant",
+      "path": "/models/prop_hydrant.glb",
+      "bounds": {
+        "width": 0.6,
+        "height": 0.9,
+        "length": 0.465,
+        "minY": 0
+      }
+    },
+    {
+      "id": "prop_crate",
+      "path": "/models/prop_crate.glb",
+      "bounds": {
+        "width": 0.8,
+        "height": 0.8,
+        "length": 0.8,
+        "minY": 0
+      }
+    }
+  ],
+  "milestones": {
+    "M1": {
+      "objective": "Prove the complete coast is traversable at golden-hour quality, with readable Deco landmarks, reference-faithful two-tier palm crowns, a grounded camera-relative controller, blended locomotion, and the two Creative+ street and tower reveals.",
+      "requirements": {
+        "REQ-01": "From the seeded spawn, the player can walk a continuous loop through the Deco promenade, palm roundabout and boulevard, seawall park, and white-sand drift arena, then return; world.connectedZoneCount is 4, every route has at least 2.4 m clear width for the player footprint, the beach-access opening is at least 12 m wide, and each zone's landmark is visible from its approach before the zone is entered.",
+        "REQ-02": "In the golden-hour playable view, west-side buildings read as layered pastel Art Deco forms with rounded eyebrow ledges, stepped parapets, vertical ribs or portholes, neon signs, and café awnings; every play-distance palm crown is a two-tier cluster of at least eight thin, flat, curved blade fronds per tier with a downward arc, slight tip droop, visible gaps, and lighter upper versus darker lower green, never a solid conical or pyramidal crown; plaster, glass, metal, terrazzo, sand, and water have visibly distinct value and roughness; the supplied sunset HDRI lights the scene with a low warm eastern key, cool violet fill, long westward shadows, and contact shadows under palms, props, vehicles, and the lifeguard tower; palm.sampledCrownCount is above 0, palm.crownSolidVolumeCount is 0, palm.frondTierCount is 2, palm.frondCountPerTier is at least 8, palm.frondBladeThicknessM is below 0.06, palm.minFrondGapM is above 0.12, palm.frondArcDeg is above 20, palm.frondTipDroopDeg is between 15 and 60, palm.tierGreenDelta is above 0.06, palm.maxSampleDistanceM is below 20, and world.contactShadowCount is above 0.",
+        "REQ-03": "With W held for 30 fixed frames from the follow view, player.pos advances more than 1.5 m along camera.groundForward, and with D held for 30 frames it advances more than 0.75 m along camera.groundRight, both measured from live player transforms and with player.supportErrorAbsM below 0.05 m for the walking surface at each sample.",
+        "REQ-04": "After 12 idle frames, player.animation is Idle and player.locomotionBlend is below 0.10; after 30 forward frames it is Walk with locomotionBlend above 0.60; after adding Shift for 30 frames it is Run with locomotionBlend above 0.85; no bone pops or foot sliding are visible in the paired captures.",
+        "REQ-05": "The topdown diagnostic view shows a one-metre world grid, north and sea axes, every loaded model as a labelled AABB at its measured bounds, the player and vehicle support points, and route-clearance bands; diagnostic.gridUnitMeters is 1 and diagnostic.assetBoundsVisible is true.",
+        "REQ-17": "[Creative+] On the seawall approach at least 30 m before the beach opening, the turquoise-and-coral lifeguard tower enters the sightline as a clear silhouette with reveal.approachDistanceToOpeningM above 30 and reveal.lifeguardTowerVisible true; from the beach opening, its coral stair rail overlaps the low sun with reveal.towerSunOverlapDeg above 0.5, and the reveal uses no blocking popup while remaining visible from the beach route.",
+        "REQ-18": "[Creative+] At dusk the café awnings run a slow 0.08 to 0.15 Hz wave along the Deco frontage while neon window luminance pulses out of phase; ambient.awningCount is at least 6, ambient.neonLuminance is above 0.2, and ambient.awningWavePhase changes over 60 frames without masking the route or prompts."
+      },
+      "steps": [
+        {
+          "view": "topdown"
+        },
+        {
+          "advance": 12
+        },
+        {
+          "shot": {
+            "name": "m1-diagnostic",
+            "requirements": [
+              "REQ-01",
+              "REQ-05"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-01",
+            "path": "world.connectedZoneCount",
+            "op": "eq",
+            "value": 4
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-01",
+            "path": "world.routeClearanceM",
+            "op": "gt",
+            "value": 2.4
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-01",
+            "path": "world.beachOpeningClearanceM",
+            "op": "gt",
+            "value": 12
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-01",
+            "path": "world.landmarkVisibleCount",
+            "op": "eq",
+            "value": 4
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-05",
+            "path": "diagnostic.gridUnitMeters",
+            "op": "eq",
+            "value": 1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-05",
+            "path": "diagnostic.assetBoundsVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "view": "deco"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "shot": {
+            "name": "m1-deco-rhythm",
+            "requirements": [
+              "REQ-02",
+              "REQ-18"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "world.hdriActive",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "world.materialsDistinctCount",
+            "op": "gt",
+            "value": 5
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "world.contactShadowCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "world.shadowLengthRatio",
+            "op": "gt",
+            "value": 4
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-18",
+            "path": "ambient.awningCount",
+            "op": "gt",
+            "value": 5
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-18",
+            "path": "ambient.awningWaveHz",
+            "op": "gt",
+            "value": 0.08
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-18",
+            "path": "ambient.awningWaveHz",
+            "op": "lt",
+            "value": 0.15
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-18",
+            "path": "ambient.neonLuminance",
+            "op": "gt",
+            "value": 0.2
+          }
+        },
+        {
+          "advance": 60
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-18",
+            "path": "ambient.awningWavePhase",
+            "op": "changed"
+          }
+        },
+        {
+          "view": "approach"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "shot": {
+            "name": "m1-tower-approach",
+            "requirements": [
+              "REQ-17"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-17",
+            "path": "reveal.approachDistanceToOpeningM",
+            "op": "gt",
+            "value": 30
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-17",
+            "path": "reveal.lifeguardTowerVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "view": "beach"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "shot": {
+            "name": "m1-tower-reveal",
+            "requirements": [
+              "REQ-17"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-17",
+            "path": "reveal.lifeguardTowerVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-17",
+            "path": "reveal.towerSunOverlapDeg",
+            "op": "gt",
+            "value": 0.5
+          }
+        },
+        {
+          "view": "follow"
+        },
+        {
+          "advance": 12
+        },
+        {
+          "shot": {
+            "name": "m1-follow-before",
+            "requirements": [
+              "REQ-04"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "player.animation",
+            "op": "eq",
+            "value": "Idle"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "player.locomotionBlend",
+            "op": "lt",
+            "value": 0.1
+          }
+        },
+        {
+          "down": "KeyW"
+        },
+        {
+          "advance": 30
+        },
+        {
+          "up": "KeyW"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.forwardDeltaCamera",
+            "op": "gt",
+            "value": 1.5
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.supportErrorAbsM",
+            "op": "lt",
+            "value": 0.05
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "player.animation",
+            "op": "eq",
+            "value": "Walk"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "player.locomotionBlend",
+            "op": "gt",
+            "value": 0.6
+          }
+        },
+        {
+          "shot": {
+            "name": "m1-walk",
+            "requirements": [
+              "REQ-03",
+              "REQ-04"
+            ]
+          }
+        },
+        {
+          "shot": {
+            "name": "m1-palm-play",
+            "requirements": [
+              "REQ-02"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "palm.sampledCrownCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "palm.crownSolidVolumeCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "palm.frondTierCount",
+            "op": "eq",
+            "value": 2
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "palm.frondCountPerTier",
+            "op": "gt",
+            "value": 7
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "palm.frondBladeThicknessM",
+            "op": "lt",
+            "value": 0.06
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "palm.minFrondGapM",
+            "op": "gt",
+            "value": 0.12
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "palm.frondArcDeg",
+            "op": "gt",
+            "value": 20
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "palm.frondTipDroopDeg",
+            "op": "gt",
+            "value": 15
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "palm.frondTipDroopDeg",
+            "op": "lt",
+            "value": 60
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "palm.tierGreenDelta",
+            "op": "gt",
+            "value": 0.06
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-02",
+            "path": "palm.maxSampleDistanceM",
+            "op": "lt",
+            "value": 20
+          }
+        },
+        {
+          "down": "KeyW"
+        },
+        {
+          "down": "ShiftLeft"
+        },
+        {
+          "advance": 30
+        },
+        {
+          "up": "KeyW"
+        },
+        {
+          "up": "ShiftLeft"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "player.animation",
+            "op": "eq",
+            "value": "Run"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-04",
+            "path": "player.locomotionBlend",
+            "op": "gt",
+            "value": 0.85
+          }
+        },
+        {
+          "shot": {
+            "name": "m1-after-move",
+            "requirements": [
+              "REQ-03",
+              "REQ-04"
+            ]
+          }
+        },
+        {
+          "down": "KeyD"
+        },
+        {
+          "advance": 30
+        },
+        {
+          "up": "KeyD"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.rightDeltaCamera",
+            "op": "gt",
+            "value": 0.75
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.supportErrorAbsM",
+            "op": "lt",
+            "value": 0.05
+          }
+        }
+      ]
+    },
+    "M2": {
+      "objective": "Prove vehicle entry, differentiated handling, handbrake drift feedback, and destructible roadside recovery inside the M1 world.",
+      "requirements": {
+        "REQ-06": "Within 2.2 m of a parked car, F enters and player.mode reaches driving within four fixed frames with vehicle.occupiedBy player; pressing F again exits to the measured support height with player.supportErrorAbsM below 0.05 m. On F beside a moving NPC car, warmup.driverCompiled is true before any carjack assertion, and the theft is a short doorless staged sequence driven by root transforms and timing rather than new skeletal clips or door geometry: carjack.stagesSeen equals [approach, driverAway, seated] in that order; approach occupies frames 1–3 with player.mode entering and carjack.playerVisible true; at the first driverAway frame on fixed frame 4 the player root is hidden, carjack.playerVisible is false, the prewarmed NPC driver becomes visible already clear of the car with carjack.driverVisible true and npc.ejectedDriverState panic, and no mesh is added at the driver-side door position; driverAway occupies frames 4–15 while that driver walks away from the car; at seated on fixed frame 16 player.mode reaches driving with vehicle.occupiedBy player, carjack.playerVisible stays false, carjack.driverVisible stays true, carjack.transitionFrames is between 10 and 20, and carjack.addedMeshCount is 0; carjack.preparedBeforeStart is true, carjack.assetReloadCount is 0, carjack.maxPlayerStepM is below 0.75 m, occupancy transfers without a load or teleport jump, and no carjack frame allocates geometry or materials; the whole M3 replay measured through the instrumented step-and-render path keeps perf.maxFrameMs below 50, perf.p95FrameMs below 25, and perf.rendersPerAnimationFrame never above 1.",
+        "REQ-07": "Each of the four manifest cars has a distinct acceleration, grip, and yaw-gain profile; from a cold-launch car at rest with W held for 60 fixed frames the active sedan advances more than 2.0 m with speed above 2.0 m/s, and handling.deltaSportToSedanGrip is above 0.05 with handling.deltaSportToSedanAccel above 0.3 m/s2. Steering follows the driver's visual expectation: from the cold-launch rest state, holding W then adding D for 20 fixed frames changes vehicle.headingDelta to below -0.05 rad while forward speed is positive; holding S then adding D for 20 fixed frames while reversing changes it to above +0.05 rad; yaw rate is multiplied by the sign of current forward speed.",
+        "REQ-08": "With W, Space, and D held for 45 fixed frames, the car reaches vehicle.drift.lateralSpeed above 2.0 m/s with more than 10 smoke particles, skidTemp above 0.4, bodyRollAbs above 0.5 degrees, bodyPitchAbs above 0.2 degrees, headlightsOn true, and the maximum of the four wheel-contact errors below 0.05 m.",
+        "REQ-09": "Driving into a crate or hydrant changes props.crate.state or props.hydrant.state from intact to broken, spawns at least three debris pieces, and the car recovers by reversing at least 1.0 m without leaving the collision volume; the props remain broken and collision-free after recovery."
+      },
+      "steps": [
+        {
+          "view": "chase"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "shot": {
+            "name": "m2-car-before",
+            "requirements": [
+              "REQ-06",
+              "REQ-07"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "player.nearestCarDistance",
+            "op": "lt",
+            "value": 2.2
+          }
+        },
+        {
+          "down": "KeyF"
+        },
+        {
+          "advance": 4
+        },
+        {
+          "up": "KeyF"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "vehicle.occupiedBy",
+            "op": "eq",
+            "value": "player"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "player.mode",
+            "op": "eq",
+            "value": "driving"
+          }
+        },
+        {
+          "down": "KeyW"
+        },
+        {
+          "advance": 1
+        },
+        {
+          "down": "KeyD"
+        },
+        {
+          "advance": 20
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-07",
+            "path": "vehicle.headingDelta",
+            "op": "lt",
+            "value": -0.05
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-07",
+            "path": "vehicle.speed",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "shot": {
+            "name": "m2-steer-forward",
+            "requirements": [
+              "REQ-07"
+            ]
+          }
+        },
+        {
+          "up": "KeyD"
+        },
+        {
+          "advance": 39
+        },
+        {
+          "up": "KeyW"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-07",
+            "path": "vehicle.signedForwardDistance",
+            "op": "gt",
+            "value": 2
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-07",
+            "path": "vehicle.speed",
+            "op": "gt",
+            "value": 2
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-07",
+            "path": "handling.deltaSportToSedanGrip",
+            "op": "gt",
+            "value": 0.05
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-07",
+            "path": "handling.deltaSportToSedanAccel",
+            "op": "gt",
+            "value": 0.3
+          }
+        },
+        {
+          "down": "KeyW"
+        },
+        {
+          "down": "Space"
+        },
+        {
+          "down": "KeyD"
+        },
+        {
+          "advance": 45
+        },
+        {
+          "shot": {
+            "name": "m2-drift",
+            "requirements": [
+              "REQ-08"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-08",
+            "path": "vehicle.drift.lateralSpeed",
+            "op": "gt",
+            "value": 2
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-08",
+            "path": "vehicle.drift.smokeParticles",
+            "op": "gt",
+            "value": 10
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-08",
+            "path": "vehicle.drift.skidTemp",
+            "op": "gt",
+            "value": 0.4
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-08",
+            "path": "vehicle.bodyRollAbs",
+            "op": "gt",
+            "value": 0.5
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-08",
+            "path": "vehicle.bodyPitchAbs",
+            "op": "gt",
+            "value": 0.2
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-08",
+            "path": "vehicle.headlightsOn",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-08",
+            "path": "vehicle.wheelContactError",
+            "op": "lt",
+            "value": 0.05
+          }
+        },
+        {
+          "up": "Space"
+        },
+        {
+          "up": "KeyD"
+        },
+        {
+          "advance": 20
+        },
+        {
+          "up": "KeyW"
+        },
+        {
+          "view": "topdown"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "shot": {
+            "name": "m2-destruction-topdown",
+            "requirements": [
+              "REQ-09"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-09",
+            "path": "props.crate.state",
+            "op": "eq",
+            "value": "broken"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-09",
+            "path": "props.debrisCount",
+            "op": "gt",
+            "value": 2
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-09",
+            "path": "props.crate.collisionDisabled",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "down": "KeyS"
+        },
+        {
+          "advance": 45
+        },
+        {
+          "up": "KeyS"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-09",
+            "path": "vehicle.reverseDistance",
+            "op": "gt",
+            "value": 1
+          }
+        },
+        {
+          "view": "chase"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "down": "KeyS"
+        },
+        {
+          "advance": 1
+        },
+        {
+          "down": "KeyD"
+        },
+        {
+          "advance": 20
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-07",
+            "path": "vehicle.headingDelta",
+            "op": "gt",
+            "value": 0.05
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-07",
+            "path": "vehicle.speed",
+            "op": "lt",
+            "value": 0
+          }
+        },
+        {
+          "shot": {
+            "name": "m2-steer-reverse",
+            "requirements": [
+              "REQ-07"
+            ]
+          }
+        },
+        {
+          "up": "KeyD"
+        },
+        {
+          "up": "KeyS"
+        }
+      ]
+    },
+    "M3": {
+      "objective": "Prove moving-car theft plays as a short doorless three-stage sequence (approach, driverAway, seated): the player hides within four frames, the prewarmed driver appears already clear of the car and immediately panics away, no door or added mesh is created, and the carjack produces a sustained pursuit whose level is still active at frames 60 and 180 with a cruiser dispatched by frame 90 and no escape eligibility from an empty police set; the ejected driver later panics with nearby pedestrians, and gradually dispatched police close separation into an arrest settlement while the chase camera pushes in to keep the player car unobstructed and centered.",
+      "requirements": {
+        "REQ-06": "Within 2.2 m of a parked car, F enters and player.mode reaches driving within four fixed frames with vehicle.occupiedBy player; pressing F again exits to the measured support height with player.supportErrorAbsM below 0.05 m. On F beside a moving NPC car, warmup.driverCompiled is true before any carjack assertion, and the theft is a short doorless staged sequence driven by root transforms and timing rather than new skeletal clips or door geometry: carjack.stagesSeen equals [approach, driverAway, seated] in that order; approach occupies frames 1–3 with player.mode entering and carjack.playerVisible true; at the first driverAway frame on fixed frame 4 the player root is hidden, carjack.playerVisible is false, the prewarmed NPC driver becomes visible already clear of the car with carjack.driverVisible true and npc.ejectedDriverState panic, and no mesh is added at the driver-side door position; driverAway occupies frames 4–15 while that driver walks away from the car; at seated on fixed frame 16 player.mode reaches driving with vehicle.occupiedBy player, carjack.playerVisible stays false, carjack.driverVisible stays true, carjack.transitionFrames is between 10 and 20, and carjack.addedMeshCount is 0; carjack.preparedBeforeStart is true, carjack.assetReloadCount is 0, carjack.maxPlayerStepM is below 0.75 m, occupancy transfers without a load or teleport jump, and no carjack frame allocates geometry or materials; the whole M3 replay measured through the instrumented step-and-render path keeps perf.maxFrameMs below 50, perf.p95FrameMs below 25, and perf.rendersPerAnimationFrame never above 1.",
+        "REQ-10": "Pedestrians within 12 m of a high-speed player vehicle or an active siren enter panic for at least 90 frames; npc.panicCount increases by at least 3, npc.panicTravel exceeds 1.0 m over 60 fixed frames, and npc.panicDurationFrames is above 89. The driver ejected by a moving-car theft becomes visible at the driver-side door position within 2.2 m of that door and is immediately in panic, then runs away from the car: at the first driverAway frame npc.ejectedDriverDistanceToDoorM is below 2.2 and npc.ejectedDriverState is panic, and npc.ejectedDriverTravelFromDoorM exceeds 1.0 m over the 60 fixed frames after ejection.",
+        "REQ-11": "When wanted.level reaches at least 1, police dispatch is gradual: police.maxSpawnsPerStep is 1, police.dispatchStepCount is at least 2, police.minSpawnDistanceM is above 60 m, police.spawnedOutsideViewAll is true, and perf.maxFrameTimeMsDuringDispatch stays below 50; at least two cruisers end up active on distinct road approaches with police.initialSeparation above 12 m, and after 180 fixed frames police.currentSeparation is below 8 m while police.approachLaneCount is above 1 and a drivable route remains visible with police.clearRouteWidthM above 2.4 m. Before each chase render the camera tests every police AABB against the segment from the camera to the player car and against a 4 m near volume; on a hit it shortens the boom along its current direction until clear, never below 3.5 m, and restores at 8 m/s when clear. At the m3-panic chase capture (the first M3 chase capture after the fixed frame-180 check) camera.occluderCount is 0 after the push-in gate; once the cruiser closes at m3-police-close camera.occluderPushInM is above 0.10 m, camera.occluderCount is 0, and camera.boomDistanceM stays above 3.4 m; by m3-arrest-settled camera.occluderMaxPushInM is above 0.10 m, camera.occluderPushInM is below 0.05 m, and camera.occluderRestoreRateMps is between 7 and 9; in every M3 chase capture camera.playerScreenXNorm and camera.playerScreenYNorm stay between 0.30 and 0.70, so the player car and its forward route remain unobstructed.",
+        "REQ-12": "A carjack raises wanted.level to at least 1 and starts a real pursuit: at fixed frame 60 after the theft wanted.level is still at least 1 and wanted.outcome is none, by fixed frame 90 police.activeCount is above 0, and at fixed frame 180 wanted.level is still at least 1 and wanted.outcome is none. wanted.escapeEligible is false at fixed frame 60 and never becomes true from an empty police set: it requires at least one dispatched cruiser and the player more than 60 m from it, and until then wanted.leadDurationFrames stays 0, so no dispatch gap can settle escaped. Once eligible, a clean high-speed run with wanted.leadM above 60 m and wanted.leadDurationFrames at least 180 reaches wanted.outcome of escaped with wanted.pursuitActive false; stopping while boxed in by police reaches wanted.outcome of arrested with wanted.pursuitActive false; either settlement clears the pursuit with police.activeCount 0 and updates the HUD."
+      },
+      "steps": [
+        {
+          "view": "road"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "warmup.driverCompiled",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "shot": {
+            "name": "m3-carjack-approach",
+            "requirements": [
+              "REQ-06"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "player.nearestCarDistance",
+            "op": "lt",
+            "value": 2.2
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "player.mode",
+            "op": "eq",
+            "value": "onFoot"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.preparedBeforeStart",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "down": "KeyF"
+        },
+        {
+          "advance": 1
+        },
+        {
+          "up": "KeyF"
+        },
+        {
+          "advance": 1
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "player.mode",
+            "op": "eq",
+            "value": "entering"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.currentStage",
+            "op": "eq",
+            "value": "approach"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.preparedBeforeStart",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "advance": 2
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.currentStage",
+            "op": "eq",
+            "value": "driverAway"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.stagesSeen",
+            "op": "eq",
+            "value": [
+              "approach",
+              "driverAway"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.playerVisible",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.driverVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "npc.ejectedDriverState",
+            "op": "eq",
+            "value": "panic"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "npc.ejectedDriverDistanceToDoorM",
+            "op": "lt",
+            "value": 2.2
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "npc.ejectedDriverState",
+            "op": "eq",
+            "value": "panic"
+          }
+        },
+        {
+          "shot": {
+            "name": "m3-driver-away",
+            "requirements": [
+              "REQ-06",
+              "REQ-10"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.addedMeshCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "advance": 11
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.currentStage",
+            "op": "eq",
+            "value": "driverAway"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.driverVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "advance": 1
+        },
+        {
+          "shot": {
+            "name": "m3-carjack-complete",
+            "requirements": [
+              "REQ-06"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "player.mode",
+            "op": "eq",
+            "value": "driving"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "vehicle.occupiedBy",
+            "op": "eq",
+            "value": "player"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.transitionFrames",
+            "op": "gt",
+            "value": 9
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.transitionFrames",
+            "op": "lt",
+            "value": 21
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.currentStage",
+            "op": "eq",
+            "value": "seated"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.stagesSeen",
+            "op": "eq",
+            "value": [
+              "approach",
+              "driverAway",
+              "seated"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.playerVisible",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.driverVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.maxPlayerStepM",
+            "op": "lt",
+            "value": 0.75
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.assetReloadCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.preparedBeforeStart",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.addedMeshCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "perf.maxFrameMs",
+            "op": "lt",
+            "value": 50
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "perf.p95FrameMs",
+            "op": "lt",
+            "value": 25
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "perf.rendersPerAnimationFrame",
+            "op": "eq",
+            "value": 1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.level",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.outcome",
+            "op": "eq",
+            "value": "none"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.pursuitActive",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "advance": 44
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.level",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.outcome",
+            "op": "eq",
+            "value": "none"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.escapeEligible",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.leadDurationFrames",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "view": "chase"
+        },
+        {
+          "down": "KeyW"
+        },
+        {
+          "advance": 30
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "police.activeCount",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "advance": 90
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.level",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.outcome",
+            "op": "eq",
+            "value": "none"
+          }
+        },
+        {
+          "shot": {
+            "name": "m3-panic",
+            "requirements": [
+              "REQ-10",
+              "REQ-11"
+            ]
+          }
+        },
+        {
+          "up": "KeyW"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "npc.ejectedDriverState",
+            "op": "eq",
+            "value": "panic"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.occluderCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenXNorm",
+            "op": "gt",
+            "value": 0.3
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenXNorm",
+            "op": "lt",
+            "value": 0.7
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenYNorm",
+            "op": "gt",
+            "value": 0.3
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenYNorm",
+            "op": "lt",
+            "value": 0.7
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "npc.panicCount",
+            "op": "gt",
+            "value": 2
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "npc.panicTravel",
+            "op": "gt",
+            "value": 1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "npc.panicDurationFrames",
+            "op": "gt",
+            "value": 89
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "npc.ejectedDriverState",
+            "op": "eq",
+            "value": "panic"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-10",
+            "path": "npc.ejectedDriverTravelFromDoorM",
+            "op": "gt",
+            "value": 1
+          }
+        },
+        {
+          "view": "chase"
+        },
+        {
+          "shot": {
+            "name": "m3-pursuit-start",
+            "requirements": [
+              "REQ-11",
+              "REQ-12"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenXNorm",
+            "op": "gt",
+            "value": 0.3
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenXNorm",
+            "op": "lt",
+            "value": 0.7
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenYNorm",
+            "op": "gt",
+            "value": 0.3
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenYNorm",
+            "op": "lt",
+            "value": 0.7
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "police.activeCount",
+            "op": "gt",
+            "value": 1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "police.maxSpawnsPerStep",
+            "op": "eq",
+            "value": 1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "police.dispatchStepCount",
+            "op": "gt",
+            "value": 1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "police.minSpawnDistanceM",
+            "op": "gt",
+            "value": 60
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "police.spawnedOutsideViewAll",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "perf.maxFrameTimeMsDuringDispatch",
+            "op": "lt",
+            "value": 50
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "police.initialSeparation",
+            "op": "gt",
+            "value": 12
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "police.approachLaneCount",
+            "op": "gt",
+            "value": 1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "police.clearRouteWidthM",
+            "op": "gt",
+            "value": 2.4
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.level",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "view": "chase"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "down": "KeyW"
+        },
+        {
+          "advance": 180
+        },
+        {
+          "shot": {
+            "name": "m3-police-close",
+            "requirements": [
+              "REQ-11"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.occluderCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.occluderPushInM",
+            "op": "gt",
+            "value": 0.1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.boomDistanceM",
+            "op": "gt",
+            "value": 3.4
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenXNorm",
+            "op": "gt",
+            "value": 0.3
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenXNorm",
+            "op": "lt",
+            "value": 0.7
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenYNorm",
+            "op": "gt",
+            "value": 0.3
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenYNorm",
+            "op": "lt",
+            "value": 0.7
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "police.currentSeparation",
+            "op": "lt",
+            "value": 8
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "police.approachLaneCount",
+            "op": "gt",
+            "value": 1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "police.clearRouteWidthM",
+            "op": "gt",
+            "value": 2.4
+          }
+        },
+        {
+          "up": "KeyW"
+        },
+        {
+          "down": "KeyS"
+        },
+        {
+          "advance": 120
+        },
+        {
+          "up": "KeyS"
+        },
+        {
+          "advance": 90
+        },
+        {
+          "shot": {
+            "name": "m3-arrest-settled",
+            "requirements": [
+              "REQ-11",
+              "REQ-12"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.occluderCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.occluderPushInM",
+            "op": "lt",
+            "value": 0.05
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.occluderMaxPushInM",
+            "op": "gt",
+            "value": 0.1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.occluderRestoreRateMps",
+            "op": "gt",
+            "value": 7
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.occluderRestoreRateMps",
+            "op": "lt",
+            "value": 9
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenXNorm",
+            "op": "gt",
+            "value": 0.3
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenXNorm",
+            "op": "lt",
+            "value": 0.7
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenYNorm",
+            "op": "gt",
+            "value": 0.3
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-11",
+            "path": "camera.playerScreenYNorm",
+            "op": "lt",
+            "value": 0.7
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.outcome",
+            "op": "eq",
+            "value": "arrested"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.pursuitActive",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "police.activeCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "perf.maxFrameMs",
+            "op": "lt",
+            "value": 50
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "perf.p95FrameMs",
+            "op": "lt",
+            "value": 25
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "perf.rendersPerAnimationFrame",
+            "op": "eq",
+            "value": 1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "carjack.assetReloadCount",
+            "op": "eq",
+            "value": 0
+          }
+        }
+      ]
+    },
+    "M4": {
+      "objective": "Prove the discoverable delivery offer, acceptance gate, timeout recovery, in-ring completion with a non-blocking settle and restored drive control, and destination reveal without a marker-compile hitch, then a qualified-lead escape branch with wanted.escapeEligible true, on-foot regression, Chinese HUD, audio response, and a footprint-preserving failed-load fallback.",
+      "requirements": {
+        "REQ-03": "With W held for 30 fixed frames from the follow view, player.pos advances more than 1.5 m along camera.groundForward, and with D held for 30 frames it advances more than 0.75 m along camera.groundRight, both measured from live player transforms and with player.supportErrorAbsM below 0.05 m for the walking surface at each sample.",
+        "REQ-06": "Within 2.2 m of a parked car, F enters and player.mode reaches driving within four fixed frames with vehicle.occupiedBy player; pressing F again exits to the measured support height with player.supportErrorAbsM below 0.05 m. On F beside a moving NPC car, warmup.driverCompiled is true before any carjack assertion, and the theft is a short doorless staged sequence driven by root transforms and timing rather than new skeletal clips or door geometry: carjack.stagesSeen equals [approach, driverAway, seated] in that order; approach occupies frames 1–3 with player.mode entering and carjack.playerVisible true; at the first driverAway frame on fixed frame 4 the player root is hidden, carjack.playerVisible is false, the prewarmed NPC driver becomes visible already clear of the car with carjack.driverVisible true and npc.ejectedDriverState panic, and no mesh is added at the driver-side door position; driverAway occupies frames 4–15 while that driver walks away from the car; at seated on fixed frame 16 player.mode reaches driving with vehicle.occupiedBy player, carjack.playerVisible stays false, carjack.driverVisible stays true, carjack.transitionFrames is between 10 and 20, and carjack.addedMeshCount is 0; carjack.preparedBeforeStart is true, carjack.assetReloadCount is 0, carjack.maxPlayerStepM is below 0.75 m, occupancy transfers without a load or teleport jump, and no carjack frame allocates geometry or materials; the whole M3 replay measured through the instrumented step-and-render path keeps perf.maxFrameMs below 50, perf.p95FrameMs below 25, and perf.rendersPerAnimationFrame never above 1.",
+        "REQ-12": "A carjack raises wanted.level to at least 1 and starts a real pursuit: at fixed frame 60 after the theft wanted.level is still at least 1 and wanted.outcome is none, by fixed frame 90 police.activeCount is above 0, and at fixed frame 180 wanted.level is still at least 1 and wanted.outcome is none. wanted.escapeEligible is false at fixed frame 60 and never becomes true from an empty police set: it requires at least one dispatched cruiser and the player more than 60 m from it, and until then wanted.leadDurationFrames stays 0, so no dispatch gap can settle escaped. Once eligible, a clean high-speed run with wanted.leadM above 60 m and wanted.leadDurationFrames at least 180 reaches wanted.outcome of escaped with wanted.pursuitActive false; stopping while boxed in by police reaches wanted.outcome of arrested with wanted.pursuitActive false; either settlement clears the pursuit with police.activeCount 0 and updates the HUD.",
+        "REQ-13": "While mission.status is offered, a fixed reachable offer is staged on the promenade 8 m north of the seed spawn and is recomputed only when a mission is staged or the previous one ends; a flat 2.2 m emissive cyan-gold ground ring hovers 0.05 m above the paving, slowly rotates and pulses its opacity, offer.ringVisible is true in the follow and chase views while offered, the destination beacon and minimap pin stay hidden while offered, a distinct pulsing yellow offer pin separate from the player and destination pins is drawn from mission.offerX and mission.offerZ while hud.offerOnMinimap is true, and the HUD mission line shows a distance-aware Simplified Chinese prompt containing a metre distance and bearing, with offer.promptHasDistanceM true, offer.promptHasBearing true, and offer.promptHasAcceptKey false while offer.distanceM is above 3 m; offer.ringRotatedDeg changes across 60 fixed frames, offer.distanceM decreases as the player approaches, and pressing G while offer.distanceM is above 3 m leaves mission.status offered. Within 3 m, offer.promptText contains 按 G 接取 with offer.promptHasAcceptKey true, and G sets mission.status to active, starts a 90-second timer, sets offer.ringVisible and hud.offerOnMinimap to false, and reveals the destination beacon, minimap pin, and countdown; the drop-off completes only when the player vehicle is inside the beacon ring, with the configured COMPLETION_RADIUS_M equal to 5 m, mission.completionRadiusM equal to 5, and mission.completionDistanceM below 5.5 m measured at the frame mission.status becomes complete, which leaves mission.timer above zero, increases cash by at least 250, and hides mission.beaconVisible and hud.beaconOnMinimap. Completion applies a non-blocking settle that brakes the vehicle toward a stop over at most 45 fixed frames while still accepting drive input, never zeroes velocity on a frame where the player holds a drive input, keeps any completion pause to the HUD banner only, and latches mission.controlLockedFrames at or below 45; holding W for 30 fixed frames after completion restores vehicle.speed above 1.0 m/s; timer zero without arrival sets failed and leaves mission.cashDelta at 0; after the failure notice the same offer is restaged within 120 fixed frames with mission.status offered, mission.offerAvailable true, and offer.ringVisible true for re-acceptance. Before seed-ready, the two dedicated mission-marker materials are made visible together for one renderer.compile() pass and one render, then their visibility is restored, so warmup.missionMarkerCompiled is true and warmup.markerMaterialCompileCount is above 1 while mission.markerMaterialCount is 2; after that, toggling either marker only changes visibility and position, and mission.markerRuntimeAllocationCount is 0 after acceptance and after completion; the frame where status becomes complete creates no object, rebuilds no geometry, and reallocates no audio node, with mission.completionAllocationCount 0; perf.maxFrameMsDuringMissionAccept and perf.maxFrameMsDuringMissionComplete stay below 50 over the frames spanning each transition.",
+        "REQ-14": "Every HUD label, objective line, and contextual prompt is Simplified Chinese with hud.locale equal to zh-CN and hud.contextIsChinese true; minimap, cash, wanted stars, mission timer, and context prompt are simultaneously visible and update between on-foot, driving, and active-mission states.",
+        "REQ-15": "The supplied sunset music and engine loop play with audio.ambientGain and audio.engineGain above 0; synthesized drift tire noise activates only while lateral speed exceeds 2.0 m/s, so audio.driftSynthActive is true during the drift and false after the car straightens; siren gain tracks active pursuit with audio.sirenPeakGain above 0.1 and falls below 0.02 after settlement; audio.footstepGain and audio.hornGain remain above 0 during their normal on-foot and driving triggers.",
+        "REQ-16": "Every milestone starts from a seeded cold launch and remains reachable; when a GLB load fails, an in-volume fallback proxy preserves the manifest footprint within 0.02 m and keeps the collision volume, measured support height, and interaction anchor; loadFallback.proxyVisible, loadFallback.collisionVolumePreserved, loadFallback.supportHeightPreserved, and loadFallback.interactionAnchorPreserved are true.",
+        "REQ-19": "[Creative+] While a delivery is active, a thin cyan-and-gold beacon column and a flat 5 m ground ring mark the drop-off from at least 60 m in the 3D view and as a pulsing cyan pin on the minimap; the ring is drawn at mission.completionRadiusM, which is 5 m and is the same radius used by the delivery completion gate, and mission.completionDistanceM is measured from the vehicle to the ring centre at completion; mission.beaconVisible and hud.beaconOnMinimap are true, mission.beaconDistanceVisibleM is above 59, hud.beaconCoversReticle is false, and both disappear when mission.status becomes complete. The beacon material is warmed with the offer ring before seed-ready, so warmup.missionMarkerCompiled is true and warmup.markerMaterialCompileCount is above 1; showing or hiding the beacon after that only changes visibility and position and leaves mission.markerRuntimeAllocationCount at 0."
+      },
+      "steps": [
+        {
+          "view": "follow"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "warmup.missionMarkerCompiled",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "warmup.markerMaterialCompileCount",
+            "op": "gt",
+            "value": 1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.markerMaterialCount",
+            "op": "eq",
+            "value": 2
+          }
+        },
+        {
+          "shot": {
+            "name": "m4-offer-far",
+            "requirements": [
+              "REQ-13",
+              "REQ-14"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.status",
+            "op": "eq",
+            "value": "offered"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.ringVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "hud.offerOnMinimap",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.beaconVisible",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "hud.beaconOnMinimap",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.distanceM",
+            "op": "gt",
+            "value": 3
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.distanceM",
+            "op": "lt",
+            "value": 12
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.promptHasDistanceM",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.promptHasBearing",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.promptHasAcceptKey",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.offerX",
+            "op": "eq",
+            "value": 18
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.offerZ",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.locale",
+            "op": "eq",
+            "value": "zh-CN"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.contextIsChinese",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.contextVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "view": "chase"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "shot": {
+            "name": "m4-offer-chase",
+            "requirements": [
+              "REQ-13"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.ringVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "view": "follow"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "down": "KeyG"
+        },
+        {
+          "advance": 4
+        },
+        {
+          "up": "KeyG"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.status",
+            "op": "eq",
+            "value": "offered"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.ringVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "advance": 60
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.ringRotatedDeg",
+            "op": "changed"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.ringVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "down": "ShiftLeft"
+        },
+        {
+          "down": "KeyW"
+        },
+        {
+          "advance": 75
+        },
+        {
+          "up": "KeyW"
+        },
+        {
+          "up": "ShiftLeft"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.distanceM",
+            "op": "lt",
+            "value": 3
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.promptHasAcceptKey",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.promptHasDistanceM",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.promptHasBearing",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "shot": {
+            "name": "m4-offer-near",
+            "requirements": [
+              "REQ-13",
+              "REQ-14"
+            ]
+          }
+        },
+        {
+          "down": "KeyG"
+        },
+        {
+          "advance": 4
+        },
+        {
+          "shot": {
+            "name": "m4-accept-frame",
+            "requirements": [
+              "REQ-13",
+              "REQ-19"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.status",
+            "op": "eq",
+            "value": "active"
+          }
+        },
+        {
+          "up": "KeyG"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.status",
+            "op": "eq",
+            "value": "active"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "perf.maxFrameMsDuringMissionAccept",
+            "op": "lt",
+            "value": 50
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.markerRuntimeAllocationCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.ringVisible",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "hud.offerOnMinimap",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.timer",
+            "op": "gt",
+            "value": 89
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-19",
+            "path": "mission.beaconVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-19",
+            "path": "hud.beaconOnMinimap",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-19",
+            "path": "mission.beaconDistanceVisibleM",
+            "op": "gt",
+            "value": 59
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-19",
+            "path": "hud.beaconCoversReticle",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "view": "mission"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "shot": {
+            "name": "m4-mission-beacon",
+            "requirements": [
+              "REQ-13",
+              "REQ-14",
+              "REQ-19"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.minimapVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.cashVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.wantedVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.missionTimerVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.contextVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "view": "follow"
+        },
+        {
+          "advance": 5400
+        },
+        {
+          "shot": {
+            "name": "m4-mission-timeout",
+            "requirements": [
+              "REQ-13",
+              "REQ-14"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.status",
+            "op": "eq",
+            "value": "failed"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.cashDelta",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.offerAvailable",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.offerX",
+            "op": "eq",
+            "value": 18
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.offerZ",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.contextVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.contextIsChinese",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "advance": 120
+        },
+        {
+          "shot": {
+            "name": "m4-offer-restored",
+            "requirements": [
+              "REQ-13",
+              "REQ-14"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.status",
+            "op": "eq",
+            "value": "offered"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.ringVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "hud.offerOnMinimap",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.distanceM",
+            "op": "lt",
+            "value": 3
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.promptHasAcceptKey",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.promptHasDistanceM",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "down": "KeyG"
+        },
+        {
+          "advance": 4
+        },
+        {
+          "up": "KeyG"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.status",
+            "op": "eq",
+            "value": "active"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "offer.ringVisible",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "hud.offerOnMinimap",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-19",
+            "path": "mission.beaconVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-19",
+            "path": "hud.beaconOnMinimap",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.timer",
+            "op": "gt",
+            "value": 89
+          }
+        },
+        {
+          "view": "follow"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "down": "KeyD"
+        },
+        {
+          "advance": 15
+        },
+        {
+          "up": "KeyD"
+        },
+        {
+          "down": "KeyF"
+        },
+        {
+          "advance": 4
+        },
+        {
+          "up": "KeyF"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "player.mode",
+            "op": "eq",
+            "value": "driving"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "vehicle.occupiedBy",
+            "op": "eq",
+            "value": "player"
+          }
+        },
+        {
+          "down": "KeyW"
+        },
+        {
+          "advance": 120
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.level",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.outcome",
+            "op": "eq",
+            "value": "none"
+          }
+        },
+        {
+          "advance": 60
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.level",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.outcome",
+            "op": "eq",
+            "value": "none"
+          }
+        },
+        {
+          "view": "chase"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "shot": {
+            "name": "m4-escape-before",
+            "requirements": [
+              "REQ-14",
+              "REQ-15"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-15",
+            "path": "audio.sirenGain",
+            "op": "gt",
+            "value": 0.1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.locale",
+            "op": "eq",
+            "value": "zh-CN"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.contextIsChinese",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.contextVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "down": "Space"
+        },
+        {
+          "down": "KeyA"
+        },
+        {
+          "advance": 240
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-15",
+            "path": "audio.driftSynthActive",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "up": "Space"
+        },
+        {
+          "up": "KeyA"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.escapeEligible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.outcome",
+            "op": "eq",
+            "value": "none"
+          }
+        },
+        {
+          "advance": 180
+        },
+        {
+          "up": "KeyW"
+        },
+        {
+          "shot": {
+            "name": "m4-escape-after",
+            "requirements": [
+              "REQ-12",
+              "REQ-15"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.outcome",
+            "op": "eq",
+            "value": "escaped"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.leadM",
+            "op": "gt",
+            "value": 60
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.leadDurationFrames",
+            "op": "gt",
+            "value": 179
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "wanted.pursuitActive",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-12",
+            "path": "police.activeCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-15",
+            "path": "audio.sirenGain",
+            "op": "lt",
+            "value": 0.02
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-15",
+            "path": "audio.ambientGain",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-15",
+            "path": "audio.engineGain",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-15",
+            "path": "audio.sirenPeakGain",
+            "op": "gt",
+            "value": 0.1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-15",
+            "path": "audio.driftSynthActive",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "view": "follow"
+        },
+        {
+          "down": "KeyS"
+        },
+        {
+          "advance": 60
+        },
+        {
+          "up": "KeyS"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "vehicle.speed",
+            "op": "lt",
+            "value": 1
+          }
+        },
+        {
+          "down": "KeyF"
+        },
+        {
+          "advance": 4
+        },
+        {
+          "up": "KeyF"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "player.mode",
+            "op": "eq",
+            "value": "onFoot"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "player.supportErrorAbsM",
+            "op": "lt",
+            "value": 0.05
+          }
+        },
+        {
+          "down": "KeyW"
+        },
+        {
+          "advance": 30
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-15",
+            "path": "audio.footstepGain",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "up": "KeyW"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.forwardDeltaCamera",
+            "op": "gt",
+            "value": 1.5
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-03",
+            "path": "player.supportErrorAbsM",
+            "op": "lt",
+            "value": 0.05
+          }
+        },
+        {
+          "shot": {
+            "name": "m4-foot-regression",
+            "requirements": [
+              "REQ-03",
+              "REQ-06"
+            ]
+          }
+        },
+        {
+          "down": "KeyF"
+        },
+        {
+          "advance": 4
+        },
+        {
+          "up": "KeyF"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-06",
+            "path": "vehicle.occupiedBy",
+            "op": "eq",
+            "value": "player"
+          }
+        },
+        {
+          "down": "KeyH"
+        },
+        {
+          "advance": 4
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-15",
+            "path": "audio.hornGain",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "up": "KeyH"
+        },
+        {
+          "view": "road"
+        },
+        {
+          "down": "KeyW"
+        },
+        {
+          "advance": 420
+        },
+        {
+          "shot": {
+            "name": "m4-complete-frame",
+            "requirements": [
+              "REQ-13",
+              "REQ-19"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.status",
+            "op": "eq",
+            "value": "complete"
+          }
+        },
+        {
+          "up": "KeyW"
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.completionRadiusM",
+            "op": "eq",
+            "value": 5
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.completionDistanceM",
+            "op": "lt",
+            "value": 5.5
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.controlLockedFrames",
+            "op": "lt",
+            "value": 46
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-19",
+            "path": "mission.completionRadiusM",
+            "op": "eq",
+            "value": 5
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "perf.maxFrameMsDuringMissionComplete",
+            "op": "lt",
+            "value": 50
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "perf.maxFrameMsDuringMissionAccept",
+            "op": "lt",
+            "value": 50
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.completionAllocationCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.markerRuntimeAllocationCount",
+            "op": "eq",
+            "value": 0
+          }
+        },
+        {
+          "down": "KeyW"
+        },
+        {
+          "advance": 30
+        },
+        {
+          "up": "KeyW"
+        },
+        {
+          "shot": {
+            "name": "m4-complete-control",
+            "requirements": [
+              "REQ-13",
+              "REQ-19"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "vehicle.speed",
+            "op": "gt",
+            "value": 1
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.controlLockedFrames",
+            "op": "lt",
+            "value": 46
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-19",
+            "path": "mission.beaconVisible",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-19",
+            "path": "hud.beaconOnMinimap",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "view": "hud"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "shot": {
+            "name": "m4-hud-complete",
+            "requirements": [
+              "REQ-13",
+              "REQ-14",
+              "REQ-19"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.status",
+            "op": "eq",
+            "value": "complete"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.timer",
+            "op": "gt",
+            "value": 0
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-13",
+            "path": "mission.cashDelta",
+            "op": "gt",
+            "value": 249
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-19",
+            "path": "mission.beaconVisible",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-19",
+            "path": "hud.beaconOnMinimap",
+            "op": "eq",
+            "value": false
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.minimapVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.cashVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.wantedVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.missionTimerVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.locale",
+            "op": "eq",
+            "value": "zh-CN"
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.contextIsChinese",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-14",
+            "path": "hud.contextVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "view": "fallback"
+        },
+        {
+          "advance": 6
+        },
+        {
+          "shot": {
+            "name": "m4-load-fallback",
+            "requirements": [
+              "REQ-16"
+            ]
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-16",
+            "path": "loadFallback.proxyVisible",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-16",
+            "path": "loadFallback.footprintMismatchM",
+            "op": "lt",
+            "value": 0.02
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-16",
+            "path": "loadFallback.collisionVolumePreserved",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-16",
+            "path": "loadFallback.supportHeightPreserved",
+            "op": "eq",
+            "value": true
+          }
+        },
+        {
+          "assert": {
+            "requirement_id": "REQ-16",
+            "path": "loadFallback.interactionAnchorPreserved",
+            "op": "eq",
+            "value": true
+          }
+        }
+      ]
+    }
+  }
+}
+
