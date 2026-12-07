@@ -63,14 +63,24 @@ export function attachWeapons(model: THREE.Object3D): WeaponModels {
   const pistol = buildPistol();
   const rifle = buildRifle();
   const anchor = hand ?? model;
+
+  // Mixamo skeletons often carry a 0.01 scale on the bones, which would shrink
+  // a 24cm pistol to 2mm. Compensate so the gun is real-world sized.
+  model.updateMatrixWorld(true);
+  const ws = new THREE.Vector3();
+  anchor.getWorldScale(ws);
+  const k = 1 / (ws.x || 1);
+
   for (const [gun, y, z] of [
-    [pistol, 0.055, 0.0],
-    [rifle, 0.075, 0.02],
+    [pistol, 0.06, 0.0],
+    [rifle, 0.08, 0.02],
   ] as const) {
     anchor.add(gun);
     gun.rotation.set(-Math.PI / 2, 0, 0);
-    gun.position.set(0, y, z);
+    gun.scale.setScalar(k);
+    gun.position.set(0, y * k, z * k);
     if (!hand) {
+      gun.scale.setScalar(1);
       gun.position.set(0.3, 1.12 + y, 0.24);
       gun.rotation.set(0, 0, 0);
     }

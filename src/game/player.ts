@@ -68,6 +68,30 @@ export class Player {
     this.applyWeapon();
   }
 
+  /** Debug: world transform of the active weapon. */
+  gunWorld(): unknown {
+    const active = this.weapon.current === 'rifle' ? this.guns?.rifle : this.guns?.pistol;
+    if (!active) return null;
+    active.updateWorldMatrix(true, true);
+    const p = new THREE.Vector3();
+    active.getWorldPosition(p);
+    const s = new THREE.Vector3();
+    active.getWorldScale(s);
+    const box = new THREE.Box3().setFromObject(active);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    return {
+      pos: [p.x, p.y, p.z].map((v) => Number(v.toFixed(2))),
+      scale: [s.x, s.y, s.z].map((v) => Number(v.toFixed(3))),
+      worldBox: [size.x, size.y, size.z].map((v) => Number(v.toFixed(3))),
+      handScale: (() => {
+        const hs = new THREE.Vector3();
+        active.parent?.getWorldScale(hs);
+        return [hs.x, hs.y, hs.z].map((v) => Number(v.toFixed(3)));
+      })(),
+    };
+  }
+
   /** Debug: where the weapons ended up. */
   gunInfo(): { attached: boolean; visible: boolean; parent: string } {
     const active = this.weapon.current === 'rifle' ? this.guns?.rifle : this.guns?.pistol;
@@ -232,17 +256,18 @@ export class Player {
   private applyPose(): void {
     const b = this.bones;
     if (!this.grounded) {
-      if (b.upLegL) b.upLegL.rotation.x -= 0.6;
-      if (b.legL) b.legL.rotation.x += 1.15;
-      if (b.upLegR) b.upLegR.rotation.x -= 0.35;
-      if (b.legR) b.legR.rotation.x += 0.85;
+      if (b.upLegL) b.upLegL.rotation.x -= 0.34;
+      if (b.legL) b.legL.rotation.x += 0.62;
+      if (b.upLegR) b.upLegR.rotation.x -= 0.2;
+      if (b.legR) b.legR.rotation.x += 0.46;
+      if (b.spine) b.spine.rotation.x -= 0.08;
     }
     if (this.punchTime > 0) {
       const t = 1 - this.punchTime / 0.3;
       const swing = Math.sin(Math.PI * Math.min(1, t));
-      if (b.armR) b.armR.rotation.x -= 1.5 * swing;
-      if (b.foreArmR) b.foreArmR.rotation.x -= 0.9 * swing;
-      if (b.spine) b.spine.rotation.y -= 0.28 * swing;
+      if (b.armR) b.armR.rotation.x -= 0.95 * swing;
+      if (b.foreArmR) b.foreArmR.rotation.x -= 0.12 * swing;
+      if (b.spine) b.spine.rotation.y -= 0.14 * swing;
     }
     const squash = this.squash > 0 ? 1 - (this.squash / 0.16) * 0.12 : 1;
     this.root.scale.set(1 + (1 - squash) * 0.6, squash, 1 + (1 - squash) * 0.6);

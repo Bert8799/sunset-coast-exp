@@ -641,13 +641,16 @@ await evaluate('window.__game.addCash(1000)');
 const cashBeforeDeath = (await state()).cash;
 await evaluate('window.__game.hurtPlayer(55)');
 const hurtState = await state();
-check('damage reduces health', hurtState.health <= 45 && hurtState.health > 0, { health: hurtState.health });
+check('damage reduces health', hurtState.health <= hurtState.maxHealth - 50 && hurtState.health > 0, {
+  health: hurtState.health,
+  maxHealth: hurtState.maxHealth,
+});
 await evaluate('window.__game.hurtPlayer(200)');
 await tick(0.25);
 const wastedState = await state();
 check(
   'losing all health triggers WASTED and respawns',
-  wastedState.health === 100 &&
+  wastedState.health === wastedState.maxHealth &&
     Math.abs(wastedState.player.x - 74) < 1.2 &&
     wastedState.cash <= Math.round(cashBeforeDeath * 0.8),
   { health: wastedState.health, player: wastedState.player, cash: [cashBeforeDeath, wastedState.cash] },
@@ -698,6 +701,17 @@ await key('Digit2', true);
 await tick(0.06);
 await key('Digit2', false);
 await tick(0.1);
+const gunWorld = JSON.parse(await evaluate('JSON.stringify(window.__game.gunWorld())'));
+check(
+  'pistol renders at real-world size in the hand',
+  gunWorld && gunWorld.scale[0] > 0.5 && gunWorld.worldBox[2] > 0.12,
+  gunWorld,
+);
+const hpState = await state();
+check('player has 250 max health', hpState.maxHealth === 250 && hpState.health > 0, {
+  health: hpState.health,
+  maxHealth: hpState.maxHealth,
+});
 
 // 8n. a punch damages a nearby pedestrian
 const punchInfo = await evaluate(`(() => {
@@ -721,6 +735,34 @@ check(
   { target: punchInfo, damaged: afterPunch.filter((p) => p.health < 70 || p.dead).length },
 );
 await evaluate("window.__game.weapon('pistol')");
+
+// 8o. cops return fire when attacked
+await evaluate('window.__game.wanted(1)');
+await tick(3);
+await evaluate('window.__game.healPlayer()');
+const copHit = await evaluate(`(() => {
+  const g = window.__game;
+  const st = g.state();
+  const cops = g.pedsInfo().filter((p) => p.role === 'cop' && !p.dead);
+  if (!cops.length) return 'none';
+  let best = cops[0];
+  let bd = Infinity;
+  for (const c of cops) {
+    const d = Math.hypot(c.x - st.player.x, c.z - st.player.z);
+    if (d < bd) { bd = d; best = c; }
+  }
+  g.teleport(best.x + 5, best.z, 0);
+  g.weapon('pistol');
+  g.fireAt(best.x, 1.0, best.z);
+  return JSON.stringify(best);
+})()`);
+await tick(3.5);
+const afterRetaliate = await state();
+check(
+  'cops return fire after being attacked',
+  copHit !== 'none' && afterRetaliate.health < afterRetaliate.maxHealth,
+  { cop: copHit, health: afterRetaliate.health, maxHealth: afterRetaliate.maxHealth },
+);
 
 // 9. hero screenshots
 await evaluate('window.__game.teleport(96, 8, 1.35)');

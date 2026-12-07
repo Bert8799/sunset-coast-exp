@@ -86,12 +86,12 @@ export class Game {
   private playerModel: THREE.Object3D | null = null;
   private playerClips: THREE.AnimationClip[] = [];
   private policeModel: THREE.Object3D | null = null;
-  health = 100;
+  health = 250;
   /** Rounds in the magazine / reserve, per firearm. */
   private mags: Record<'pistol' | 'rifle', number> = { pistol: 12, rifle: 30 };
   private reserves: Record<'pistol' | 'rifle', number> = { pistol: 48, rifle: 90 };
   kills = 0;
-  private readonly maxHealth = 100;
+  private readonly maxHealth = 250;
   private fireCooldown = 0;
   private lastDamageAt = -99;
   private wastedSequence = 0;
@@ -390,7 +390,7 @@ export class Game {
         this.cam.kick(clamp(car.impact / 26, 0.05, 0.9));
         this.audio.crash(clamp(car.impact / 24, 0.1, 1));
       }
-      if (car.impact > 9) this.damagePlayer(Math.min(45, (car.impact - 9) * 1.6));
+      if (car.impact > 10) this.damagePlayer(Math.min(35, (car.impact - 10) * 1.2));
       car.impact = 0;
     } else if (!lockInput) {
       const forward = down.has('KeyW') || down.has('ArrowUp') ? 1 : 0;
@@ -1058,7 +1058,7 @@ export class Game {
     if (this.punchCooldown > 0) this.punchCooldown -= dt;
     if (this.wastedSequence > 0) return;
     if (this.health < this.maxHealth && this.elapsed - this.lastDamageAt > 6) {
-      this.health = Math.min(this.maxHealth, this.health + 4 * dt);
+      this.health = Math.min(this.maxHealth, this.health + 8 * dt);
       this.hud.setHealth(this.health, this.maxHealth);
     }
     if (this.mode === 'walk') {
@@ -1492,6 +1492,7 @@ export class Game {
         elapsed: this.elapsed,
         stars: this.wanted,
         health: Math.round(this.health),
+        maxHealth: this.maxHealth,
         ammo: this.currentMag(),
         reserve: this.currentReserve(),
         kills: this.kills,
@@ -1621,6 +1622,7 @@ export class Game {
       weapon: (w: 'fists' | 'pistol' | 'rifle') => this.selectWeapon(w),
       punch: () => this.punch(),
       gunInfo: () => this.player.gunInfo(),
+      gunWorld: () => this.player.gunWorld(),
       fireAt: (x: number, y: number, z: number) => {
         const o = new THREE.Vector3(this.player.pos.x, this.player.pos.y + 1.3, this.player.pos.z);
         const d = new THREE.Vector3(x - o.x, y - o.y, z - o.z).normalize();
