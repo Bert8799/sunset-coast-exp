@@ -19,6 +19,8 @@ export class ChaseCamera {
   private height = CAMERA.walkHeight;
   private shake = 0;
   private mode: CameraMode = 'walk';
+  /** Inside a room the chase camera needs to stay short and ignore walls. */
+  interior = false;
   private manualTimer = 0;
   private readonly lookAt = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
@@ -72,6 +74,21 @@ export class ChaseCamera {
     look: { dx: number; dy: number },
   ): void {
     const wantDrive = this.mode === 'drive';
+    if (this.interior) {
+      this.applyLook(look.dx, look.dy);
+      this.manualTimer = 1.4;
+      this.camera.fov = damp(this.camera.fov, 66, 4, dt);
+      this.camera.updateProjectionMatrix();
+      const fx = Math.sin(this.yaw);
+      const fz = Math.cos(this.yaw);
+      const target = this.tmp.set(focus.x - fx * 3.4, focus.y + 1.8, focus.z - fz * 3.4);
+      this.camera.position.x = damp(this.camera.position.x, target.x, 8, dt);
+      this.camera.position.y = damp(this.camera.position.y, target.y, 8, dt);
+      this.camera.position.z = damp(this.camera.position.z, target.z, 8, dt);
+      this.lookAt.set(focus.x + fx * 2.4, focus.y + 1.3, focus.z + fz * 2.4);
+      this.camera.lookAt(this.lookAt);
+      return;
+    }
     this.distance = damp(this.distance, wantDrive ? CAMERA.driveDistance : CAMERA.walkDistance, 3.4, dt);
     this.height = damp(this.height, wantDrive ? CAMERA.driveHeight : CAMERA.walkHeight, 3.4, dt);
 

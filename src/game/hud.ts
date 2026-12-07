@@ -32,6 +32,11 @@ const STYLES = `
 #hud-weapons .slot.active { border-color: #ffd166; color: #fff6ea;
   background: rgba(60, 48, 20, 0.85); box-shadow: 0 0 14px rgba(255, 209, 102, 0.35); }
 #hud-weapons .slot.active b { opacity: 1; color: #ffd166; }
+#hud-car { position: absolute; right: 18px; bottom: 80px; width: 176px; height: 8px;
+  border-radius: 4px; background: rgba(12, 16, 22, 0.72); overflow: hidden; display: none; }
+#hud-car.show { display: block; }
+#hud-car i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #f97316, #facc15); }
+#hud-car.low i { background: linear-gradient(90deg, #ef4444, #f97316); }
 #hud-ammo { position: absolute; right: 20px; bottom: 34px; font-size: 13px; letter-spacing: .5px;
   color: #ffe9cf; opacity: .85; text-align: right; }
 #hud-escape { position: absolute; top: 58px; left: 50%; transform: translateX(-50%);
@@ -119,6 +124,9 @@ export class Hud {
   private readonly healthBar: HTMLDivElement;
   private readonly healthFill: HTMLElement;
   private readonly ammoEl: HTMLDivElement;
+  private readonly carBar: HTMLDivElement;
+  private readonly carFill: HTMLElement;
+  private carPct = -1;
   private readonly weaponSlots: HTMLDivElement[];
   private readonly crossEl: HTMLDivElement;
   private readonly wastedEl: HTMLDivElement;
@@ -158,6 +166,7 @@ export class Hud {
         <div class="slot active" data-weapon="pistol"><svg viewBox="0 0 64 24" fill="currentColor"><path d="M14 8h22v5h-6l-2 7h-6l2-7H14z"/><rect x="34" y="10" width="8" height="3"/></svg><b>2</b></div>
         <div class="slot" data-weapon="fists"><svg viewBox="0 0 64 24" fill="currentColor"><path d="M18 9h22a5 5 0 0 1 5 5v2a7 7 0 0 1-7 7H22a7 7 0 0 1-7-7v-3a4 4 0 0 1 3-4z"/><rect x="22" y="11" width="2" height="10" fill="#1a1d24" opacity=".55"/><rect x="28" y="11" width="2" height="10" fill="#1a1d24" opacity=".55"/><rect x="34" y="11" width="2" height="10" fill="#1a1d24" opacity=".55"/></svg><b>3</b></div>
       </div>
+      <div id="hud-car"><i></i></div>
       <div id="hud-ammo"></div>
       <div id="hud-cross"></div>
       <div id="hud-busted"><span>BUSTED</span><em>罚款 $150 · 已送回海滨大道</em></div>
@@ -179,6 +188,8 @@ export class Hud {
     this.healthBar = root.querySelector('#hud-vitals .bar') as HTMLDivElement;
     this.healthFill = root.querySelector('#hud-vitals .bar i') as HTMLElement;
     this.ammoEl = root.querySelector('#hud-ammo') as HTMLDivElement;
+    this.carBar = root.querySelector('#hud-car') as HTMLDivElement;
+    this.carFill = root.querySelector('#hud-car i') as HTMLElement;
     this.weaponSlots = Array.from(root.querySelectorAll('#hud-weapons .slot')) as HTMLDivElement[];
     this.crossEl = root.querySelector('#hud-cross') as HTMLDivElement;
     this.wastedEl = root.querySelector('#hud-wasted') as HTMLDivElement;
@@ -237,6 +248,21 @@ export class Hud {
     this.health = pct;
     this.healthFill.style.width = `${pct}%`;
     this.healthBar.classList.toggle('low', pct <= 32);
+  }
+
+  /** Vehicle condition while driving; null hides the bar. */
+  setCarHealth(pct: number | null): void {
+    if (pct === null) {
+      this.carBar.classList.remove('show');
+      this.carPct = -1;
+      return;
+    }
+    const clamped = Math.max(0, Math.min(100, pct));
+    if (Math.abs(clamped - this.carPct) < 0.5) return;
+    this.carPct = clamped;
+    this.carBar.classList.add('show');
+    this.carBar.classList.toggle('low', clamped <= 30);
+    this.carFill.style.width = clamped + '%';
   }
 
   setWeapon(weapon: 'fists' | 'pistol' | 'rifle'): void {

@@ -406,7 +406,9 @@ export class Game {
         this.audio.crash(clamp(car.impact / 24, 0.1, 1));
       }
       if (car.impact > 10) this.damagePlayer(Math.min(35, (car.impact - 10) * 1.2));
+      const impactNow = car.impact;
       car.impact = 0;
+      if (impactNow > 6 && car.damage(impactNow * 1.1)) this.explodeVehicle(car);
     } else if (!lockInput) {
       const forward = down.has('KeyW') || down.has('ArrowUp') ? 1 : 0;
       const back = down.has('KeyS') || down.has('ArrowDown') ? 1 : 0;
@@ -509,6 +511,9 @@ export class Game {
     this.hud.setWeapon(this.player.weapon.current);
     this.hud.setAmmo(this.currentMag(), this.currentReserve());
     this.hud.setCrosshair(this.mode === 'walk');
+    this.hud.setCarHealth(
+      this.playerCar ? (this.playerCar.health / this.playerCar.maxHealth) * 100 : null,
+    );
 
     if (this.insideInterior) {
       const room = this.insideInterior;
@@ -669,6 +674,7 @@ export class Game {
   private enterInterior(room: Interior): void {
     this.outsideReturn = { x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.yaw };
     this.insideInterior = room;
+    this.cam.interior = true;
     this.player.farBounds = true;
     this.player.spawnAt(room.spawnPos.x, room.spawnPos.z, Math.PI);
     this.cam.reset(this.player.pos, Math.PI);
@@ -680,6 +686,7 @@ export class Game {
     const room = this.insideInterior;
     if (!room) return;
     this.insideInterior = null;
+    this.cam.interior = false;
     this.player.farBounds = false;
     this.player.spawnAt(this.outsideReturn.x, this.outsideReturn.z, this.outsideReturn.yaw);
     this.cam.reset(this.player.pos, this.outsideReturn.yaw);
@@ -997,6 +1004,7 @@ export class Game {
       return;
     }
     const rifle = gun === 'rifle';
+    this.player.fireKick();
     this.fireCooldown = rifle ? 0.1 : 0.2;
     this.mags[gun] -= 1;
     this.hud.setAmmo(this.currentMag(), this.currentReserve());
@@ -1026,11 +1034,14 @@ export class Game {
         hitPed = ped;
       }
     }
+    let hitVehicle: Vehicle | null = null;
     for (const v of this.vehicles) {
+      if (v.dead) continue;
       const t = raySphere(origin, dir, v.pos.x, v.pos.y + 0.75, v.pos.z, 1.45);
       if (t !== null && t < bestT) {
         bestT = t;
         hitPed = null;
+        hitVehicle = v;
       }
     }
     const dist = Math.min(bestT, this.rayWorld(origin, dir, bestT));
@@ -1044,6 +1055,9 @@ export class Game {
     this.combatFx.impact(end);
     this.cam.kick(0.05);
 
+    if (hitVehicle && hitVehicle.damage(damage)) {
+      this.explodeVehicle(hitVehicle);
+    }
     if (hitPed) {
       const died = hitPed.hurt(damage, this.player.pos.x, this.player.pos.z);
       if (died) {
@@ -1306,6 +1320,7 @@ export class Game {
     for (const v of this.parked) if (v !== this.playerCar) this.scratch.push(v);
     if (this.playerCar) this.scratch.push(this.playerCar);
 
+    const exploded: Vehicle[] = [];
     for (let i = 0; i < this.scratch.length; i++) {
       const a = this.scratch[i];
       if (!a) continue;
@@ -1349,6 +1364,10 @@ export class Game {
           b.vel.x += nx * impulse * a.spec.mass;
           b.vel.y += nz * impulse * a.spec.mass;
           const mag = Math.abs(vn);
+          if (mag > 4) {
+            if (a.damage(mag * 0.9)) exploded.push(a);
+            if (b.damage(mag * 0.9)) exploded.push(b);
+          }
           if (mag > 3) {
             a.impact = Math.max(a.impact, mag);
             b.impact = Math.max(b.impact, mag);
@@ -1367,6 +1386,42 @@ export class Game {
         }
       }
     }
+    for (const veh of exploded) this.explodeVehicle(veh);
+  }
+
+  /** Blow a car up: fireball, player damage, police heat, chain reaction. */
+  private explodeVehicle(v: Vehicle, chain = 0): void {
+    if (!v.markExploded()) return;
+    this.combatFx.explosion(new THREE.Vector3(v.pos.x, 0.9, v.pos.z));
+    for (let i = 0; i < 8; i++) {
+      this.smoke.emit(
+        v.pos.x + (Math.random() - 0.5) * 2,
+        1 + Math.random(),
+        v.pos.z + (Math.random() - 0.5) * 2,
+        1,
+      );
+    }
+    this.audio.crash(1);
+    const near = Math.hypot(v.pos.x - this.player.pos.x, v.pos.z - this.player.pos.z);
+    if (near < 12) this.cam.kick(0.55 * (1 - near / 12));
+    if (near < 9) this.damagePlayer(Math.max(10, 55 * (1 - near / 9)));
+
+    if (v === this.playerCar) this.exitVehicle();
+
+    const unitIndex = this.police.findIndex((p) => p.vehicle === v);
+    if (unitIndex >= 0) {
+      this.police.splice(unitIndex, 1);
+      this.addWanted(1);
+    }
+
+    if (chain < 2) {
+      for (const other of this.vehicles) {
+        if (other === v || other.dead) continue;
+        if (Math.hypot(other.pos.x - v.pos.x, other.pos.z - v.pos.z) > 7) continue;
+        if (other.damage(70)) this.explodeVehicle(other, chain + 1);
+      }
+    }
+    this.hud.subtitle('车辆爆炸', 1.4);
   }
 
   private updateProps(dt: number): void {
@@ -1607,6 +1662,7 @@ export class Game {
         health: Math.round(this.health),
         maxHealth: this.maxHealth,
         inside: this.insideInterior ? this.insideInterior.def.id : null,
+        carHealth: this.playerCar ? Math.round(this.playerCar.health) : null,
         ammo: this.currentMag(),
         reserve: this.currentReserve(),
         kills: this.kills,
@@ -1768,6 +1824,11 @@ export class Game {
       },
       reloadNow: () => this.reload(),
       hurtPlayer: (n: number) => this.damagePlayer(n),
+      interiorCam: () => this.cam.interior,
+      damageCar: (n: number) => {
+        if (!this.playerCar) return;
+        if (this.playerCar.damage(n)) this.explodeVehicle(this.playerCar);
+      },
       spawnCop: () => this.spawnFootCop(),
       healPlayer: () => {
         this.health = this.maxHealth;

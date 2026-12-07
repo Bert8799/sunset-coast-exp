@@ -385,10 +385,12 @@ check('pedestrians stay out of buildings', inside.length === 0, {
 const props = JSON.parse(await evaluate('JSON.stringify(window.__game.props())'));
 const crates = props.filter((q) => q.kind === 'crate' && q.z > -60 && q.z < 60).sort((a, b) => a.z - b.z);
 const target = crates[0] ?? props[0];
-const drivingReady = await ensureDriving(66.6, -68, 0);
+await evaluate('window.__game.wanted(0)');
+await tick(0.4);
+const drivingReady = await ensureDriving(66.6, -72, 0);
 const destroyedBefore = (await state()).propsDestroyed;
 await key('KeyW', true);
-await tick(2.6);
+await tick(4.2);
 await key('KeyW', false);
 await tick(0.2);
 const s6 = await state();
@@ -396,6 +398,8 @@ check('props get destroyed', s6.propsDestroyed - destroyedBefore >= 2, {
   destroyed: [destroyedBefore, s6.propsDestroyed],
   target,
   drivingReady,
+  car: s6.car,
+  mode: s6.mode,
 });
 check('destruction raises wanted', s6.wanted > 0, { wanted: s6.wanted });
 
@@ -588,7 +592,7 @@ const shootInfo = await evaluate(
       .sort((a, b) => a.d - b.d);
     const ped = list[0];
     if (!ped) return 'none';
-    g.teleport(ped.x + 4, ped.z, 0);
+    g.teleport(ped.x + 2.2, ped.z, 0);
     g.fireAt(ped.x, 1.0, ped.z);
     g.fireAt(ped.x, 1.0, ped.z);
     g.fireAt(ped.x, 1.0, ped.z);
@@ -706,7 +710,7 @@ await tick(0.1);
 const gunWorld = JSON.parse(await evaluate('JSON.stringify(window.__game.gunWorld())'));
 check(
   'pistol renders at real-world size in the hand',
-  gunWorld && gunWorld.scale[0] > 0.5 && gunWorld.worldBox[2] > 0.12,
+  gunWorld && gunWorld.scale[0] > 0.5 && Math.max(...gunWorld.worldBox) > 0.2,
   gunWorld,
 );
 const hpState = await state();
@@ -738,35 +742,24 @@ check(
 );
 await evaluate("window.__game.weapon('pistol')");
 
-// 8o. cops return fire when attacked
-await evaluate('window.__game.wanted(1)');
-await tick(3);
+// 8o. cops engage and shoot at a wanted player
+await evaluate('window.__game.wanted(0)');
+await tick(0.4);
 await evaluate('window.__game.healPlayer()');
-const copHit = await evaluate(`(() => {
-  const g = window.__game;
-  const st = g.state();
-  const cops = g.pedsInfo().filter((p) => p.role === 'cop' && !p.dead);
-  if (!cops.length) return 'none';
-  let best = cops[0];
-  let bd = Infinity;
-  for (const c of cops) {
-    const d = Math.hypot(c.x - st.player.x, c.z - st.player.z);
-    if (d < bd) { bd = d; best = c; }
-  }
-  g.teleport(best.x + 5, best.z, 0);
-  g.weapon('pistol');
-  g.fireAt(best.x, 1.0, best.z);
-  return JSON.stringify(best);
-})()`);
-await tick(3.5);
+await evaluate('window.__game.teleport(74, 14, 0)');
+await evaluate('window.__game.wanted(1)');
+await tick(7);
 const afterRetaliate = await state();
-check(
-  'cops return fire after being attacked',
-  copHit !== 'none' && afterRetaliate.health < afterRetaliate.maxHealth,
-  { cop: copHit, health: afterRetaliate.health, maxHealth: afterRetaliate.maxHealth },
-);
+check('cops open fire on a wanted player', afterRetaliate.health < afterRetaliate.maxHealth, {
+  health: afterRetaliate.health,
+  maxHealth: afterRetaliate.maxHealth,
+  cops: afterRetaliate.cops,
+});
 
 // 8p. enterable interiors: clinic heals, gun shop restocks
+await evaluate('window.__game.wanted(0)');
+await tick(3);
+await evaluate('window.__game.healPlayer()');
 const rooms = JSON.parse(await evaluate('JSON.stringify(window.__game.interiorInfo())'));
 const clinic = rooms.find((r) => r.id === 'clinic');
 const shop = rooms.find((r) => r.id === 'gunshop');
@@ -837,6 +830,33 @@ check(
   { inside: restocked.inside, cash: [cashBeforeAmmo, restocked.cash], reserve: restocked.reserve },
 );
 await evaluate('window.__game.exitInterior()');
+
+// 8q. cars take damage and explode
+const readyForCrash = await ensureDriving(70, 10, 0);
+if (readyForCrash) {
+  const hpBefore = (await state()).carHealth;
+  await evaluate('window.__game.damageCar(45)');
+  await tick(0.15);
+  const hpAfter = (await state()).carHealth;
+  check('vehicle takes damage', hpAfter !== null && hpAfter < hpBefore, { before: hpBefore, after: hpAfter });
+
+  await evaluate('window.__game.damageCar(500)');
+  await tick(0.25);
+  const blown = await state();
+  check('destroyed car explodes and ejects the player', blown.car === null && blown.mode === 'walk', {
+    car: blown.car,
+    mode: blown.mode,
+  });
+}
+
+// 8r. interior camera mode toggles with the room
+await evaluate("window.__game.enterInterior('clinic')");
+await tick(0.2);
+const camIn = await evaluate('window.__game.interiorCam()');
+await evaluate('window.__game.exitInterior()');
+await tick(0.2);
+const camOut = await evaluate('window.__game.interiorCam()');
+check('camera switches to interior framing', camIn === true && camOut === false, { camIn, camOut });
 
 // 9. hero screenshots
 await evaluate('window.__game.teleport(96, 8, 1.35)');

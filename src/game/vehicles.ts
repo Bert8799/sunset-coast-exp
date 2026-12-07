@@ -53,6 +53,11 @@ export class Vehicle {
   readonly prev = new THREE.Vector2();
   yaw = 0;
   steer = 0;
+  health = 100;
+  maxHealth = 100;
+  dead = false;
+  private damageSmoke = 0;
+  wreckMesh: THREE.Mesh | null = null;
   driver: DriverKind = 'none';
   sirenOn = false;
   headlights = true;
@@ -84,6 +89,8 @@ export class Vehicle {
     private readonly smoke: SmokeTrail,
   ) {
     this.spec = spec;
+    this.maxHealth = spec.id === 'police' ? 170 : 120;
+    this.health = this.maxHealth;
     this.root.add(this.body);
     this.boundRadius = Math.max(spec.width, spec.length) * 0.5 * 0.92;
   }
@@ -247,6 +254,18 @@ export class Vehicle {
   update(dt: number, input: VehicleInput, colliders: ColliderWorld, playerDriving: boolean): void {
     const spec = this.spec;
     this.prev.set(this.pos.x, this.pos.z);
+    if (this.dead) {
+      this.syncTransform();
+      return;
+    }
+    if (this.health < this.maxHealth * 0.5) {
+      this.damageSmoke += dt;
+      if (this.damageSmoke > 0.14) {
+        this.damageSmoke = 0;
+        const pct = 1 - this.health / this.maxHealth;
+        this.smoke.emit(this.pos.x + (Math.random() - 0.5), 0.8, this.pos.z + (Math.random() - 0.5), 0.5 + pct);
+      }
+    }
     const cos = Math.cos(this.yaw);
     const sin = Math.sin(this.yaw);
     const fx = sin;
@@ -452,6 +471,34 @@ export class Vehicle {
         this.smoke.emit(this.pos.x + ox, 0.28, this.pos.z + oz, clamp(Math.abs(vr) / 8, 0.3, 1));
       }
     }
+  }
+
+  /** Apply damage; returns true when this hit destroys the vehicle. */
+  damage(amount: number): boolean {
+    if (this.dead) return false;
+    this.health = Math.max(0, this.health - amount);
+    this.lastImpact = Math.max(this.lastImpact, 2);
+    return this.health <= 0;
+  }
+
+  /** Turn the car into a burnt-out wreck (visual only, physics frozen). */
+  markExploded(): boolean {
+    if (this.dead) return false;
+    this.dead = true;
+    this.vel.set(0, 0);
+    this.sirenOn = false;
+    this.driver = 'none';
+    this.body.visible = false;
+    const wreck = new THREE.Mesh(
+      new THREE.BoxGeometry(this.spec.width * 0.92, 0.75, this.spec.length * 0.92),
+      new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 1 }),
+    );
+    wreck.position.y = 0.45;
+    wreck.castShadow = true;
+    wreck.receiveShadow = true;
+    this.root.add(wreck);
+    this.wreckMesh = wreck;
+    return true;
   }
 
   dispose(): void {

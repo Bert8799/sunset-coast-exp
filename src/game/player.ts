@@ -19,6 +19,7 @@ export class Player {
   readonly weapon: { current: 'fists' | 'pistol' | 'rifle' } = { current: 'pistol' };
   private guns: { pistol: THREE.Object3D; rifle: THREE.Object3D } | null = null;
   private punchTime = 0;
+  private gunKick = 0;
   private squash = 0;
   private bones: {
     upLegL?: THREE.Bone;
@@ -115,6 +116,11 @@ export class Player {
     const active = this.weapon.current;
     this.guns.pistol.visible = this.visible && active === 'pistol';
     this.guns.rifle.visible = this.visible && active === 'rifle';
+  }
+
+  /** Recoil kick for the raised-gun pose. */
+  fireKick(): void {
+    this.gunKick = 0.1;
   }
 
   /** Trigger the punch swing pose. */
@@ -253,6 +259,7 @@ export class Player {
     if (wasAirborne && this.grounded) this.squash = 0.16;
     this.squash = Math.max(0, this.squash - dt);
     this.punchTime = Math.max(0, this.punchTime - dt);
+    this.gunKick = Math.max(0, this.gunKick - dt);
     this.applyPose();
   }
 
@@ -289,6 +296,12 @@ export class Player {
         if (b.legR) this.rotateAboutCharacterX(b.legR, 0.6 * crouch);
         if (b.spine) this.rotateAboutCharacterX(b.spine, -0.15 * crouch);
       }
+    }
+    if (this.weapon.current !== 'fists') {
+      // Two-handed aim: raise the right arm forward, weapon follows the hand.
+      if (b.armR) this.rotateAboutCharacterX(b.armR, -1.42 + (this.gunKick > 0 ? this.gunKick * 3 : 0));
+      if (b.foreArmR) this.rotateAboutCharacterX(b.foreArmR, -0.12);
+      if (b.spine) this.rotateAboutCharacterX(b.spine, -0.04);
     }
     if (this.punchTime > 0) {
       const t = 1 - this.punchTime / 0.3;

@@ -61,6 +61,17 @@ export class CombatFx {
     slot.life = 0.12;
   }
 
+  explosion(at: THREE.Vector3): void {
+    for (let i = 0; i < 3; i++) {
+      const slot = this.flashes.find((f) => f.life <= 0);
+      if (!slot) break;
+      slot.mesh.position.copy(at);
+      slot.mesh.visible = true;
+      slot.life = 0.45 + i * 0.1;
+      slot.mesh.scale.setScalar(1.5 + i);
+    }
+  }
+
   update(dt: number): void {
     for (const t of this.tracers) {
       if (t.life <= 0) continue;
