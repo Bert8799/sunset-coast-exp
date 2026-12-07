@@ -49,6 +49,8 @@ export class Vehicle {
   readonly spec: CarSpec;
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector2();
+  /** Previous frame position, used for swept prop hits. */
+  readonly prev = new THREE.Vector2();
   yaw = 0;
   steer = 0;
   driver: DriverKind = 'none';
@@ -230,6 +232,7 @@ export class Vehicle {
 
   placeAt(x: number, z: number, yaw: number): void {
     this.pos.set(x, groundHeightAt(x, z), z);
+    this.prev.set(x, z);
     this.yaw = yaw;
     this.vel.set(0, 0);
     this.steer = 0;
@@ -243,6 +246,7 @@ export class Vehicle {
 
   update(dt: number, input: VehicleInput, colliders: ColliderWorld, playerDriving: boolean): void {
     const spec = this.spec;
+    this.prev.set(this.pos.x, this.pos.z);
     const cos = Math.cos(this.yaw);
     const sin = Math.sin(this.yaw);
     const fx = sin;

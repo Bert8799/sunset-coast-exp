@@ -335,6 +335,8 @@ async function ensureDriving(x, z, yaw) {
 const jack = JSON.parse(
   await evaluate(`(() => {
     const g = window.__game;
+    g.wanted(0);
+    g.tick(0.3);
     const before = g.state();
     const t = g.trafficPos()[0];
     g.teleport(t.x - 1.2, t.z, 0);
@@ -383,10 +385,10 @@ check('pedestrians stay out of buildings', inside.length === 0, {
 const props = JSON.parse(await evaluate('JSON.stringify(window.__game.props())'));
 const crates = props.filter((q) => q.kind === 'crate' && q.z > -60 && q.z < 60).sort((a, b) => a.z - b.z);
 const target = crates[0] ?? props[0];
-const drivingReady = await ensureDriving(66.6, target.z - 26, 0);
+const drivingReady = await ensureDriving(66.6, -68, 0);
 const destroyedBefore = (await state()).propsDestroyed;
 await key('KeyW', true);
-await tick(4.5);
+await tick(2.6);
 await key('KeyW', false);
 await tick(0.2);
 const s6 = await state();
@@ -763,6 +765,78 @@ check(
   copHit !== 'none' && afterRetaliate.health < afterRetaliate.maxHealth,
   { cop: copHit, health: afterRetaliate.health, maxHealth: afterRetaliate.maxHealth },
 );
+
+// 8p. enterable interiors: clinic heals, gun shop restocks
+const rooms = JSON.parse(await evaluate('JSON.stringify(window.__game.interiorInfo())'));
+const clinic = rooms.find((r) => r.id === 'clinic');
+const shop = rooms.find((r) => r.id === 'gunshop');
+await evaluate('window.__game.addCash(2000)');
+
+await evaluate(`window.__game.teleport(${clinic.door.x + 1.2}, ${clinic.door.z}, -Math.PI / 2)`);
+await tick(0.3);
+const doorPrompt = await evaluate("document.getElementById('hud-prompt').innerText");
+await key('KeyE', true);
+await tick(0.06);
+await key('KeyE', false);
+await tick(0.35);
+const inClinic = await state();
+check('walking into the clinic door enters the interior', inClinic.inside === 'clinic', {
+  prompt: doorPrompt,
+  inside: inClinic.inside,
+});
+
+await evaluate('window.__game.healthNow ? 0 : 0');
+await evaluate(`window.__game.teleport(${clinic.counter.x}, ${clinic.counter.z + 2}, 0)`);
+await tick(0.3);
+const beforeHeal = await state();
+const cashBeforeHeal = beforeHeal.cash;
+await evaluate('window.__game.hurtPlayer(180)');
+await tick(0.1);
+await key('KeyE', true);
+await tick(0.06);
+await key('KeyE', false);
+await tick(0.3);
+const healed = await state();
+check(
+  'clinic counter heals to full for $300',
+  healed.health === healed.maxHealth && healed.cash === cashBeforeHeal - 300,
+  { health: [beforeHeal.health, healed.health], cash: [cashBeforeHeal, healed.cash] },
+);
+
+await evaluate(`window.__game.teleport(${clinic.exit.x}, ${clinic.exit.z}, 0)`);
+await tick(0.25);
+await key('KeyE', true);
+await tick(0.06);
+await key('KeyE', false);
+await tick(0.3);
+const leftClinic = await state();
+check('exit pad leaves the interior', leftClinic.inside === null, { inside: leftClinic.inside });
+
+await evaluate(`window.__game.teleport(${shop.door.x + 1.2}, ${shop.door.z}, -Math.PI / 2)`);
+await tick(0.3);
+await key('KeyE', true);
+await tick(0.06);
+await key('KeyE', false);
+await tick(0.3);
+await evaluate(`window.__game.teleport(${shop.counter.x}, ${shop.counter.z + 2}, 0)`);
+await tick(0.3);
+const cashBeforeAmmo = (await state()).cash;
+await evaluate('window.__game.weapon("pistol")');
+await evaluate('window.__game.fire()');
+await tick(0.3);
+await evaluate('window.__game.fire()');
+await tick(0.3);
+await key('KeyE', true);
+await tick(0.06);
+await key('KeyE', false);
+await tick(0.3);
+const restocked = await state();
+check(
+  'gun shop refills ammo for $400',
+  restocked.inside === 'gunshop' && restocked.cash === cashBeforeAmmo - 400 && restocked.reserve === 48,
+  { inside: restocked.inside, cash: [cashBeforeAmmo, restocked.cash], reserve: restocked.reserve },
+);
+await evaluate('window.__game.exitInterior()');
 
 // 9. hero screenshots
 await evaluate('window.__game.teleport(96, 8, 1.35)');

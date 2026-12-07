@@ -14,6 +14,7 @@ import { SkidMarks, SmokeTrail } from './effects.ts';
 import { GAMEPLAY, PLAYER, SERVICES, WORLD, type CarId } from './constants.ts';
 import { Hud } from './hud.ts';
 import { Input } from './input.ts';
+import { Interiors, type Interior } from './interiors.ts';
 import { clamp } from './math.ts';
 import { Missions } from './missions.ts';
 import { Player } from './player.ts';
@@ -60,6 +61,7 @@ export class Game {
   hud!: Hud;
   missions!: Missions;
   services!: ServicePoints;
+  interiors!: Interiors;
   skids!: SkidMarks;
   smoke!: SmokeTrail;
 
@@ -96,6 +98,8 @@ export class Game {
   private lastDamageAt = -99;
   private wastedSequence = 0;
   private copSpawnTimer = 0;
+  insideInterior: Interior | null = null;
+  private outsideReturn = { x: 0, z: 0, yaw: 0 };
   private punchCooldown = 0;
   private combatFx!: CombatFx;
   private pickups!: PickupManager;
@@ -150,6 +154,7 @@ export class Game {
       GAMEPLAY.missionTime,
     );
     this.services = new ServicePoints(this.scene, SERVICES);
+    this.interiors = new Interiors(this.scene, this.world.colliders);
 
     // Audio unlock + pointer-lock hint management.
     const unlock = (): void => {
@@ -364,7 +369,17 @@ export class Game {
       if (this.mode === 'drive' && this.playerCar) this.resetCar();
       else this.reload();
     }
-    if (!lockInput && pressed('KeyE')) this.tryPurchase();
+    if (!lockInput && pressed('KeyE')) {
+      if (this.insideInterior) {
+        this.interactInterior();
+      } else if (this.mode === 'walk') {
+        const door = this.interiors.nearDoor(this.player.pos.x, this.player.pos.z);
+        if (door) this.enterInterior(door);
+        else this.tryPurchase();
+      } else {
+        this.tryPurchase();
+      }
+    }
     if (!lockInput && pressed('Space') && this.mode === 'walk') this.player.jump();
     if (!lockInput && pressed('Digit1')) this.selectWeapon('rifle');
     if (!lockInput && pressed('Digit2')) this.selectWeapon('pistol');
@@ -495,6 +510,26 @@ export class Game {
     this.hud.setAmmo(this.currentMag(), this.currentReserve());
     this.hud.setCrosshair(this.mode === 'walk');
 
+    if (this.insideInterior) {
+      const room = this.insideInterior;
+      if (this.interiors.nearExit(room, this.player.pos.x, this.player.pos.z)) {
+        this.hud.setPrompt('离开', 'E');
+      } else if (
+        Math.hypot(room.counterPos.x - this.player.pos.x, room.counterPos.z - this.player.pos.z) < 3.2
+      ) {
+        this.hud.setPrompt(room.def.counterLabel + ' $' + room.def.price, 'E');
+      } else {
+        this.hud.setPrompt(null);
+      }
+      return;
+    }
+    if (this.mode === 'walk') {
+      const door = this.interiors.nearDoor(this.player.pos.x, this.player.pos.z);
+      if (door) {
+        this.hud.setPrompt('进入' + door.def.name, 'E');
+        return;
+      }
+    }
     const service = this.mode === 'walk' ? this.services.nearest(this.player.pos.x, this.player.pos.z) : null;
     if (service) {
       this.hud.setPrompt(`${service.label} $${service.price}`, 'E');
@@ -631,13 +666,84 @@ export class Game {
     unit.resetRoute();
   }
 
-  /** Stand on a service pad and press E. */
-  private tryPurchase(): void {
-    if (this.mode !== 'walk') {
-      this.lastPurchase = 'not-walking';
+  private enterInterior(room: Interior): void {
+    this.outsideReturn = { x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.yaw };
+    this.insideInterior = room;
+    this.player.farBounds = true;
+    this.player.spawnAt(room.spawnPos.x, room.spawnPos.z, Math.PI);
+    this.cam.reset(this.player.pos, Math.PI);
+    this.hud.subtitle('进入' + room.def.name + ' · 走到柜台按 E', 2.2);
+    this.audio.blip(520, 0.1);
+  }
+
+  private exitInterior(): void {
+    const room = this.insideInterior;
+    if (!room) return;
+    this.insideInterior = null;
+    this.player.farBounds = false;
+    this.player.spawnAt(this.outsideReturn.x, this.outsideReturn.z, this.outsideReturn.yaw);
+    this.cam.reset(this.player.pos, this.outsideReturn.yaw);
+    this.hud.subtitle('回到街上', 1.2);
+  }
+
+  private interactInterior(): void {
+    const room = this.insideInterior;
+    if (!room) return;
+    if (this.interiors.nearExit(room, this.player.pos.x, this.player.pos.z)) {
+      this.exitInterior();
       return;
     }
-    const svc = this.services.nearest(this.player.pos.x, this.player.pos.z);
+    const atCounter =
+      Math.hypot(room.counterPos.x - this.player.pos.x, room.counterPos.z - this.player.pos.z) < 3.2;
+    if (!atCounter) return;
+    this.buyFromInterior(room);
+  }
+
+  private buyFromInterior(room: Interior): void {
+    if (room.def.id === 'clinic') {
+      if (this.health >= this.maxHealth) {
+        this.hud.toast('你不需要治疗', 'info');
+        return;
+      }
+      if (this.cash < room.def.price) {
+        this.hud.toast('现金不足 · 需 $' + room.def.price, 'bad');
+        return;
+      }
+      this.cash -= room.def.price;
+      this.health = this.maxHealth;
+      this.hud.setCash(this.cash);
+      this.hud.setHealth(this.health, this.maxHealth);
+      this.hud.toast('治疗完成 · 生命已回满', 'good');
+      this.audio.blip(880, 0.12);
+      return;
+    }
+    const full =
+      this.mags.pistol >= 12 &&
+      this.mags.rifle >= 30 &&
+      this.reserves.pistol >= 48 &&
+      this.reserves.rifle >= 90;
+    if (full) {
+      this.hud.toast('弹药已满', 'info');
+      return;
+    }
+    if (this.cash < room.def.price) {
+      this.hud.toast('现金不足 · 需 $' + room.def.price, 'bad');
+      return;
+    }
+    this.cash -= room.def.price;
+    this.mags = { pistol: 12, rifle: 30 };
+    this.reserves = { pistol: 48, rifle: 90 };
+    this.hud.setCash(this.cash);
+    this.hud.setAmmo(this.currentMag(), this.currentReserve());
+    this.hud.toast('弹药补给完成', 'good');
+    this.audio.blip(760, 0.12);
+  }
+
+  /** Stand on a service pad and press E. */
+  private tryPurchase(): void {
+    const px = this.mode === 'drive' && this.playerCar ? this.playerCar.pos.x : this.player.pos.x;
+    const pz = this.mode === 'drive' && this.playerCar ? this.playerCar.pos.z : this.player.pos.z;
+    const svc = this.services.nearest(px, pz);
     if (!svc) {
       this.lastPurchase = 'no-service';
       return;
@@ -1268,7 +1374,14 @@ export class Game {
       if (prop.alive) {
         for (const car of this.scratch) {
           if (car.speed < 3.0) continue;
-          const d = Math.hypot(car.pos.x - prop.pos.x, car.pos.z - prop.pos.z);
+          const d = pointSegmentDistance(
+            prop.pos.x,
+            prop.pos.z,
+            car.prev.x,
+            car.prev.y,
+            car.pos.x,
+            car.pos.z,
+          );
           if (d < car.spec.width * 0.5 + 1.25) {
             this.destroyProp(prop, car);
             break;
@@ -1493,6 +1606,7 @@ export class Game {
         stars: this.wanted,
         health: Math.round(this.health),
         maxHealth: this.maxHealth,
+        inside: this.insideInterior ? this.insideInterior.def.id : null,
         ammo: this.currentMag(),
         reserve: this.currentReserve(),
         kills: this.kills,
@@ -1589,6 +1703,30 @@ export class Game {
           .near(x, z, radius)
           .map((b) => ({ kind: b.kind, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ })),
       missionDrop: () => (this.missions.active ? this.missions.drop : null),
+      interiorInfo: () =>
+        this.interiors.items.map((i) => ({
+          id: i.def.id,
+          door: { x: i.def.doorX, z: i.def.doorZ },
+          counter: { x: i.counterPos.x, z: i.counterPos.z },
+          spawn: { x: i.spawnPos.x, z: i.spawnPos.z },
+          exit: { x: i.exitPos.x, z: i.exitPos.z },
+          price: i.def.price,
+        })),
+      enterInterior: (id: string) => {
+        const room = this.interiors.items.find((i) => i.def.id === id);
+        if (room) this.enterInterior(room);
+      },
+      exitInterior: () => this.exitInterior(),
+      interiorDebug: () => {
+        const room = this.insideInterior;
+        if (!room) return null;
+        return {
+          counterDist: Math.round(Math.hypot(room.counterPos.x - this.player.pos.x, room.counterPos.z - this.player.pos.z) * 100) / 100,
+          exitDist: Math.round(Math.hypot(room.exitPos.x - this.player.pos.x, room.exitPos.z - this.player.pos.z) * 100) / 100,
+          player: { x: this.player.pos.x, z: this.player.pos.z },
+          counter: { x: room.counterPos.x, z: room.counterPos.z },
+        };
+      },
       services: () => SERVICES.map((s) => ({ id: s.id, x: s.x, z: s.z, price: s.price })),
       pedsInfo: () =>
         this.peds.map((p) => ({
@@ -1663,6 +1801,24 @@ export class Game {
   }
 }
 
+
+/** Distance from a point to a 2D segment. */
+function pointSegmentDistance(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  if (len2 < 1e-6) return Math.hypot(px - ax, pz - az);
+  let t = ((px - ax) * dx + (pz - az) * dz) / len2;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+}
 
 /** Nearest positive hit distance between a ray and a sphere, or null. */
 function raySphere(

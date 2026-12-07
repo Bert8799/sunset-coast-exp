@@ -9,6 +9,8 @@ export class Player {
   readonly vel = new THREE.Vector2();
   yaw = 0;
   visible = true;
+  /** True inside an interior room, which sits outside the city bounds. */
+  farBounds = false;
   speed = 0;
   private velY = 0;
   private grounded = true;
@@ -190,8 +192,10 @@ export class Player {
 
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.y * dt;
-    this.pos.x = clamp(this.pos.x, -95, 112);
-    this.pos.z = clamp(this.pos.z, -105, 105);
+    const bx = this.farBounds ? 900 : 112;
+    const bz = this.farBounds ? 900 : 105;
+    this.pos.x = clamp(this.pos.x, -bx, bx);
+    this.pos.z = clamp(this.pos.z, -bz, bz);
 
     const hit = colliders.resolveCircle(this.pos.x, this.pos.z, PLAYER.radius);
     if (hit.hit) {
@@ -252,25 +256,48 @@ export class Player {
     this.applyPose();
   }
 
+  /**
+   * Bone-local axes are arbitrary in Mixamo rigs, which is why bending "local X"
+   * looked broken. Rotate about the character's lateral axis instead: express
+   * that axis in the bone's parent space and premultiply.
+   */
+  private rotateAboutCharacterX(bone: THREE.Bone, angle: number): void {
+    if (!bone.parent) return;
+    bone.parent.updateWorldMatrix(true, false);
+    const q = new THREE.Quaternion();
+    bone.parent.getWorldQuaternion(q).invert();
+    const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize();
+    bone.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, angle));
+  }
+
   /** Additive bone offsets applied after the mixer so they are never overwritten. */
   private applyPose(): void {
     const b = this.bones;
     if (!this.grounded) {
-      if (b.upLegL) b.upLegL.rotation.x -= 0.34;
-      if (b.legL) b.legL.rotation.x += 0.62;
-      if (b.upLegR) b.upLegR.rotation.x -= 0.2;
-      if (b.legR) b.legR.rotation.x += 0.46;
-      if (b.spine) b.spine.rotation.x -= 0.08;
+      // Thigh forward, knee folded back.
+      if (b.upLegL) this.rotateAboutCharacterX(b.upLegL, -0.55);
+      if (b.legL) this.rotateAboutCharacterX(b.legL, 0.95);
+      if (b.upLegR) this.rotateAboutCharacterX(b.upLegR, -0.3);
+      if (b.legR) this.rotateAboutCharacterX(b.legR, 0.7);
+      if (b.spine) this.rotateAboutCharacterX(b.spine, 0.1);
+    } else {
+      const crouch = this.squash > 0 ? this.squash / 0.16 : 0;
+      if (crouch > 0) {
+        if (b.upLegL) this.rotateAboutCharacterX(b.upLegL, -0.35 * crouch);
+        if (b.legL) this.rotateAboutCharacterX(b.legL, 0.6 * crouch);
+        if (b.upLegR) this.rotateAboutCharacterX(b.upLegR, -0.35 * crouch);
+        if (b.legR) this.rotateAboutCharacterX(b.legR, 0.6 * crouch);
+        if (b.spine) this.rotateAboutCharacterX(b.spine, -0.15 * crouch);
+      }
     }
     if (this.punchTime > 0) {
       const t = 1 - this.punchTime / 0.3;
       const swing = Math.sin(Math.PI * Math.min(1, t));
-      if (b.armR) b.armR.rotation.x -= 0.95 * swing;
-      if (b.foreArmR) b.foreArmR.rotation.x -= 0.12 * swing;
-      if (b.spine) b.spine.rotation.y -= 0.14 * swing;
+      if (b.armR) this.rotateAboutCharacterX(b.armR, -1.25 * swing);
+      if (b.spine) this.rotateAboutCharacterX(b.spine, -0.12 * swing);
     }
-    const squash = this.squash > 0 ? 1 - (this.squash / 0.16) * 0.12 : 1;
-    this.root.scale.set(1 + (1 - squash) * 0.6, squash, 1 + (1 - squash) * 0.6);
+    const squash = this.squash > 0 ? 1 - (this.squash / 0.16) * 0.1 : 1;
+    this.root.scale.set(1 + (1 - squash) * 0.5, squash, 1 + (1 - squash) * 0.5);
   }
 
   /** Refresh the mesh transform after an external position correction. */
