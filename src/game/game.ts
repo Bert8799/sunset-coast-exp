@@ -177,7 +177,7 @@ export class Game {
     this.cam.reset(this.player.pos, this.player.yaw);
     this.hud.setCash(this.cash);
     this.hud.setStars(this.wanted);
-    this.hud.subtitle('鼠标转视角 · WASD 移动 · F 上下车 · 空格跳跃 · 1 拳头 / 2 手枪', 6);
+    this.hud.subtitle('鼠标转视角 · WASD 移动 · F 上下车 · 空格跳跃 · 1 步枪 / 2 手枪 / 3 拳头', 6);
     this.hud.toast('接单赚钱 → 蓝色光柱买车 / 紫色光柱买通警察', 'info');
 
     this.installDebugApi();
