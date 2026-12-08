@@ -159,7 +159,7 @@ export class ColliderWorld {
 
 /** Ground query: flat city, raised block plinths, water slightly below the sand. */
 export function groundHeightAt(x: number, z = 0): number {
-  if (x > 110) return -0.3;
+  if (x > 104) return -0.3 * Math.min(1, (x - 104) / 6);
   for (const cx of [-54, -18, 18, 54] as const) {
     if (Math.abs(x - cx) > 12) continue;
     for (const cz of [-54, -18, 18, 54] as const) {

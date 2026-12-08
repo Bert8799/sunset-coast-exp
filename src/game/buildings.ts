@@ -224,6 +224,38 @@ export function buildArtDecoBuilding(opts: BuildOptions): THREE.Group {
     addBox(trimGeos, 1.6, 1.1, 1.6, width * 0.14, height * 0.86 + 0.6, -depth * 0.12);
   }
 
+  // Portholes (舷窗): brass rings + glass portholes on the street facade.
+  const ringGeos: THREE.BufferGeometry[] = [];
+  const glassGeos: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 3; i++) {
+    const py = 4.4 + i * 3.6;
+    if (py > height * 0.6) break;
+    const along = (i - 1) * width * 0.2;
+    const ring = new THREE.TorusGeometry(0.46, 0.09, 6, 16);
+    const glass = new THREE.CircleGeometry(0.38, 16);
+    if (facing === 0) {
+      ring.rotateY(Math.PI / 2);
+      glass.rotateY(Math.PI / 2);
+      ring.translate(width / 2 + 0.07, py, along);
+      glass.translate(width / 2 + 0.03, py, along);
+    } else if (facing === 1) {
+      ring.rotateY(-Math.PI / 2);
+      glass.rotateY(-Math.PI / 2);
+      ring.translate(-width / 2 - 0.07, py, along);
+      glass.translate(-width / 2 - 0.03, py, along);
+    } else if (facing === 2) {
+      ring.translate(along, py, depth / 2 + 0.07);
+      glass.translate(along, py, depth / 2 + 0.03);
+    } else {
+      ring.rotateY(Math.PI);
+      glass.rotateY(Math.PI);
+      ring.translate(along, py, -depth / 2 - 0.07);
+      glass.translate(along, py, -depth / 2 - 0.03);
+    }
+    ringGeos.push(ring);
+    glassGeos.push(glass);
+  }
+
   const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.88 });
   const trimMat = new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.7 });
   const litMat = new THREE.MeshStandardMaterial({
@@ -259,6 +291,23 @@ export function buildArtDecoBuilding(opts: BuildOptions): THREE.Group {
   addMerged(darkGeos, darkMat, false);
   addMerged(litGeos, litMat, false);
   addMerged(awningGeos, awningMat);
+  addMerged(
+    ringGeos,
+    new THREE.MeshStandardMaterial({ color: 0xc9a86a, roughness: 0.35, metalness: 0.7 }),
+    false,
+  );
+  addMerged(
+    glassGeos,
+    new THREE.MeshStandardMaterial({
+      color: 0x9fd6e8,
+      emissive: 0x2c6b7a,
+      emissiveIntensity: 0.7,
+      roughness: 0.15,
+      metalness: 0.4,
+      side: THREE.DoubleSide,
+    }),
+    false,
+  );
 
   // Rounded corner tower for the taller beach-facing blocks.
   if (height > 12 && rng() > 0.35) {
@@ -328,6 +377,7 @@ export function buildArtDecoBuilding(opts: BuildOptions): THREE.Group {
 
   group.position.set(cx, 0, cz);
   group.userData.height = height;
+  group.userData.portholes = ringGeos.length;
   return group;
 }
 

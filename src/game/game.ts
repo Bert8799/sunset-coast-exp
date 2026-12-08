@@ -1826,6 +1826,7 @@ export class Game {
       reloadNow: () => this.reload(),
       hurtPlayer: (n: number) => this.damagePlayer(n),
       interiorCam: () => this.cam.interior,
+      worldFeatures: () => ({ ...this.world.features, nodes: this.world.nodes.length }),
       healCar: () => {
         if (this.playerCar) this.playerCar.health = this.playerCar.maxHealth;
       },

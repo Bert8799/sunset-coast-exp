@@ -881,6 +881,21 @@ check('idle character does not spin', Math.abs(poseB.spineYaw - poseA.spineYaw) 
   yaw: [poseA.yaw, poseB.yaw],
 });
 
+// 8t. GAME_BRIEF landmarks are actually in the world
+const features = JSON.parse(await evaluate('JSON.stringify(window.__game.worldFeatures())'));
+check(
+  'brief landmarks exist (park/cafe/portholes/skyline/roundabout/seawall/curve)',
+  features.park &&
+    features.cafes >= 4 &&
+    features.portholes >= 10 &&
+    features.skyline &&
+    features.roundabout &&
+    features.seawall &&
+    features.curvedBoulevard &&
+    features.nodes === 24,
+  features,
+);
+
 // 9. hero screenshots
 await evaluate('window.__game.teleport(96, 8, 1.35)');
 await tick(0.5);

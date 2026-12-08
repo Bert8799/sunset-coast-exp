@@ -137,6 +137,16 @@ export class World {
   readonly parkedCars: ParkedCarSpot[] = [];
   readonly sun = new THREE.DirectionalLight(PALETTE.sun, 2.6);
   readonly focus = new THREE.Vector3();
+  /** Bookkeeping so the compliance tests can verify the brief's landmarks. */
+  readonly features = {
+    park: false,
+    cafes: 0,
+    portholes: 0,
+    skyline: false,
+    roundabout: false,
+    seawall: false,
+    curvedBoulevard: false,
+  };
 
   private sky: THREE.Mesh | null = null;
   private foam: THREE.Mesh | null = null;
@@ -156,8 +166,13 @@ export class World {
     this.buildRoads();
     this.buildBlocks(rng);
     this.buildBeach();
+    this.buildSeawall();
+    this.buildPark();
     this.buildPalms(rng);
+    this.buildCafeSeating();
+    this.buildRoundabout();
     this.buildFurniture(rng);
+    this.buildSkyline();
     this.buildGraph();
     this.buildSpots(rng);
   }
@@ -229,9 +244,19 @@ export class World {
     const half = WORLD.cityHalf;
 
     // Vertical roads run full length; horizontal roads are split at intersections
-    // so no two road quads ever overlap (avoids z-fighting).
+    // so no two road quads ever overlap (avoids z-fighting). The coastal
+    // boulevard (x = 72) is a gentle S-curve that meets every block corner dead
+    // on, so the cross streets and the road graph stay valid.
     for (const x of WORLD.roadCoords) {
-      geos.push(planeXZ(WORLD.road, half * 2, x, 0, 0.16));
+      if (x === 72) {
+        const ribbon = this.buildCurvedBoulevard(x, half);
+        if (ribbon) {
+          geos.push(ribbon);
+          this.features.curvedBoulevard = true;
+        }
+      } else {
+        geos.push(planeXZ(WORLD.road, half * 2, x, 0, 0.16));
+      }
       this.roadSegments.push({ x1: x, z1: -half, x2: x, z2: half });
     }
     const xs = WORLD.roadCoords;
@@ -259,6 +284,38 @@ export class World {
     this.buildRoadMarkings();
   }
 
+  /** Lateral offset of the winding boulevard at a given z (0 at intersections). */
+  boulevardOffset(z: number): number {
+    return 2.4 * Math.sin((Math.PI * 2 * z) / 72);
+  }
+
+  private buildCurvedBoulevard(x: number, half: number): THREE.BufferGeometry | null {
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const step = 2;
+    let vi = 0;
+    for (let z = -half; z <= half; z += step) {
+      const cx = x + this.boulevardOffset(z);
+      positions.push(cx - WORLD.road / 2, 0, z, cx + WORLD.road / 2, 0, z);
+      uvs.push(0, z * 0.16, 1, z * 0.16);
+      if (vi > 0) {
+        const a = vi - 2;
+        const b = vi - 1;
+        const c = vi;
+        const d = vi + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+      vi += 2;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   private buildRoadMarkings(): void {
     const centroids: number[] = [];
     for (const x of WORLD.roadCoords) for (const z of WORLD.roadCoords) centroids.push(x, z);
@@ -278,7 +335,8 @@ export class World {
     for (const x of WORLD.roadCoords) {
       for (let z = -half + 4; z < half - 4; z += gap) {
         if (nearIntersection(z)) continue;
-        dashGeos.push(planeXZ(0.22, dashLen, x, z, 1));
+        const dx = x === 72 ? this.boulevardOffset(z) : 0;
+        dashGeos.push(planeXZ(0.22, dashLen, x + dx, z, 1));
       }
     }
     for (const z of WORLD.roadCoords) {
@@ -399,6 +457,7 @@ export class World {
         this.scene.add(group);
         this.colliders.addSquare(bx, cz, w / 2 + 0.1, 'building');
         this.addTowerCollider(group, bx, cz);
+        this.features.portholes += (group.userData.portholes as number) ?? 0;
       }
     } else {
       const h = beachSide ? randRange(rng, 14, 30) : randRange(rng, 9, 20);
@@ -415,6 +474,7 @@ export class World {
       this.scene.add(group);
       this.colliders.addSquare(cx, cz, 9.3, 'building');
       this.addTowerCollider(group, cx, cz);
+      this.features.portholes += (group.userData.portholes as number) ?? 0;
     }
   }
 
@@ -433,9 +493,9 @@ export class World {
     sand.repeat.set(3, 14);
 
     const beachGeo = planeXZ(
-      WORLD.beachEndX - WORLD.beachStartX,
+      104 - WORLD.beachStartX,
       300,
-      (WORLD.beachStartX + WORLD.beachEndX) / 2,
+      (WORLD.beachStartX + 104) / 2,
       0,
       0.1,
     );
@@ -774,6 +834,9 @@ export class World {
     const index = new Map<string, number>();
     coords.forEach((x, i) => {
       coords.forEach((z, j) => {
+        // The centre junction is a roundabout: no through node, so A* routes
+        // around the island instead of driving into it.
+        if (i === 2 && j === 2) return;
         index.set(`${i}:${j}`, this.nodes.length);
         this.nodes.push({ x, z, next: [] });
       });
@@ -809,9 +872,7 @@ export class World {
     this.trafficLoops.push([
       nodeAt(-72, -36),
       nodeAt(-36, -36),
-      nodeAt(-36, 0),
-      nodeAt(0, 0),
-      nodeAt(0, 36),
+      nodeAt(-36, 36),
       nodeAt(-72, 36),
     ]);
 
@@ -855,6 +916,264 @@ export class World {
         z: 28.2,
         yaw: rng() * 6.28,
       });
+    }
+  }
+
+
+  /** Sloped seawall from the sand down to the waterline, with a low lip. */
+  private buildSeawall(): void {
+    this.features.seawall = true;
+    const startX = 104;
+    const endX = 110;
+    const drop = 0.3;
+    const length = 260;
+
+    // Ramp face.
+    const rampGeo = new THREE.PlaneGeometry(endX - startX, length, 1, 1);
+    rampGeo.rotateX(-Math.PI / 2);
+    const pos = rampGeo.attributes.position;
+    if (pos) {
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i) + (startX + endX) / 2;
+        const t = (x - startX) / (endX - startX);
+        pos.setY(i, -drop * t);
+      }
+    }
+    const ramp = new THREE.Mesh(
+      rampGeo,
+      new THREE.MeshStandardMaterial({ color: 0xd8ccb4, roughness: 0.9 }),
+    );
+    ramp.position.set((startX + endX) / 2, 0.02, 0);
+    ramp.receiveShadow = true;
+    this.scene.add(ramp);
+
+    // Lip along the top of the slope, with two gaps used as beach stairs.
+    const lipMat = new THREE.MeshStandardMaterial({ color: 0xe8e0cf, roughness: 0.8 });
+    const geos: THREE.BufferGeometry[] = [];
+    for (let z = -length / 2; z < length / 2; z += 4) {
+      if (Math.abs(z - 20) < 3 || Math.abs(z + 40) < 3) continue;
+      const g = new THREE.BoxGeometry(0.5, 0.32, 3.6);
+      g.translate(startX, 0.16, z + 2);
+      geos.push(g);
+    }
+    // Stairs at the two gaps.
+    for (const z0 of [20, -40]) {
+      for (let i = 0; i < 4; i++) {
+        const g = new THREE.BoxGeometry(0.9, 0.09, 5.4);
+        g.translate(startX + 0.6 + i * 0.9, 0.06 - i * 0.07, z0);
+        geos.push(g);
+      }
+    }
+    const merged = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+    if (merged) {
+      const mesh = new THREE.Mesh(merged, lipMat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+    }
+  }
+
+  /** Green seaside park between the boulevard and the sand. */
+  private buildPark(): void {
+    this.features.park = true;
+    const cx = 89;
+    const cz = -42;
+    const w = 22;
+    const d = 34;
+
+    const grass = new THREE.Mesh(
+      new THREE.BoxGeometry(w, 0.12, d),
+      new THREE.MeshStandardMaterial({ color: 0x3f7a44, roughness: 0.95 }),
+    );
+    grass.position.set(cx, 0.07, cz);
+    grass.receiveShadow = true;
+    this.scene.add(grass);
+
+    // Path crossing the lawn.
+    const pathMat = new THREE.MeshStandardMaterial({ color: 0xd9cbb0, roughness: 0.9 });
+    const pathA = new THREE.Mesh(new THREE.BoxGeometry(w - 2, 0.14, 2.4), pathMat);
+    pathA.position.set(cx, 0.09, cz);
+    pathA.receiveShadow = true;
+    this.scene.add(pathA);
+    const pathB = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.14, d - 2), pathMat);
+    pathB.position.set(cx, 0.09, cz);
+    pathB.receiveShadow = true;
+    this.scene.add(pathB);
+
+    // Trees: trunk + two canopy blobs.
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4c33, roughness: 0.9 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x4c8a4f, roughness: 0.9 });
+    const spots: [number, number][] = [
+      [cx - 7, cz - 12],
+      [cx + 7, cz - 12],
+      [cx - 7, cz + 12],
+      [cx + 7, cz + 12],
+      [cx, cz - 15],
+    ];
+    for (const [x, z] of spots) {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 3.2, 7), trunkMat);
+      trunk.position.set(x, 1.6, z);
+      trunk.castShadow = true;
+      this.scene.add(trunk);
+      for (const [dy, r] of [
+        [3.6, 1.9],
+        [4.6, 1.4],
+      ] as const) {
+        const canopy = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), leafMat);
+        canopy.position.set(x, dy, z);
+        canopy.castShadow = true;
+        this.scene.add(canopy);
+      }
+      this.colliders.addSquare(x, z, 0.4, 'palm');
+    }
+
+    // Benches along the paths.
+    const benchMat = new THREE.MeshStandardMaterial({ color: 0x8a6a45, roughness: 0.85 });
+    for (const [x, z, rot] of [
+      [cx - 3, cz - 6, 0],
+      [cx + 3, cz + 6, 0],
+      [cx - 3, cz + 6, Math.PI],
+      [cx + 3, cz - 6, Math.PI],
+    ] as const) {
+      const bench = new THREE.Group();
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.12, 0.6), benchMat);
+      seat.position.y = 0.45;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.5, 0.1), benchMat);
+      back.position.set(0, 0.7, -0.25);
+      bench.add(seat, back);
+      for (const side of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.45, 0.12), benchMat);
+        leg.position.set(side * 0.8, 0.22, 0);
+        bench.add(leg);
+      }
+      bench.position.set(x, 0.12, z);
+      bench.rotation.y = rot;
+      bench.castShadow = true;
+      this.scene.add(bench);
+    }
+  }
+
+  /** Cafe terraces along the boulevard: table, chairs, umbrella, cups. */
+  private buildCafeSeating(): void {
+    const tableMat = new THREE.MeshStandardMaterial({ color: 0xf1e6d2, roughness: 0.6 });
+    const chairMat = new THREE.MeshStandardMaterial({ color: 0x2f6f6a, roughness: 0.8 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: 0.5 });
+    const rng = mulberry32(4242);
+    const colors = [0xff9f7a, 0xffd166, 0x7dd3c0, 0xf5a3c7];
+
+    for (let z = -60; z <= 60; z += 24) {
+      const x = 65.1;
+      const group = new THREE.Group();
+      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.07, 14), tableMat);
+      table.position.y = 0.74;
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.72, 8), chairMat);
+      leg.position.y = 0.36;
+      group.add(table, leg);
+
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + 0.4;
+        const chair = new THREE.Group();
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.06, 0.44), chairMat);
+        seat.position.y = 0.45;
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.42, 0.05), chairMat);
+        back.position.set(0, 0.66, -0.2);
+        chair.add(seat, back);
+        chair.position.set(Math.cos(a) * 0.95, 0, Math.sin(a) * 0.95);
+        chair.rotation.y = -a + Math.PI / 2;
+        group.add(chair);
+      }
+
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.6, 6), poleMat);
+      pole.position.y = 1.3;
+      const canopy = new THREE.Mesh(
+        new THREE.ConeGeometry(1.5, 0.45, 10),
+        new THREE.MeshStandardMaterial({ color: pick(rng, colors), roughness: 0.75, side: THREE.DoubleSide }),
+      );
+      canopy.position.y = 2.55;
+      canopy.castShadow = true;
+      group.add(pole, canopy);
+
+      // Cups on the table.
+      for (let i = 0; i < 2; i++) {
+        const cup = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.06, 0.05, 0.12, 8),
+          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }),
+        );
+        cup.position.set((i - 0.5) * 0.3, 0.84, 0.16);
+        group.add(cup);
+      }
+
+      group.position.set(x, 0.14, z);
+      this.scene.add(group);
+      this.colliders.addSquare(x, z, 0.5, 'prop');
+      this.features.cafes++;
+    }
+  }
+
+  /** Central palm roundabout: paved ring, kerb, planted island with palms. */
+  private buildRoundabout(): void {
+    this.features.roundabout = true;
+    const ring = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.4, 3.6, 0.34, 28),
+      new THREE.MeshStandardMaterial({ color: 0xd9cdb6, roughness: 0.85 }),
+    );
+    ring.position.set(0, 0.17, 0);
+    ring.receiveShadow = true;
+    ring.castShadow = true;
+    this.scene.add(ring);
+    this.colliders.addSquare(0, 0, 3.4, 'barrier');
+
+    const soil = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.7, 2.7, 0.2, 24),
+      new THREE.MeshStandardMaterial({ color: 0x3f7a44, roughness: 0.95 }),
+    );
+    soil.position.set(0, 0.4, 0);
+    this.scene.add(soil);
+
+    const fountain = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.9, 1.1, 0.7, 16),
+      new THREE.MeshStandardMaterial({ color: 0xbfe4ef, roughness: 0.35, metalness: 0.2 }),
+    );
+    fountain.position.set(0, 0.75, 0);
+    this.scene.add(fountain);
+
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      this.palmSpots.push({
+        x: Math.cos(a) * 2.1,
+        z: Math.sin(a) * 2.1,
+        scale: randRange(mulberry32(31 + i), 0.8, 0.95),
+        yaw: a,
+      });
+    }
+  }
+
+  /** Distant skyline: low-poly towers fading into the haze. */
+  private buildSkyline(): void {
+    const rng = mulberry32(9090);
+    const mat = new THREE.MeshStandardMaterial({ color: 0x8b96ab, roughness: 0.95 });
+    const geos: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 46; i++) {
+      const a = (i / 46) * Math.PI * 2 + randRange(rng, -0.03, 0.03);
+      const r = randRange(rng, 235, 330);
+      const x = Math.cos(a) * r - 20;
+      const z = Math.sin(a) * r;
+      if (x > 120) continue;
+      const w = randRange(rng, 10, 22);
+      const d = randRange(rng, 10, 22);
+      const h = randRange(rng, 18, 74);
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(x, h / 2 - 0.3, z);
+      geos.push(g);
+    }
+    const merged = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+    if (merged) {
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.name = 'skyline';
+      this.scene.add(mesh);
+      this.features.skyline = true;
     }
   }
 
