@@ -896,6 +896,16 @@ check(
   features,
 );
 
+// 8u. ocean uses real wave displacement
+const waterA = JSON.parse(await evaluate('JSON.stringify(window.__game.waterInfo())'));
+await tick(1.2);
+const waterB = JSON.parse(await evaluate('JSON.stringify(window.__game.waterInfo())'));
+check(
+  'ocean surface is a real wave shader',
+  waterA.shader === true && waterA.vertices > 20000 && waterB.time > waterA.time,
+  { a: waterA, b: waterB },
+);
+
 // 9. hero screenshots
 await evaluate('window.__game.teleport(96, 8, 1.35)');
 await tick(0.5);

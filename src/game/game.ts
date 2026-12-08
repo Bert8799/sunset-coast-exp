@@ -1825,6 +1825,11 @@ export class Game {
       hurtPlayer: (n: number) => this.damagePlayer(n),
       interiorCam: () => this.cam.interior,
       worldFeatures: () => ({ ...this.world.features, nodes: this.world.nodes.length }),
+      waterInfo: () => this.world.waterInfo(),
+      freezeWaves: (paused: boolean, t?: number) => {
+        this.world.wavesPaused = paused;
+        if (typeof t === 'number') this.world.setWaveTime(t);
+      },
       healCar: () => {
         if (this.playerCar) this.playerCar.health = this.playerCar.maxHealth;
       },

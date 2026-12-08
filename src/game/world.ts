@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { OCEAN_UNIFORMS, createOceanGeometry, createOceanMaterial } from './ocean.ts';
 import { buildArtDecoBuilding } from './buildings.ts';
 import { ColliderWorld } from './collision.ts';
 import { PALETTE, WORLD, type CarId } from './constants.ts';
@@ -137,6 +138,22 @@ export class World {
   readonly parkedCars: ParkedCarSpot[] = [];
   readonly sun = new THREE.DirectionalLight(PALETTE.sun, 2.6);
   readonly focus = new THREE.Vector3();
+  /** Test hooks: freeze the sea so wave motion can be measured in isolation. */
+  wavesPaused = false;
+
+  setWaveTime(t: number): void {
+    OCEAN_UNIFORMS.uTime.value = t;
+  }
+
+  waterInfo(): { shader: boolean; vertices: number; time: number; waves: number } {
+    return {
+      shader: this.oceanMaterial?.isShaderMaterial === true,
+      vertices: this.oceanVertices,
+      time: Math.round((OCEAN_UNIFORMS.uTime.value ?? 0) * 100) / 100,
+      waves: 3,
+    };
+  }
+
   /** Bookkeeping so the compliance tests can verify the brief's landmarks. */
   readonly features = {
     park: false,
@@ -150,6 +167,8 @@ export class World {
 
   private sky: THREE.Mesh | null = null;
   private foam: THREE.Mesh | null = null;
+  private oceanMaterial: THREE.ShaderMaterial | null = null;
+  oceanVertices = 0;
   private readonly foamBaseX = WORLD.waterlineX - 1.4;
   private elapsed = 0;
 
@@ -506,17 +525,13 @@ export class World {
     beach.receiveShadow = true;
     this.scene.add(beach);
 
-    const oceanGeo = new THREE.PlaneGeometry(430, 1700);
-    oceanGeo.rotateX(-Math.PI / 2);
-    const oceanMat = new THREE.MeshStandardMaterial({
-      color: 0x2f7fa8,
-      roughness: 0.36,
-      metalness: 0.06,
-      envMapIntensity: 0.65,
-    });
-    const ocean = new THREE.Mesh(oceanGeo, oceanMat);
+    const oceanMat = createOceanMaterial();
+    this.oceanMaterial = oceanMat;
+    this.oceanVertices = createOceanGeometry().attributes.position?.count ?? 0;
+    const ocean = new THREE.Mesh(createOceanGeometry(), oceanMat);
     ocean.name = 'ocean';
     ocean.position.set(WORLD.waterlineX + 215, -0.3, 0);
+    ocean.frustumCulled = false;
     this.scene.add(ocean);
 
     // Foam line: an animated alpha strip riding the waterline.
@@ -1202,6 +1217,9 @@ export class World {
     this.sun.target.position.set(sx, 0, sz);
     this.sun.target.updateMatrixWorld();
 
+    if (this.oceanMaterial && !this.wavesPaused) {
+      OCEAN_UNIFORMS.uTime.value += dt;
+    }
     if (this.foam) {
       this.foam.position.x = this.foamBaseX + Math.sin(this.elapsed * 0.55) * 1.4;
       const mat = this.foam.material;
