@@ -232,7 +232,7 @@ export const CAMERA = {
 };
 
 export const GAMEPLAY = {
-  enterRadius: 3.4,
+  enterRadius: 2.5,
   wantedRadius: 30,
   wantedDecay: 5,
   bustedRadius: 7,

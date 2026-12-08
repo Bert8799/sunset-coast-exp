@@ -1140,9 +1140,7 @@ export class Game {
       this.pickups.spawn('cash', x, z, 60 + Math.floor(Math.random() * 80));
       if (Math.random() < 0.55) this.pickups.spawn('ammo', x + 0.7, z, 8);
     } else {
-      if (Math.random() < 0.8) {
-        this.pickups.spawn('cash', x, z, 15 + Math.floor(Math.random() * 45));
-      }
+      this.pickups.spawn('cash', x, z, 15 + Math.floor(Math.random() * 45));
       if (Math.random() < 0.15) this.pickups.spawn('health', x + 0.6, z, 20);
     }
   }
