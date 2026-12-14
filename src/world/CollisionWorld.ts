@@ -1,0 +1,286 @@
+import * as THREE from 'three';
+import {
+  OCEAN_Y,
+  PLAY_MAX_X,
+  PLAY_MAX_Z,
+  PLAY_MIN_X,
+  PLAY_MIN_Z,
+  getGroundHeight,
+} from './WorldLayout';
+
+export interface BoxCollider {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface CircleCollider {
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export interface SolidCollider extends BoxCollider {
+  minY: number;
+  maxY: number;
+}
+
+export interface OrientedBoxCollider {
+  x: number;
+  z: number;
+  halfWidth: number;
+  halfLength: number;
+  yaw: number;
+  minY: number;
+  maxY: number;
+}
+
+export interface CollisionInput {
+  boxes: BoxCollider[];
+  circles: CircleCollider[];
+  solids: SolidCollider[];
+  orientedBoxes?: OrientedBoxCollider[];
+}
+
+export interface ResolvedPosition {
+  x: number;
+  z: number;
+  collided: boolean;
+}
+
+export class CollisionWorld {
+  private readonly boxes: BoxCollider[];
+  private readonly circles: CircleCollider[];
+  private readonly solids: SolidCollider[];
+  private readonly orientedBoxes: OrientedBoxCollider[];
+
+  constructor(input: CollisionInput) {
+    this.boxes = input.boxes;
+    this.circles = input.circles;
+    this.solids = input.solids;
+    this.orientedBoxes = input.orientedBoxes ?? [];
+  }
+
+  public getGroundHeight(x: number, z: number): number {
+    return getGroundHeight(x, z);
+  }
+
+  public resolveHorizontalCircle(x: number, z: number, radius: number): ResolvedPosition {
+    let resolvedX = x;
+    let resolvedZ = z;
+    let collided = false;
+
+    if (resolvedX < PLAY_MIN_X + radius) {
+      resolvedX = PLAY_MIN_X + radius;
+      collided = true;
+    }
+    if (resolvedX > PLAY_MAX_X - radius) {
+      resolvedX = PLAY_MAX_X - radius;
+      collided = true;
+    }
+    if (resolvedZ < PLAY_MIN_Z + radius) {
+      resolvedZ = PLAY_MIN_Z + radius;
+      collided = true;
+    }
+    if (resolvedZ > PLAY_MAX_Z - radius) {
+      resolvedZ = PLAY_MAX_Z - radius;
+      collided = true;
+    }
+
+    for (let pass = 0; pass < 2; pass++) {
+      for (const box of this.boxes) {
+        const closestX = Math.max(box.minX, Math.min(resolvedX, box.maxX));
+        const closestZ = Math.max(box.minZ, Math.min(resolvedZ, box.maxZ));
+        const dx = resolvedX - closestX;
+        const dz = resolvedZ - closestZ;
+        const distanceSq = dx * dx + dz * dz;
+        if (distanceSq >= radius * radius) continue;
+
+        collided = true;
+        if (distanceSq > 1e-8) {
+          const distance = Math.sqrt(distanceSq);
+          const push = radius - distance;
+          resolvedX += (dx / distance) * push;
+          resolvedZ += (dz / distance) * push;
+        } else {
+          const left = Math.abs(resolvedX - box.minX);
+          const right = Math.abs(box.maxX - resolvedX);
+          const north = Math.abs(resolvedZ - box.minZ);
+          const south = Math.abs(box.maxZ - resolvedZ);
+          const minimum = Math.min(left, right, north, south);
+          if (minimum === left) resolvedX = box.minX - radius;
+          else if (minimum === right) resolvedX = box.maxX + radius;
+          else if (minimum === north) resolvedZ = box.minZ - radius;
+          else resolvedZ = box.maxZ + radius;
+        }
+      }
+
+      for (const box of this.orientedBoxes) {
+        const dx = resolvedX - box.x;
+        const dz = resolvedZ - box.z;
+        const cos = Math.cos(box.yaw);
+        const sin = Math.sin(box.yaw);
+        let localX = dx * cos - dz * sin;
+        let localZ = dx * sin + dz * cos;
+
+        const closestX = Math.max(-box.halfWidth, Math.min(localX, box.halfWidth));
+        const closestZ = Math.max(-box.halfLength, Math.min(localZ, box.halfLength));
+        const offsetX = localX - closestX;
+        const offsetZ = localZ - closestZ;
+        const distanceSq = offsetX * offsetX + offsetZ * offsetZ;
+        if (distanceSq >= radius * radius) continue;
+
+        collided = true;
+        if (distanceSq > 1e-8) {
+          const distance = Math.sqrt(distanceSq);
+          const push = radius - distance;
+          localX = closestX + (offsetX / distance) * push;
+          localZ = closestZ + (offsetZ / distance) * push;
+        } else if (box.halfWidth - Math.abs(localX) < box.halfLength - Math.abs(localZ)) {
+          localX = (localX >= 0 ? 1 : -1) * (box.halfWidth + radius);
+        } else {
+          localZ = (localZ >= 0 ? 1 : -1) * (box.halfLength + radius);
+        }
+
+        resolvedX = box.x + localX * cos + localZ * sin;
+        resolvedZ = box.z - localX * sin + localZ * cos;
+      }
+
+      for (const circle of this.circles) {
+        const dx = resolvedX - circle.x;
+        const dz = resolvedZ - circle.z;
+        const minimumDistance = radius + circle.radius;
+        const distanceSq = dx * dx + dz * dz;
+        if (distanceSq >= minimumDistance * minimumDistance) continue;
+
+        collided = true;
+        const distance = Math.max(0.0001, Math.sqrt(distanceSq));
+        const push = minimumDistance - distance;
+        resolvedX += (dx / distance) * push;
+        resolvedZ += (dz / distance) * push;
+      }
+    }
+
+    return { x: resolvedX, z: resolvedZ, collided };
+  }
+
+  public raycastCamera(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    maxDistance: number,
+  ): number | null {
+    const dirX = direction.x;
+    const dirY = direction.y;
+    const dirZ = direction.z;
+    let nearest: number | null = null;
+
+    for (const solid of this.solids) {
+      const hit = this.rayBox(origin, dirX, dirY, dirZ, solid, maxDistance);
+      if (hit === null) continue;
+      if (nearest === null || hit < nearest) nearest = hit;
+    }
+
+    for (const box of this.orientedBoxes) {
+      const hit = this.rayOrientedBox(origin, dirX, dirY, dirZ, box, maxDistance);
+      if (hit === null) continue;
+      if (nearest === null || hit < nearest) nearest = hit;
+    }
+
+    return nearest;
+  }
+
+  public terrainFloorAt(x: number, z: number): number {
+    return Math.max(OCEAN_Y, getGroundHeight(x, z));
+  }
+
+  private rayOrientedBox(
+    origin: THREE.Vector3,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    box: OrientedBoxCollider,
+    maxDistance: number,
+  ): number | null {
+    const cos = Math.cos(box.yaw);
+    const sin = Math.sin(box.yaw);
+    const dx = origin.x - box.x;
+    const dz = origin.z - box.z;
+
+    const localOriginX = dx * cos - dz * sin;
+    const localOriginZ = dx * sin + dz * cos;
+    const localDirX = dirX * cos - dirZ * sin;
+    const localDirZ = dirX * sin + dirZ * cos;
+
+    let tMin = 0;
+    let tMax = maxDistance;
+
+    const axis = (
+      originValue: number,
+      directionValue: number,
+      minValue: number,
+      maxValue: number,
+    ): boolean => {
+      if (Math.abs(directionValue) < 1e-7) {
+        return originValue >= minValue && originValue <= maxValue;
+      }
+      const inverse = 1 / directionValue;
+      let t1 = (minValue - originValue) * inverse;
+      let t2 = (maxValue - originValue) * inverse;
+      if (t1 > t2) {
+        const swap = t1;
+        t1 = t2;
+        t2 = swap;
+      }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      return tMin <= tMax;
+    };
+
+    if (!axis(localOriginX, localDirX, -box.halfWidth, box.halfWidth)) return null;
+    if (!axis(origin.y, dirY, box.minY, box.maxY)) return null;
+    if (!axis(localOriginZ, localDirZ, -box.halfLength, box.halfLength)) return null;
+    if (tMin < 0 || tMin > maxDistance) return null;
+    return tMin;
+  }
+
+  private rayBox(
+    origin: THREE.Vector3,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    box: SolidCollider,
+    maxDistance: number,
+  ): number | null {
+    let tMin = 0;
+    let tMax = maxDistance;
+
+    const axis = (
+      originValue: number,
+      directionValue: number,
+      minValue: number,
+      maxValue: number,
+    ): boolean => {
+      if (Math.abs(directionValue) < 1e-7) {
+        return originValue >= minValue && originValue <= maxValue;
+      }
+      const inverse = 1 / directionValue;
+      let t1 = (minValue - originValue) * inverse;
+      let t2 = (maxValue - originValue) * inverse;
+      if (t1 > t2) {
+        const swap = t1;
+        t1 = t2;
+        t2 = swap;
+      }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      return tMin <= tMax;
+    };
+
+    if (!axis(origin.x, dirX, box.minX, box.maxX)) return null;
+    if (!axis(origin.y, dirY, box.minY, box.maxY)) return null;
+    if (!axis(origin.z, dirZ, box.minZ, box.maxZ)) return null;
+    if (tMin < 0 || tMin > maxDistance) return null;
+    return tMin;
+  }
+}

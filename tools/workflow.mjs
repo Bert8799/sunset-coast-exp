@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Lightweight, resumable 3D web game workflow runner (Node.js built-ins only).
- * Supports Antigravity CLI (`agy`) and Codex CLI (`codex`).
+ * Supports Antigravity CLI (`agy`), Codex CLI (`codex`), and OpenCode CLI (`opencode`).
  */
 
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const CONFIG_PATH = path.join(ROOT, 'workflow.config.json');
 const EXAMPLE_CONFIG_PATH = path.join(ROOT, 'workflow.config.example.json');
 const PROMPTS_DIR = path.join(ROOT, 'tools', 'prompts');
 const VALID_STAGES = new Set(['S1', 'S2', 'S3', 'S4']);
-const VALID_HARNESSES = new Set(['agy', 'codex']);
+const VALID_HARNESSES = new Set(['agy', 'codex', 'opencode']);
 const NET_QUOTA_RE = /\b(ECONNREFUSED|ETIMEDOUT|ENOTFOUND)\b|rate\s*limit|usage\s*limit/i;
 const MAX_CAPTURED_LOG_BYTES = 256 * 1024;
 
@@ -119,7 +119,7 @@ function loadConfig() {
   };
   for (const role of ['planner', 'builder', 'critic']) {
     if (!VALID_HARNESSES.has(cfg[role].harness)) {
-      throw new Error(`Invalid harness for ${role}: "${cfg[role].harness}". Expected "agy" or "codex".`);
+      throw new Error(`Invalid harness for ${role}: "${cfg[role].harness}". Expected "agy", "codex", or "opencode".`);
     }
     if (!Array.isArray(cfg[role].extraArgs)) cfg[role].extraArgs = [];
     cfg[role].model = cfg[role].model ? String(cfg[role].model) : '';
@@ -304,7 +304,7 @@ function hasCodexSandboxFlag(extraArgs) {
 }
 
 /**
- * Construct CLI binary, arguments, and optional stdin prompt for `agy` or `codex`.
+ * Construct CLI binary, arguments, and optional stdin prompt for `agy`, `codex`, or `opencode`.
  */
 function buildCliCommand({ role, roleConfig, prompt, sessionId = null, images = [] }) {
   const harness = roleConfig.harness;
@@ -369,12 +369,36 @@ function buildCliCommand({ role, roleConfig, prompt, sessionId = null, images = 
     };
   }
 
+  if (harness === 'opencode') {
+    const args = ['run', '--format', 'json', '--auto'];
+    if (model) args.push('--model', model);
+    if (sessionId) {
+      args.push('--session', sessionId);
+    } else {
+      // Keep scripted sessions out of the user's session list.
+      args.push('--archived');
+    }
+    for (const img of imageList) {
+      args.push('--file', img);
+    }
+    args.push(...extraArgs);
+    args.push(prompt);
+    return {
+      bin: 'opencode',
+      args,
+      stdinText: null,
+      harness,
+      model: model || '(default)',
+      resumed: Boolean(sessionId),
+    };
+  }
+
   throw new Error(`Unsupported harness: ${harness}`);
 }
 
 function findSessionIdInObject(obj) {
   if (!obj || typeof obj !== 'object') return null;
-  for (const key of ['conversation_id', 'session_id', 'thread_id', 'conversationId', 'sessionId', 'threadId']) {
+  for (const key of ['conversation_id', 'session_id', 'thread_id', 'conversationId', 'sessionId', 'sessionID', 'threadId']) {
     if (typeof obj[key] === 'string' && obj[key].trim()) {
       return obj[key].trim();
     }
@@ -400,9 +424,10 @@ function extractTextFromContent(content) {
 }
 
 function extractStreamEventInfo(obj) {
-  if (!obj || typeof obj !== 'object') return { sessionId: null, text: '', summary: '', isError: false };
+  if (!obj || typeof obj !== 'object') return { sessionId: null, text: '', textAppend: false, summary: '', isError: false };
   const sessionId = findSessionIdInObject(obj);
   let text = '';
+  let textAppend = false;
   let summary = '';
   let isError = false;
 
@@ -422,6 +447,20 @@ function extractStreamEventInfo(obj) {
     isError = true;
     const msg = obj.message || obj.error?.message || JSON.stringify(obj);
     summary = `error: ${String(msg).slice(0, 160)}`;
+  }
+
+  // OpenCode JSONL events (`opencode run --format json`)
+  if (obj.type === 'text' && obj.part && typeof obj.part.text === 'string') {
+    // OpenCode streams text deltas, so callers must append rather than overwrite.
+    text = obj.part.text;
+    textAppend = true;
+    summary = `text: ${text.replace(/\s+/g, ' ').slice(0, 120)}`;
+  } else if (obj.type === 'tool_use' && obj.part) {
+    const toolName = obj.part.tool || obj.part.state?.title || 'tool';
+    const status = obj.part.state?.status;
+    summary = `tool: ${toolName}${status ? ` (${status})` : ''}`;
+  } else if (obj.type === 'step_finish' && obj.part?.reason) {
+    summary = `step finish (${obj.part.reason})`;
   }
 
   // AGY stream-json / json events
@@ -448,7 +487,7 @@ function extractStreamEventInfo(obj) {
     }
   }
 
-  return { sessionId, text, summary, isError };
+  return { sessionId, text, textAppend, summary, isError };
 }
 
 /**
@@ -638,7 +677,9 @@ function runManagedProcess({
           const obj = JSON.parse(trimmed);
           const info = extractStreamEventInfo(obj);
           if (info.sessionId) sessionId = info.sessionId;
-          if (info.text) lastAgentText = info.text;
+          if (info.text) {
+            lastAgentText = info.textAppend ? appendBoundedTail(lastAgentText, info.text, 1024 * 1024) : info.text;
+          }
           if (info.summary) logInfo(role, info.summary);
           inspectLineForNetError(info.isError ? info.summary : trimmed, info.isError);
           return;
@@ -1049,7 +1090,7 @@ async function cmdConfigure(args) {
     const harness = (colonIdx === -1 ? spec : spec.slice(0, colonIdx)).trim();
     const model = colonIdx === -1 ? '' : spec.slice(colonIdx + 1).trim();
     if (!VALID_HARNESSES.has(harness)) {
-      throw new Error(`Invalid harness "${harness}" for --${role}. Must be "agy" or "codex".`);
+      throw new Error(`Invalid harness "${harness}" for --${role}. Must be "agy", "codex", or "opencode".`);
     }
     base[role] = { harness, model, extraArgs: base[role].extraArgs || [] };
   }
@@ -1517,7 +1558,7 @@ async function cmdResume() {
 async function cmdDryRun() {
   console.log('=== Workflow --dry-run Verification ===');
 
-  // 1. CLI command construction for both codex and agy (fresh + session resume + critic images).
+  // 1. CLI command construction for codex, agy, and opencode (fresh + session resume + critic images).
   const agyFresh = buildCliCommand({
     role: 'builder',
     roleConfig: { harness: 'agy', model: 'gemini-test', extraArgs: [] },
@@ -1605,9 +1646,83 @@ async function cmdDryRun() {
   ]);
   assert.equal(codexResume.stdinText, 'Repair gate');
 
+  const opencodeFresh = buildCliCommand({
+    role: 'builder',
+    roleConfig: { harness: 'opencode', model: 'anthropic/claude-sonnet-5-5', extraArgs: [] },
+    prompt: 'Implement S1',
+  });
+  assert.equal(opencodeFresh.bin, 'opencode');
+  assert.deepEqual(opencodeFresh.args, [
+    'run',
+    '--format',
+    'json',
+    '--auto',
+    '--model',
+    'anthropic/claude-sonnet-5-5',
+    '--archived',
+    'Implement S1',
+  ]);
+  assert.equal(opencodeFresh.stdinText, null);
+
+  const opencodeCritic = buildCliCommand({
+    role: 'critic',
+    roleConfig: { harness: 'opencode', model: '', extraArgs: [] },
+    prompt: 'Review',
+    images: ['01_launch.png', 'references/ref.jpg'],
+  });
+  assert.deepEqual(opencodeCritic.args, [
+    'run',
+    '--format',
+    'json',
+    '--auto',
+    '--archived',
+    '--file',
+    '01_launch.png',
+    '--file',
+    'references/ref.jpg',
+    'Review',
+  ]);
+
+  const opencodeResume = buildCliCommand({
+    role: 'builder',
+    roleConfig: { harness: 'opencode', model: 'anthropic/claude-sonnet-5-5', extraArgs: ['--title', 'wf'] },
+    prompt: 'Repair gate',
+    sessionId: 'ses_abc123',
+  });
+  assert.deepEqual(opencodeResume.args, [
+    'run',
+    '--format',
+    'json',
+    '--auto',
+    '--model',
+    'anthropic/claude-sonnet-5-5',
+    '--session',
+    'ses_abc123',
+    '--title',
+    'wf',
+    'Repair gate',
+  ]);
+  assert.equal(opencodeResume.stdinText, null);
+
   // Verify JSON stream parsing & resilient critic fence parsing.
   assert.equal(extractStreamEventInfo({ type: 'thread.started', thread_id: 'tid-99' }).sessionId, 'tid-99');
   assert.equal(extractStreamEventInfo({ conversation_id: 'cid-42', response: 'ok' }).sessionId, 'cid-42');
+  const opencodeTextEvent = extractStreamEventInfo({
+    type: 'text',
+    sessionID: 'ses_abc123',
+    part: { type: 'text', text: 'OK' },
+  });
+  assert.equal(opencodeTextEvent.sessionId, 'ses_abc123');
+  assert.equal(opencodeTextEvent.text, 'OK');
+  assert.equal(opencodeTextEvent.textAppend, true);
+  assert.equal(
+    extractStreamEventInfo({
+      type: 'tool_use',
+      sessionID: 'ses_abc123',
+      part: { tool: 'bash', state: { status: 'completed' } },
+    }).summary,
+    'tool: bash (completed)',
+  );
   const fencedVerdict = parseCriticVerdict(
     'Some preamble\n```json\n{"pass":false,"summary":"Floating car","issues":["a","b","c","d"]}\n```',
   );
@@ -1661,7 +1776,7 @@ async function cmdDryRun() {
   const tailSample = appendBoundedTail('A'.repeat(100), 'B'.repeat(50), 80);
   assert.equal(tailSample.length, 80);
   assert.ok(tailSample.endsWith('B'.repeat(50)));
-  console.log('[dry-run] PASS: CLI command construction (codex & agy + resume + images), critic ordering & parseError routing, bounded logs');
+  console.log('[dry-run] PASS: CLI command construction (codex, agy & opencode + resume + images), critic ordering & parseError routing, bounded logs');
 
   // 2. Timeout & process-group cleanup check (spawn child + grandchild and kill via idleTimeoutMs).
   const pgTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-pg-test-'));

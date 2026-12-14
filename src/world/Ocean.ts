@@ -1,0 +1,207 @@
+import * as THREE from 'three';
+import { OCEAN_Y } from './WorldLayout';
+
+export interface OceanSystem {
+  mesh: THREE.Mesh;
+  update: (elapsed: number, cameraPosition: THREE.Vector3, fogColor: THREE.Color) => void;
+  setTwilightFactor: (factor: number) => void;
+  setSunDirection: (direction: THREE.Vector3) => void;
+}
+
+export function createSunsetOcean(
+  sunDirection: THREE.Vector3,
+  fogColor: THREE.Color,
+  fogDensity: number,
+): OceanSystem {
+  const width = 560;
+  const depth = 1120;
+  const geometry = new THREE.PlaneGeometry(width, depth, 130, 160);
+  geometry.rotateX(-Math.PI / 2);
+  geometry.translate(146 + width * 0.5, OCEAN_Y, 0);
+
+  const uniforms = {
+    uTime: { value: 0 },
+    uSunDir: { value: sunDirection.clone().normalize() },
+    uCameraPos: { value: new THREE.Vector3() },
+    uDeepColor: { value: new THREE.Color('#062f3e') },
+    uMidColor: { value: new THREE.Color('#146a76') },
+    uShallowColor: { value: new THREE.Color('#4fa79a') },
+    uFoamColor: { value: new THREE.Color('#f7efe0') },
+    uSkyColor: { value: new THREE.Color('#5c8c94') },
+    uSunColor: { value: new THREE.Color('#ffd08a') },
+    uFogColor: { value: fogColor.clone() },
+    uFogDensity: { value: fogDensity * 0.25 },
+    uShoreX: { value: 148.0 },
+  };
+
+  const material = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      varying vec3 vWorldPosition;
+      varying float vCrest;
+
+      void main() {
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        float shoreBlend = smoothstep(144.0, 168.0, world.x);
+        float waveA = sin(world.x * 0.26 + uTime * 1.7 + sin(world.z * 0.09) * 0.65) * 0.18;
+        float waveB = sin(world.z * 0.2 - uTime * 1.15 + world.x * 0.13) * 0.1;
+        float waveC = cos((world.x - world.z) * 0.4 + uTime * 2.2) * 0.05;
+        float displacement = (waveA + waveB + waveC) * (0.35 + 0.65 * shoreBlend);
+        world.y += displacement;
+        vWorldPosition = world.xyz;
+        vCrest = clamp((waveA + waveB) * 4.4 + 0.5, 0.0, 1.0);
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform vec3 uCameraPos;
+      uniform vec3 uDeepColor;
+      uniform vec3 uMidColor;
+      uniform vec3 uShallowColor;
+      uniform vec3 uFoamColor;
+      uniform vec3 uSkyColor;
+      uniform vec3 uSunColor;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform float uShoreX;
+
+      varying vec3 vWorldPosition;
+      varying float vCrest;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      vec3 safeNormalize(vec3 v, vec3 fallback) {
+        float lenSq = dot(v, v);
+        return lenSq > 1e-8 ? v * inversesqrt(lenSq) : fallback;
+      }
+
+      void main() {
+        vec2 p = vWorldPosition.xz;
+        float n1 = noise(p * 0.23 + vec2(uTime * 0.34, uTime * 0.1));
+        float n2 = noise(p * 0.72 - vec2(uTime * 0.58, uTime * 0.26));
+
+        vec3 normal = safeNormalize(
+          vec3(
+            (n1 - 0.5) * 0.42 + sin(p.x * 0.36 + uTime * 1.6) * 0.1,
+            1.0,
+            (n2 - 0.5) * 0.34 + cos(p.y * 0.31 - uTime * 1.3) * 0.08
+          ),
+          vec3(0.0, 1.0, 0.0)
+        );
+
+        vec3 viewDirection = safeNormalize(uCameraPos - vWorldPosition, vec3(0.0, 1.0, 0.0));
+        float fresnel = pow(max(1.0 - max(dot(viewDirection, normal), 0.0), 0.0001), 3.0);
+
+        float depthFactor = smoothstep(uShoreX + 2.0, uShoreX + 62.0, vWorldPosition.x);
+        vec3 bodyColor = mix(uShallowColor, uMidColor, smoothstep(0.0, 0.5, depthFactor));
+        bodyColor = mix(bodyColor, uDeepColor, smoothstep(0.4, 1.0, depthFactor));
+        vec3 color = mix(bodyColor, uSkyColor, clamp(fresnel * 0.25, 0.0, 0.25));
+
+        // Long golden specular path toward the low sun.
+        vec3 sunDirection = safeNormalize(uSunDir, vec3(0.0, 1.0, 0.0));
+        vec3 halfVector = safeNormalize(sunDirection + viewDirection, normal);
+        float nDotH = max(dot(normal, halfVector), 0.0);
+        float tight = pow(max(nDotH, 0.0001), 210.0) * 4.8;
+        float broad = pow(max(nDotH, 0.0001), 24.0) * 0.8;
+        float glitter = pow(max(nDotH, 0.0001), 50.0) * smoothstep(0.48, 0.92, n1) * 2.0;
+        float sunLine = pow(
+          max(
+            dot(
+              safeNormalize(vec3(viewDirection.x, 0.0, viewDirection.z), vec3(1.0, 0.0, 0.0)),
+              safeNormalize(vec3(sunDirection.x, 0.0, sunDirection.z), vec3(1.0, 0.0, 0.0))
+            ),
+            0.0
+          ),
+          5.0
+        );
+        color += uSunColor * (tight + broad + glitter + sunLine * 0.14 * (0.4 + depthFactor));
+
+        // Rolling shore foam, surf bands and open-water whitecaps.
+        float shoreDistance = vWorldPosition.x - uShoreX;
+        float waveLine = sin(shoreDistance * 0.82 + uTime * 2.1 + sin(p.y * 0.16) * 1.6);
+        float secondBand = sin(shoreDistance * 0.42 - uTime * 1.45 + sin(p.y * 0.11) * 1.2);
+        float shoreFoam =
+          (1.0 - smoothstep(-1.0, 11.0, shoreDistance)) *
+          smoothstep(-0.16, 0.7, waveLine + n1 * 0.62);
+        float outerSurf =
+          (1.0 - smoothstep(6.0, 18.0, shoreDistance)) *
+          smoothstep(0.38, 0.72, secondBand + n2 * 0.36) * 0.55;
+        float edgeFoam =
+          (1.0 - smoothstep(-0.7, 3.4, shoreDistance)) * (0.6 + 0.4 * n2);
+        float crestFoam = smoothstep(0.68, 0.98, vCrest + n2 * 0.28) * 0.3;
+        float whitecap = smoothstep(15.0, 55.0, shoreDistance) * smoothstep(0.72, 0.98, n1 + vCrest * 0.35) * 0.16;
+        float foam = clamp(max(max(shoreFoam, edgeFoam), max(outerSurf, crestFoam)) + whitecap, 0.0, 1.0);
+        color = mix(color, uFoamColor, foam * 0.9);
+
+        float distanceToCamera = length(uCameraPos - vWorldPosition);
+        float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * distanceToCamera * distanceToCamera);
+        color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+        float alpha = smoothstep(-4.5, 1.2, shoreDistance + n1 * 1.2);
+        gl_FragColor = vec4(color, clamp(alpha, 0.0, 1.0));
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'SunsetOcean';
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+
+  const baseColors = {
+    deep: uniforms.uDeepColor.value.clone(),
+    mid: uniforms.uMidColor.value.clone(),
+    shallow: uniforms.uShallowColor.value.clone(),
+    foam: uniforms.uFoamColor.value.clone(),
+    sky: uniforms.uSkyColor.value.clone(),
+    sun: uniforms.uSunColor.value.clone(),
+  };
+  const duskColors = {
+    deep: new THREE.Color('#101a3c'),
+    mid: new THREE.Color('#294d69'),
+    shallow: new THREE.Color('#527e86'),
+    foam: new THREE.Color('#e5cec8'),
+    sky: new THREE.Color('#6b587f'),
+    sun: new THREE.Color('#ffd59e'),
+  };
+
+  return {
+    mesh,
+    update: (elapsed, cameraPosition, currentFogColor) => {
+      uniforms.uTime.value = elapsed;
+      uniforms.uCameraPos.value.copy(cameraPosition);
+      uniforms.uFogColor.value.copy(currentFogColor);
+    },
+    setTwilightFactor: (factor) => {
+      const t = THREE.MathUtils.clamp(factor, 0, 1);
+      uniforms.uDeepColor.value.copy(baseColors.deep).lerp(duskColors.deep, t);
+      uniforms.uMidColor.value.copy(baseColors.mid).lerp(duskColors.mid, t);
+      uniforms.uShallowColor.value.copy(baseColors.shallow).lerp(duskColors.shallow, t);
+      uniforms.uFoamColor.value.copy(baseColors.foam).lerp(duskColors.foam, t);
+      uniforms.uSkyColor.value.copy(baseColors.sky).lerp(duskColors.sky, t);
+      uniforms.uSunColor.value.copy(baseColors.sun).lerp(duskColors.sun, t);
+    },
+    setSunDirection: (direction) => {
+      uniforms.uSunDir.value.copy(direction).normalize();
+    },
+  };
+}
