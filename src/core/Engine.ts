@@ -8,9 +8,9 @@ import { Input } from './Input';
 
 export type FrameCallback = (dt: number, elapsed: number) => void;
 
-// ~6.5° above the horizon in golden hour, with a much lower dusk sun.
+// ~6.5° above the horizon in golden hour, ~5° in dusk.
 const SUN_DIRECTION = new THREE.Vector3(0.94, 0.17, -1.15).normalize();
-const DUSK_SUN_DIRECTION = new THREE.Vector3(0.94, 0.10, -1.15).normalize();
+const DUSK_SUN_DIRECTION = new THREE.Vector3(0.94, 0.13, -1.15).normalize();
 const SHADOW_EXTENT = 90;
 const SHADOW_MAP_SIZE = 2048;
 
@@ -19,6 +19,7 @@ const GOLDEN_SKY = {
   mid: new THREE.Color('#c85a50'),
   horizon: new THREE.Color('#ff8a4c'),
   sunCore: new THREE.Color('#ffc77e'),
+  sunRim: new THREE.Color('#ffc77e'),
   cloudLit: new THREE.Color('#f2a47e'),
   cloudShadow: new THREE.Color('#a9666e'),
   sunLight: new THREE.Color('#ffc07a'),
@@ -28,13 +29,14 @@ const GOLDEN_SKY = {
 };
 
 const DUSK_SKY = {
-  zenith: new THREE.Color('#242848'),
-  mid: new THREE.Color('#714f78'),
-  horizon: new THREE.Color('#c46f75'),
-  sunCore: new THREE.Color('#ffe6a8'),
+  zenith: new THREE.Color('#202946'),
+  mid: new THREE.Color('#6b4a63'),
+  horizon: new THREE.Color('#d97a5f'),
+  sunCore: new THREE.Color('#ffcf8a'),
+  sunRim: new THREE.Color('#ff8a4c'),
   cloudLit: new THREE.Color('#c47e9a'),
   cloudShadow: new THREE.Color('#473b5c'),
-  sunLight: new THREE.Color('#ffbb7a'),
+  sunLight: new THREE.Color('#ff9a62'),
   hemiSky: new THREE.Color('#6b5b92'),
   hemiGround: new THREE.Color('#3d3248'),
   fog: new THREE.Color('#5b496f'),
@@ -48,6 +50,8 @@ interface SkyUniforms {
   uMid: THREE.IUniform<THREE.Color>;
   uHorizon: THREE.IUniform<THREE.Color>;
   uSunCore: THREE.IUniform<THREE.Color>;
+  uSunRim: THREE.IUniform<THREE.Color>;
+  uDuskAmount: THREE.IUniform<number>;
   uCloudLit: THREE.IUniform<THREE.Color>;
   uCloudShadow: THREE.IUniform<THREE.Color>;
 }
@@ -60,6 +64,8 @@ function createSkyDome(): { mesh: THREE.Mesh; uniforms: SkyUniforms } {
     uMid: { value: new THREE.Color('#c85a50') },
     uHorizon: { value: new THREE.Color('#ff8a4c') },
     uSunCore: { value: new THREE.Color('#ffc77e') },
+    uSunRim: { value: new THREE.Color('#ffc77e') },
+    uDuskAmount: { value: 0 },
     uCloudLit: { value: new THREE.Color('#f2a47e') },
     uCloudShadow: { value: new THREE.Color('#a9666e') },
   };
@@ -83,6 +89,8 @@ function createSkyDome(): { mesh: THREE.Mesh; uniforms: SkyUniforms } {
       uniform vec3 uMid;
       uniform vec3 uHorizon;
       uniform vec3 uSunCore;
+      uniform vec3 uSunRim;
+      uniform float uDuskAmount;
       uniform vec3 uCloudLit;
       uniform vec3 uCloudShadow;
       varying vec3 vWorldDirection;
@@ -130,6 +138,7 @@ function createSkyDome(): { mesh: THREE.Mesh; uniforms: SkyUniforms } {
         float sunDot = max(dot(direction, sunDir), 0.0);
 
         // Layered peach and violet cloud banks above the horizon.
+        float cloudCover = 0.0;
         if (direction.y > 0.008) {
           vec2 cloudUV = direction.xz / (direction.y + 0.13) * 1.0;
           cloudUV += vec2(uTime * 0.003, uTime * 0.001);
@@ -142,6 +151,7 @@ function createSkyDome(): { mesh: THREE.Mesh; uniforms: SkyUniforms } {
           float rim = pow(max(sunDot, 0.0001), 2.6) * 1.0 + 0.16;
           vec3 cloudColor = mix(uCloudShadow, uCloudLit, clamp(rim * (1.15 - high * 0.45), 0.0, 1.0));
           sky = mix(sky, cloudColor, clamp(density, 0.0, 0.92));
+          cloudCover = clamp(density * 0.8, 0.0, 0.72);
 
           float upperBank = smoothstep(0.12, 0.23, direction.y) * (1.0 - smoothstep(0.3, 0.68, direction.y));
           float upperDensity = smoothstep(0.48, 0.68, wisp) * upperBank * 0.5;
@@ -149,15 +159,27 @@ function createSkyDome(): { mesh: THREE.Mesh; uniforms: SkyUniforms } {
           sky = mix(sky, upperColor, clamp(upperDensity, 0.0, 0.55));
         }
 
-        // Keep the low sun crisp and small: a warm disc with a tight halo.
-        float wideGlow = pow(max(sunDot, 0.0001), 16.0) * 0.07;
-        float halo = pow(max(sunDot, 0.0001), 240.0) * 0.26;
-        float disc = smoothstep(0.99994, 0.999975, sunDot);
-        sky += uSunCore * (wideGlow + halo);
-        sky = mix(sky, uSunCore * 1.82, disc);
+        // Soft, gradient sun disc: warm core with an orange-red rim at dusk.
+        float wideGlow = pow(max(sunDot, 0.0001), 16.0) * mix(0.07, 0.16, uDuskAmount);
+        float halo = pow(max(sunDot, 0.0001), mix(240.0, 90.0, uDuskAmount)) * mix(0.26, 0.5, uDuskAmount);
+        float discLow = mix(0.99994, 0.999905, uDuskAmount);
+        float discHigh = mix(0.999975, 0.999965, uDuskAmount);
+        float disc = smoothstep(discLow, discHigh, sunDot);
+        float core = smoothstep(
+          mix(0.999972, 0.999942, uDuskAmount),
+          mix(0.999993, 0.999982, uDuskAmount),
+          sunDot
+        );
+        vec3 sunColor = mix(uSunRim, uSunCore, core);
+        float occlusion = 1.0 - cloudCover * uDuskAmount * smoothstep(0.02, 0.16, direction.y);
+        float glowOcclusion = mix(1.0, occlusion, uDuskAmount);
+        sky += uSunCore * (wideGlow + halo) * glowOcclusion;
+        float discGain = mix(1.82, 1.78, uDuskAmount);
+        sky = mix(sky, sunColor * discGain, disc * occlusion);
 
-        // Thin amber haze sitting on the water line.
-        float haze = (1.0 - smoothstep(0.0, 0.06, abs(direction.y))) * 0.12;
+        // Thin amber haze sitting on the water line, wider at dusk.
+        float haze = (1.0 - smoothstep(0.0, mix(0.06, 0.13, uDuskAmount), abs(direction.y))) *
+          mix(0.12, 0.24, uDuskAmount);
         sky += uHorizon * haze;
         gl_FragColor = vec4(sky, 1.0);
       }
@@ -285,7 +307,7 @@ export class Engine {
     this.skyUniforms.uSunDir.value.copy(this.sunDirection);
     this.setShadowFocus(this.sunLight.target.position.x, this.sunLight.target.position.z);
     this.sunLight.color.copy(GOLDEN_SKY.sunLight).lerp(DUSK_SKY.sunLight, t);
-    this.sunLight.intensity = THREE.MathUtils.lerp(2.50, 1.65, t);
+    this.sunLight.intensity = THREE.MathUtils.lerp(2.50, 1.5, t);
     this.hemiLight.color.copy(GOLDEN_SKY.hemiSky).lerp(DUSK_SKY.hemiSky, t);
     this.hemiLight.groundColor.copy(GOLDEN_SKY.hemiGround).lerp(DUSK_SKY.hemiGround, t);
     this.hemiLight.intensity = THREE.MathUtils.lerp(0.55, 0.4, t);
@@ -301,6 +323,8 @@ export class Engine {
     this.skyUniforms.uMid.value.copy(GOLDEN_SKY.mid).lerp(DUSK_SKY.mid, t);
     this.skyUniforms.uHorizon.value.copy(GOLDEN_SKY.horizon).lerp(DUSK_SKY.horizon, t);
     this.skyUniforms.uSunCore.value.copy(GOLDEN_SKY.sunCore).lerp(DUSK_SKY.sunCore, t);
+    this.skyUniforms.uSunRim.value.copy(GOLDEN_SKY.sunRim).lerp(DUSK_SKY.sunRim, t);
+    this.skyUniforms.uDuskAmount.value = t;
     this.skyUniforms.uCloudLit.value.copy(GOLDEN_SKY.cloudLit).lerp(DUSK_SKY.cloudLit, t);
     this.skyUniforms.uCloudShadow.value
       .copy(GOLDEN_SKY.cloudShadow)

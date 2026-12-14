@@ -56,21 +56,63 @@ const FORECOURT_SEGMENTS: readonly (readonly [number, number])[] = [
 
 function createGrassTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const context = canvas.getContext('2d');
   if (context) {
     context.fillStyle = '#4f7f4d';
-    context.fillRect(0, 0, 256, 256);
-    context.fillStyle = 'rgba(247, 239, 224, 0.035)';
-    context.fillRect(0, 0, 128, 256);
-    for (let i = 0; i < 3800; i++) {
-      const x = (i * 73) % 256;
-      const y = (i * 137 + Math.floor(i / 256) * 31) % 256;
+    context.fillRect(0, 0, 512, 512);
+    for (let band = 0; band < 8; band++) {
       context.fillStyle =
-        i % 4 === 0 ? 'rgba(151, 186, 103, 0.28)' : 'rgba(31, 62, 34, 0.22)';
+        band % 2 === 0 ? 'rgba(247, 239, 224, 0.04)' : 'rgba(22, 54, 28, 0.05)';
+      context.fillRect((band / 8) * 512, 0, 512 / 8, 512);
+    }
+    for (let i = 0; i < 36; i++) {
+      const x = (i * 149 + 37) % 512;
+      const y = (i * 211 + 73) % 512;
+      const radius = 28 + ((i * 31) % 54);
+      const gradient = context.createRadialGradient(x, y, 2, x, y, radius);
+      gradient.addColorStop(0, i % 3 === 0 ? 'rgba(143, 176, 102, 0.22)' : 'rgba(35, 73, 38, 0.2)');
+      gradient.addColorStop(1, 'rgba(35, 73, 38, 0)');
+      context.fillStyle = gradient;
+      context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+    for (let i = 0; i < 7600; i++) {
+      const x = (i * 73) % 512;
+      const y = (i * 137 + Math.floor(i / 512) * 31) % 512;
+      context.fillStyle =
+        i % 5 === 0 ? 'rgba(171, 199, 116, 0.28)' : 'rgba(28, 62, 33, 0.24)';
       context.fillRect(x, y, 2, 3);
     }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+function createBikeLaneTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.fillStyle = '#4d7f5a';
+    context.fillRect(0, 0, 256, 512);
+    context.fillStyle = 'rgba(35, 67, 44, 0.35)';
+    context.fillRect(72, 0, 34, 512);
+    context.fillRect(150, 0, 34, 512);
+    for (let i = 0; i < 2800; i++) {
+      const x = (i * 47) % 256;
+      const y = (i * 113 + Math.floor(i / 256) * 19) % 512;
+      context.fillStyle =
+        i % 4 === 0 ? 'rgba(170, 202, 146, 0.22)' : 'rgba(28, 62, 42, 0.2)';
+      context.fillRect(x, y, 2, 4);
+    }
+    context.fillStyle = 'rgba(244, 239, 224, 0.08)';
+    for (let y = 0; y < 512; y += 64) context.fillRect(0, y, 256, 3);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -256,7 +298,8 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   );
   const bikeGreen = assets.trackMaterial(
     new THREE.MeshStandardMaterial({
-      color: 0x4d7f5a,
+      map: createBikeLaneTexture(),
+      color: 0xffffff,
       roughness: 0.82,
       metalness: 0,
       side: THREE.DoubleSide,
@@ -414,6 +457,42 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   parkPathMesh.name = 'ParkPaths';
   group.add(parkPathMesh);
 
+  const parkCurbGeometries: THREE.BufferGeometry[] = [];
+  const parkFringeGeometries: THREE.BufferGeometry[] = [];
+  for (const [z0, z1] of parkSegments) {
+    for (const edgeX of [54, 57, 63, 66]) {
+      parkCurbGeometries.push(
+        makeBox(edgeX - 0.08, edgeX + 0.08, PARK_Y, PARK_Y + 0.055, z0, z1, 4),
+      );
+      parkFringeGeometries.push(
+        makeBox(edgeX - 0.34, edgeX - 0.1, PARK_Y + 0.018, PARK_Y + 0.022, z0, z1, 4),
+      );
+      parkFringeGeometries.push(
+        makeBox(edgeX + 0.1, edgeX + 0.34, PARK_Y + 0.018, PARK_Y + 0.022, z0, z1, 4),
+      );
+    }
+  }
+  const parkCurbMesh = new THREE.Mesh(mergeAll(parkCurbGeometries), concrete);
+  parkCurbMesh.receiveShadow = true;
+  parkCurbMesh.name = 'ParkPathCurbs';
+  group.add(parkCurbMesh);
+  const parkFringeMesh = new THREE.Mesh(
+    mergeAll(parkFringeGeometries),
+    assets.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0x3d6b3d,
+        roughness: 0.95,
+        metalness: 0,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    ),
+  );
+  parkFringeMesh.receiveShadow = true;
+  parkFringeMesh.name = 'LawnEdgeFringe';
+  group.add(parkFringeMesh);
+
   // Ocean Drive asphalt, bike lane, ramp approaches and ramp decks.
   const roadGeometries: THREE.BufferGeometry[] = [];
   const roundaboutApron = new THREE.RingGeometry(
@@ -487,9 +566,65 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   bikeMesh.name = 'GreenBikeLane';
   group.add(bikeMesh);
 
+  const bikeCurbGeometries: THREE.BufferGeometry[] = [];
+  for (const [z0, z1] of PROMENADE_SEGMENTS) {
+    const segments = Math.ceil((z1 - z0) / 4);
+    for (const offset of [0.22, 2.98]) {
+      bikeCurbGeometries.push(
+        makeRibbon(z0, z1, segments, (z) => {
+          const edges = getOceanDriveEdges(z);
+          return {
+            left: edges.east + offset - 0.08,
+            right: edges.east + offset + 0.08,
+            y: SIDEWALK_Y + 0.072,
+          };
+        }, 4),
+      );
+      bikeCurbGeometries.push(
+        makeCurvedWall(
+          z0,
+          z1,
+          segments,
+          (z) => getOceanDriveEdges(z).east + offset - 0.08,
+          SIDEWALK_Y,
+          SIDEWALK_Y + 0.072,
+          4,
+        ),
+      );
+    }
+  }
+  const bikeCurbMesh = new THREE.Mesh(mergeAll(bikeCurbGeometries), concrete);
+  bikeCurbMesh.receiveShadow = true;
+  bikeCurbMesh.name = 'BikeLaneCurb';
+  group.add(bikeCurbMesh);
+
   // Painted lines, crosswalks and yellow curb.
   const yellowGeometries: THREE.BufferGeometry[] = [];
   const whiteGeometries: THREE.BufferGeometry[] = [];
+
+  for (const [z0, z1] of PROMENADE_SEGMENTS) {
+    const segments = Math.ceil((z1 - z0) / 4);
+    for (const offset of [0.46, 2.72]) {
+      whiteGeometries.push(
+        makeRibbon(z0, z1, segments, (z) => {
+          const edges = getOceanDriveEdges(z);
+          return {
+            left: edges.east + offset - 0.055,
+            right: edges.east + offset + 0.055,
+            y: SIDEWALK_Y + 0.03,
+          };
+        }, 4),
+      );
+    }
+  }
+  for (let z = -204; z <= 204; z += 8) {
+    if (isOnRampSpan(z, 1)) continue;
+    const edges = getOceanDriveEdges(z);
+    const dash = new THREE.PlaneGeometry(0.09, 2.4);
+    dash.rotateX(-Math.PI / 2);
+    dash.translate(edges.east + 1.6, SIDEWALK_Y + 0.034, z);
+    whiteGeometries.push(nonIndexed(dash));
+  }
 
   for (let z = -206; z <= 206; z += 6) {
     if (isOnRampSpan(z, 1)) continue;
@@ -681,36 +816,10 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   sandMesh.name = 'WhiteSandBeach';
   group.add(sandMesh);
 
-  const wetMesh = new THREE.Mesh(makeSandStrip(141.5, 148.5, -212, 212, 0.012, 14), wetSand);
+  const wetMesh = new THREE.Mesh(makeSandStrip(143.5, 151.5, -212, 212, 0.012, 14), wetSand);
   wetMesh.receiveShadow = true;
   wetMesh.name = 'WetShoreline';
   group.add(wetMesh);
-
-  // Dune berms close the beach ends without a visible drop.
-  const duneGeometry = new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
-  const dunePositions: Array<[number, number, number, number]> = [];
-  for (const side of [-1, 1] as const) {
-    for (let i = 0; i < 5; i++) {
-      const x = 78 + i * 15;
-      dunePositions.push([
-        x,
-        getGroundHeight(x, side * (207 + (i % 2) * 3)) + 0.02,
-        side * (207 + (i % 2) * 3),
-        7 + (i % 3) * 3,
-      ]);
-    }
-  }
-  const dunes = new THREE.InstancedMesh(duneGeometry, sand, dunePositions.length);
-  dunes.receiveShadow = true;
-  const duneDummy = new THREE.Object3D();
-  dunePositions.forEach(([x, y, z, scale], index) => {
-    duneDummy.position.set(x, y, z);
-    duneDummy.scale.set(scale, 1.4 + (index % 3) * 0.4, scale * 0.9);
-    duneDummy.updateMatrix();
-    dunes.setMatrixAt(index, duneDummy.matrix);
-  });
-  dunes.instanceMatrix.needsUpdate = true;
-  group.add(dunes);
 
   return { group, boxes, solids };
 }

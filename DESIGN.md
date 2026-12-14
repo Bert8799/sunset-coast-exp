@@ -47,12 +47,12 @@ World: `X ∈ [−220, 160]`, `Z ∈ [−220, 220]`; drivable/playable area ends
 
 **Vehicles.** Read manifest wheel nodes/radii and align all four GLBs (`origin: bottom-center`, `+Z` forward). Arcade bicycle model with longitudinal acceleration, Ackermann steering, lateral slip, suspension pitch/roll, brake/headlights, `Space` handbrake. Surface grip: asphalt `1.0`, cobblestone `0.92`, grass `0.85`, sand `0.55` (top speed ×0.65, sand spray). Skidmarks `256` pooled segments, drift smoke `120` pooled billboards.
 
-| Class | Top speed | Accel | Grip | Feel |
-|---|---|---|---|---|
-| `car_sport` | 42 m/s (151 km/h) | 12.0 | 1.15 | sharp turn-in, controllable oversteer |
-| `car_sedan` | 32 m/s (115 km/h) | 8.5 | 1.00 | balanced all-rounder |
-| `car_suv` | 29 m/s (104 km/h) | 7.0 | 0.90 | heavy roll, best sand traction |
-| `car_police` | 37 m/s (133 km/h) | 10.5 | 1.10 | high grip, heavy ram mass |
+| Class | Top speed | Accel | Lateral grip | Handbrake grip | Feel |
+|---|---|---|---|---|---|
+| `car_sport` | 18 m/s (65 km/h) | 6.4 | 8.8 | 0.68 | sharp turn-in, controllable oversteer |
+| `car_sedan` | 15 m/s (54 km/h) | 5.2 | 7.4 | 0.84 | balanced all-rounder |
+| `car_suv` | 14 m/s (50 km/h) | 4.8 | 6.8 | 0.94 | heavy roll, best sand traction |
+| `car_police` | 17 m/s (61 km/h) | 6.0 | 8.2 | 0.76 | high grip, heavy ram mass |
 
 **Interaction & carjacking.** `F` within `3.2 m` enters the nearest vehicle, swaps camera (`8.2 m`, FOV `58°→70°` with speed). A moving target above `2 m/s` is a **carjack**: retain its momentum, eject a tinted `player.glb` driver who flees for `6 s`, and add `+1★`. `R` resets a flipped/stuck car to the nearest road; `H` horn.
 
@@ -71,8 +71,8 @@ World: `X ∈ [−220, 160]`, `Z ∈ [−220, 220]`; drivable/playable area ends
 **Acceptance:** `npm run typecheck && npm run build` clean; asset-viewer still works. Spawn at `(50.6, 0, 98.0)`; walk/run the loop Ocean Drive → roundabout → park ramp → beach; capsule blocks buildings/seawall and descends ramps smoothly; `T` toggles golden-hour / neon-dusk atmosphere while `F` remains landmark interaction; normal golden-hour facades stay non-emissive with only low, readable neon; hotel frontage is continuous with no 10 m+ gaps; 3 lifeguard towers, neon signs, animated surf and sunset IBL/shadows visible; 60 FPS at 1080p; no console errors or terrain holes.
 
 ### `S2` — Vehicles, Carjacking & Drift
-**Scope:** `src/vehicles/{VehicleCatalog,VehiclePhysics,VehicleVisuals,SkidMarks}.ts`; `src/gameplay/InteractionSystem.ts`; `src/core/GameState.ts`; vehicle/camera wiring in `src/main.ts`.
-**Acceptance:** all 4 cars load with manifest-correct wheels and visibly different handling; `F` swaps on foot ↔ driving with smooth camera/FOV; drifting leaves paired skidmarks and smoke; sport car can run the boulevard and all classes descend a ramp onto sand with grip/spray change; carjacking a moving sedan ejects a fleeing driver; `R` recovers a flipped car; no chassis jitter at 60 FPS.
+**Scope:** `src/vehicles/{VehicleCatalog,VehiclePhysics,VehicleVisuals,SkidAndSmoke}.ts`; `src/core/InteractionController.ts`; dynamic-obstacle hook in `src/entities/PlayerController.ts`; HUD/speedometer additions in `index.html` and `src/main.ts`.
+**Acceptance:** all 4 cars load with manifest-correct wheels and visibly different handling; top speeds stay in the 14–18 m/s range; `F` swaps on foot ↔ driving with smooth camera/FOV; dual headlight beams fade over ~11.5 m and never clip through terrain; brake lights glow red on all cars; the sport car's baked front-wheel steering angle is removed so wheels point straight at `steer = 0`; mouse look uses ~0.0018 yaw / 0.0014 pitch sensitivity with clamped pointer deltas; `W + Space + steer` sustains a real power-slide with skidmarks and tire smoke; sport car can run the boulevard and all classes descend a ramp onto sand with grip/spray change; carjacking a moving sedan ejects a fleeing driver; `R` recovers a flipped car; no chassis jitter at 60 FPS.
 
 ### `S3` — Living City, Destruction, Police & Deliveries
 **Scope:** `src/ai/{RoadGraph,TrafficManager,PedestrianManager,PoliceDirector}.ts`; `src/world/Destructibles.ts`; `src/gameplay/{WantedSystem,DeliveryMission}.ts`; temporary debug readout (replaced by the S4 HUD).

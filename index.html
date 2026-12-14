@@ -5,19 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>落日海岸 · Sunset Coast</title>
     <style>
-      :root {
-        --navy: #0e1626;
-        --navy-deep: #08101c;
-        --gold: #f4c96b;
-        --gold-soft: rgba(244, 201, 107, 0.34);
-        --coral: #ff6b7a;
-        --cyan: #39e6d0;
-        --cream: #f7f1e4;
-        --muted: rgba(247, 241, 228, 0.66);
-        --display: 'DIN Condensed', 'Bebas Neue', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-        --body: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
-      }
-
       html,
       body,
       #app {
@@ -26,258 +13,17 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #101a2b;
-        color: var(--cream);
-        font-family: var(--body);
-      }
-
-      #app canvas {
-        display: block;
-        width: 100%;
-        height: 100%;
-        cursor: grab;
-      }
-
-      #hud {
-        position: fixed;
-        inset: 0;
-        z-index: 10;
-        pointer-events: none;
+        background: #231f33;
+        color: #fff4e6;
+        font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
         user-select: none;
       }
-
-      .hud-panel {
-        background: rgba(14, 22, 38, 0.86);
-        border: 1px solid rgba(244, 201, 107, 0.38);
-        box-shadow: 0 10px 30px rgba(4, 8, 18, 0.28);
-        backdrop-filter: blur(7px);
-      }
-
-      #stats-cluster {
-        position: absolute;
-        top: 18px;
-        right: 20px;
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 7px 13px;
-        border-radius: 999px;
-        background: rgba(14, 22, 38, 0.82);
-        border: 1px solid rgba(244, 201, 107, 0.32);
-        box-shadow: 0 8px 24px rgba(4, 8, 18, 0.28);
-        backdrop-filter: blur(7px);
-      }
-
-      #wanted-stars {
-        font-size: 13px;
-        letter-spacing: 0.14em;
-        color: var(--gold);
-        opacity: 0.78;
-        text-shadow: 0 0 8px rgba(244, 201, 107, 0.22);
-      }
-
-      #stat-cash {
-        padding-left: 11px;
-        border-left: 1px solid rgba(244, 201, 107, 0.26);
-        font-family: var(--display);
-        font-size: 14px;
-        font-weight: 400;
-        letter-spacing: 0.12em;
-        color: var(--cream);
-      }
-
-      #zone-row {
-        position: absolute;
-        top: 58px;
-        right: 20px;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 4px 10px;
-        background: rgba(14, 22, 38, 0.62);
-        border: 1px solid rgba(244, 201, 107, 0.2);
-        font-size: 10px;
-        letter-spacing: 0.1em;
-        color: rgba(247, 241, 228, 0.66);
-        white-space: nowrap;
-      }
-
-      #zone-label {
-        color: rgba(247, 241, 228, 0.7);
-      }
-
-      #mode-label {
-        padding-left: 10px;
-        border-left: 1px solid rgba(244, 201, 107, 0.26);
-        color: var(--gold);
-        letter-spacing: 0.08em;
-        transition: color 0.4s ease;
-      }
-
-      #mode-label.twilight {
-        color: var(--cyan);
-      }
-
-      #minimap-wrap {
-        position: absolute;
-        left: 20px;
-        bottom: 20px;
-        width: 164px;
-        height: 164px;
-        padding: 4px;
-        border-radius: 50%;
-        border: 1px solid rgba(244, 201, 107, 0.72);
-        background: rgba(9, 16, 28, 0.78);
-        box-shadow:
-          inset 0 0 0 2px rgba(14, 22, 38, 0.9),
-          inset 0 0 0 3px rgba(244, 201, 107, 0.14),
-          0 10px 26px rgba(4, 8, 18, 0.4);
-      }
-
-      #minimap {
+      canvas {
         display: block;
-        width: 154px;
-        height: 154px;
-        border-radius: 50%;
-        background: #0c1422;
       }
-
-      #minimap-wrap .map-n {
-        position: absolute;
-        top: 3px;
-        left: 50%;
-        transform: translateX(-50%);
-        font-family: var(--display);
-        font-size: 9px;
-        letter-spacing: 0.2em;
-        color: var(--gold);
-        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+      #app canvas {
+        cursor: grab;
       }
-
-      #prompt-bar {
-        position: absolute;
-        left: 50%;
-        bottom: 18px;
-        transform: translateX(-50%);
-        max-width: min(980px, calc(100vw - 30px));
-        padding: 6px 13px;
-        text-align: center;
-        background: rgba(14, 22, 38, 0.68);
-        border: 1px solid rgba(244, 201, 107, 0.22);
-        box-shadow: 0 7px 20px rgba(4, 8, 18, 0.26);
-        backdrop-filter: blur(6px);
-        white-space: nowrap;
-      }
-
-      #prompt-line {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 6px;
-        min-height: 18px;
-        font-size: 10px;
-        letter-spacing: 0.06em;
-        color: rgba(247, 241, 228, 0.62);
-        flex-wrap: nowrap;
-      }
-
-      #prompt-line kbd {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-width: 19px;
-        height: 16px;
-        padding: 0 3px;
-        border: 1px solid rgba(244, 201, 107, 0.4);
-        background: rgba(244, 201, 107, 0.05);
-        color: rgba(244, 201, 107, 0.82);
-        font-family: var(--display);
-        font-size: 8px;
-        border-radius: 2px;
-      }
-
-      #prompt-line .prompt-control {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-      }
-
-      #prompt-line .prompt-dot {
-        color: rgba(244, 201, 107, 0.32);
-        padding: 0 1px;
-      }
-
-      #prompt-bar .prompt-divider {
-        width: 1px;
-        height: 12px;
-        margin: 0 3px;
-        background: rgba(244, 201, 107, 0.28);
-      }
-
-      #context-slot {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        color: var(--cyan);
-      }
-
-      #context-slot.hidden {
-        display: none;
-      }
-
-      #context-slot kbd {
-        border-color: rgba(57, 230, 208, 0.6);
-        color: var(--cyan);
-        background: rgba(57, 230, 208, 0.08);
-      }
-
-      #lock-hint {
-        position: absolute;
-        left: 50%;
-        bottom: 60px;
-        transform: translateX(-50%);
-        padding: 4px 10px;
-        background: rgba(14, 22, 38, 0.54);
-        border: 1px solid rgba(244, 201, 107, 0.18);
-        font-size: 9px;
-        letter-spacing: 0.14em;
-        color: rgba(247, 241, 228, 0.5);
-        opacity: 0;
-        transition: opacity 0.3s ease;
-        white-space: nowrap;
-      }
-
-      #lock-hint.visible {
-        opacity: 1;
-      }
-
-      #toast {
-        position: absolute;
-        left: 50%;
-        top: 20px;
-        transform: translate(-50%, -8px);
-        max-width: min(520px, calc(100vw - 48px));
-        padding: 9px 18px;
-        background: rgba(14, 22, 38, 0.92);
-        border-top: 1px solid rgba(244, 201, 107, 0.76);
-        border-bottom: 1px solid rgba(244, 201, 107, 0.76);
-        box-shadow: 0 12px 36px rgba(4, 8, 18, 0.42);
-        font-size: 11px;
-        letter-spacing: 0.06em;
-        line-height: 1.5;
-        text-align: center;
-        color: var(--cream);
-        opacity: 0;
-        transition:
-          opacity 0.25s ease,
-          transform 0.25s ease;
-      }
-
-      #toast.visible {
-        opacity: 1;
-        transform: translate(-50%, 0);
-      }
-
       #loading-overlay {
         position: fixed;
         inset: 0;
@@ -311,86 +57,263 @@
         color: #f6ede4;
       }
 
+      /* Sunset Coast HUD */
+      #sunset-hud {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 15;
+      }
+      .hud-top-right {
+        position: absolute;
+        top: 18px;
+        right: 20px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 6px;
+      }
+      .hud-stats-row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 8px 16px;
+        border-radius: 12px;
+        background: rgba(18, 18, 30, 0.68);
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+      }
+      .hud-stars {
+        font-size: 17px;
+        letter-spacing: 2px;
+        color: rgba(255, 255, 255, 0.55);
+      }
+      .hud-stars.wanted {
+        color: #ffd166;
+        text-shadow: 0 0 8px rgba(255, 209, 102, 0.35);
+      }
+      .hud-cash {
+        font-size: 18px;
+        font-weight: 700;
+        color: #6ee7b7;
+        font-variant-numeric: tabular-nums;
+      }
+      .hud-zone-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(18, 18, 30, 0.62);
+        border: 1px solid rgba(255, 209, 102, 0.25);
+        font-size: 12px;
+      }
+      .hud-zone {
+        color: #ffe6c7;
+        font-weight: 600;
+      }
+      .hud-mode {
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(255, 180, 138, 0.22);
+        color: #ffd166;
+        font-weight: 600;
+      }
+      .hud-mode.twilight {
+        background: rgba(56, 242, 230, 0.18);
+        color: #38f2e6;
+      }
+
+      .hud-minimap-wrap {
+        position: absolute;
+        left: 18px;
+        bottom: 18px;
+        width: 152px;
+        height: 152px;
+        border-radius: 50%;
+        border: 3px solid rgba(255, 209, 102, 0.7);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        background: #1b1e2b;
+        overflow: hidden;
+      }
+      .hud-minimap-label {
+        position: absolute;
+        top: 5px;
+        left: 50%;
+        transform: translateX(-50%);
+        font-size: 10px;
+        font-weight: 700;
+        color: #ffd166;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+      }
+
+      .hud-bottom-center {
+        position: absolute;
+        left: 50%;
+        bottom: 20px;
+        transform: translateX(-50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+      }
+      .hud-toast {
+        padding: 8px 18px;
+        border-radius: 999px;
+        background: rgba(255, 46, 99, 0.88);
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 600;
+        box-shadow: 0 6px 20px rgba(255, 46, 99, 0.35);
+        transition: opacity 0.25s ease;
+      }
+      .hud-toast.hidden {
+        opacity: 0;
+      }
+      .hud-prompt {
+        padding: 8px 16px;
+        border-radius: 999px;
+        background: rgba(18, 18, 30, 0.68);
+        backdrop-filter: blur(6px);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        font-size: 12px;
+        color: #f8efe6;
+        white-space: nowrap;
+      }
+      .hud-prompt.highlight {
+        border-color: rgba(56, 242, 230, 0.75);
+        color: #38f2e6;
+      }
+      .hud-prompt.hidden,
+      .hud-lock-hint.hidden,
+      .hud-control-hint.hidden {
+        display: none;
+      }
+      .hud-lock-hint {
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(18, 18, 30, 0.62);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        font-size: 11px;
+        color: rgba(248, 239, 230, 0.82);
+        backdrop-filter: blur(6px);
+      }
+      .hud-control-hint {
+        padding: 6px 14px;
+        border-radius: 999px;
+        background: rgba(18, 18, 30, 0.58);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        font-size: 11px;
+        letter-spacing: 0.02em;
+        color: rgba(248, 239, 230, 0.86);
+        backdrop-filter: blur(6px);
+        white-space: nowrap;
+      }
+
+      .hud-speedo {
+        position: absolute;
+        right: 20px;
+        bottom: 22px;
+        min-width: 146px;
+        padding: 10px 16px;
+        border-radius: 14px;
+        background: rgba(18, 18, 30, 0.72);
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 209, 102, 0.35);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 4px;
+        transition:
+          opacity 0.2s ease,
+          transform 0.2s ease;
+      }
+      .hud-speedo.hidden {
+        opacity: 0;
+        transform: translateY(10px);
+        pointer-events: none;
+      }
+      .hud-speedo-main {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+      }
+      .hud-speed-num {
+        font-size: 32px;
+        font-weight: 800;
+        line-height: 1;
+        color: #ffd166;
+        font-variant-numeric: tabular-nums;
+      }
+      .hud-speed-unit {
+        font-size: 12px;
+        font-weight: 600;
+        color: rgba(255, 244, 230, 0.75);
+      }
+      .hud-speed-gear {
+        margin-left: 6px;
+        padding: 2px 7px;
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.12);
+        font-size: 12px;
+        font-weight: 700;
+        color: #fff4e6;
+      }
+      .hud-speedo-meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+      }
+      .hud-surface-tag {
+        color: #a8d8c9;
+        font-weight: 600;
+      }
+      .hud-drift-badge {
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: #ff2e63;
+        color: #ffffff;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+      .hud-drift-badge.hidden {
+        display: none;
+      }
+
       @media (max-width: 760px) {
-        #minimap-wrap {
-          width: 156px;
-          height: 156px;
+        .hud-top-right {
+          top: 12px;
+          right: 12px;
         }
-
-        #minimap {
-          width: 146px;
-          height: 146px;
+        .hud-minimap-wrap {
+          left: 12px;
+          bottom: 12px;
+          width: 132px;
+          height: 132px;
         }
-
-        #prompt-bar {
-          bottom: 10px;
-          max-width: calc(100vw - 20px);
+        .hud-minimap-wrap canvas {
+          width: 132px;
+          height: 132px;
+        }
+        .hud-speedo {
+          right: 12px;
+          bottom: 12px;
+        }
+        .hud-bottom-center {
+          bottom: 12px;
+          max-width: calc(100vw - 190px);
+        }
+        .hud-prompt {
           white-space: normal;
-        }
-
-        #prompt-line {
-          flex-wrap: wrap;
-          row-gap: 4px;
-          line-height: 1.65;
-        }
-
-        #zone-row {
-          right: 12px;
-          max-width: calc(100vw - 40px);
-        }
-
-        #stats-cluster {
-          right: 12px;
+          text-align: center;
         }
       }
     </style>
   </head>
   <body>
     <div id="app"></div>
-
-    <div id="hud">
-      <div id="stats-cluster">
-        <span id="wanted-stars" aria-label="通缉等级 0">☆☆☆</span>
-        <span id="stat-cash">$ 0</span>
-      </div>
-
-      <div id="zone-row">
-        <span id="zone-label">海洋大道 · 南滩</span>
-        <span id="mode-label">☀ 黄金落日</span>
-      </div>
-
-      <div id="minimap-wrap">
-        <canvas id="minimap" width="420" height="420"></canvas>
-        <span class="map-n">N</span>
-      </div>
-
-      <div id="prompt-bar">
-        <div id="prompt-line">
-          <span class="prompt-control"><kbd>WASD</kbd><span>移动</span></span>
-          <span class="prompt-dot">·</span>
-          <span class="prompt-control"><kbd>Shift</kbd><span>奔跑</span></span>
-          <span class="prompt-dot">·</span>
-          <span class="prompt-control"><kbd>鼠标</kbd><span>视角</span></span>
-          <span class="prompt-dot">·</span>
-          <span class="prompt-control"><kbd>滚轮</kbd><span>缩放</span></span>
-          <span class="prompt-dot">·</span>
-          <span class="prompt-control"><kbd>F</kbd><span>交互</span></span>
-          <span class="prompt-dot">·</span>
-          <span class="prompt-control"><kbd>T</kbd><span>氛围切换</span></span>
-          <span class="prompt-dot">·</span>
-          <span class="prompt-control"><kbd>Esc</kbd><span>释放鼠标</span></span>
-          <span id="context-slot" class="hidden">
-            <span class="prompt-divider"></span>
-            <kbd>F</kbd>
-            <span id="context-text"></span>
-          </span>
-        </div>
-      </div>
-
-      <div id="lock-hint">点击画面锁定视角 · Esc 释放鼠标</div>
-      <div id="toast"></div>
-
-    </div>
 
     <div id="loading-overlay">
       <div class="loading-card">

@@ -45,8 +45,8 @@ export class ThirdPersonCamera {
   ): void {
     const { dx, dy } = input.consumeLookDelta();
     if (dx !== 0 || dy !== 0) {
-      this.yaw -= dx * 0.0021;
-      this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.0016, MIN_PITCH, MAX_PITCH);
+      this.yaw -= dx * 0.0018;
+      this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.0014, MIN_PITCH, MAX_PITCH);
       this.lookIdleTime = 0;
     } else {
       this.lookIdleTime += dt;

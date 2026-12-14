@@ -31,15 +31,14 @@ export interface LandmarksResult {
 }
 
 const LIFEGUARD_POSITIONS = [
-  { z: -120, accent: '#ee9a85', cabin: '#f2c3bd', trim: '#f7f1e4', label: '6 ST' },
-  { z: 0, accent: '#2f8f83', cabin: '#a6d7c7', trim: '#fbf8ef', label: '10 ST' },
-  { z: 120, accent: '#ff3b6b', cabin: '#f3d98c', trim: '#f2c3bd', label: '14 ST' },
+  { z: -120, accent: '#ff6b6b', cabin: '#ffb3a0', trim: '#fbf8ef', label: '6 ST' },
+  { z: 0, accent: '#1fa896', cabin: '#8fe0cc', trim: '#fbf8ef', label: '10 ST' },
+  { z: 120, accent: '#ff3b6b', cabin: '#f6d36a', trim: '#f7f1e4', label: '14 ST' },
 ] as const;
 
 interface MaterialSet {
   cream: THREE.MeshStandardMaterial;
   wood: THREE.MeshStandardMaterial;
-  roof: THREE.MeshStandardMaterial;
   glass: THREE.MeshStandardMaterial;
   metal: THREE.MeshStandardMaterial;
   water: THREE.MeshStandardMaterial;
@@ -54,9 +53,6 @@ function createMaterials(assets: AssetLoader): MaterialSet {
     ),
     wood: assets.trackMaterial(
       new THREE.MeshStandardMaterial({ color: 0xa9684d, roughness: 0.78 }),
-    ),
-    roof: assets.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x3a4048, roughness: 0.8 }),
     ),
     glass: assets.trackMaterial(
       new THREE.MeshStandardMaterial({
@@ -155,6 +151,127 @@ function createStripeTexture(colorHex: string): THREE.CanvasTexture {
   return texture;
 }
 
+function createCafeInteriorTexture(accentHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const context = canvas.getContext('2d');
+  if (context) {
+    const background = context.createLinearGradient(0, 0, 0, 256);
+    background.addColorStop(0, '#3b2c28');
+    background.addColorStop(0.5, '#6e4a36');
+    background.addColorStop(1, '#241a1b');
+    context.fillStyle = background;
+    context.fillRect(0, 0, 512, 256);
+
+    // Warm back-bar glow, shelves and bottles.
+    const glow = context.createRadialGradient(250, 108, 10, 250, 120, 190);
+    glow.addColorStop(0, 'rgba(255, 223, 150, 0.95)');
+    glow.addColorStop(0.5, 'rgba(255, 174, 86, 0.35)');
+    glow.addColorStop(1, 'rgba(255, 140, 60, 0)');
+    context.fillStyle = glow;
+    context.fillRect(0, 0, 512, 256);
+
+    context.fillStyle = '#3c2a22';
+    context.fillRect(34, 52, 444, 12);
+    context.fillRect(34, 112, 444, 12);
+    for (let i = 0; i < 14; i++) {
+      const x = 52 + i * 30;
+      const height = 26 + (i % 4) * 7;
+      context.fillStyle = i % 3 === 0 ? accentHex : i % 3 === 1 ? '#f3d98c' : '#a6d7c7';
+      context.fillRect(x, 104 - height, 12, height);
+      context.fillStyle = '#e8d6bd';
+      context.fillRect(x + 3, 96 - height, 6, 7);
+    }
+
+    // Counter, espresso machine and pendant lamps.
+    context.fillStyle = '#c79a6e';
+    context.fillRect(0, 176, 512, 28);
+    context.fillStyle = '#7b543d';
+    context.fillRect(0, 204, 512, 52);
+    context.fillStyle = '#c8c9c7';
+    context.fillRect(96, 134, 82, 42);
+    context.fillStyle = '#626a70';
+    context.fillRect(106, 143, 24, 24);
+    context.fillStyle = '#2f2724';
+    context.fillRect(142, 148, 22, 28);
+    context.fillStyle = '#f6e4be';
+    context.beginPath();
+    context.arc(334, 78, 16, 0, Math.PI * 2);
+    context.arc(416, 84, 14, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = '#d8b68a';
+    context.lineWidth = 3;
+    context.beginPath();
+    context.moveTo(334, 0);
+    context.lineTo(334, 62);
+    context.moveTo(416, 0);
+    context.lineTo(416, 70);
+    context.stroke();
+
+    // Menu board and small OPEN plaque.
+    context.fillStyle = '#101820';
+    context.fillRect(268, 28, 114, 116);
+    context.strokeStyle = accentHex;
+    context.lineWidth = 3;
+    context.strokeRect(272, 32, 106, 108);
+    context.fillStyle = '#f7f1e4';
+    context.textAlign = 'center';
+    context.font = '700 24px "PingFang SC", "Microsoft YaHei", sans-serif';
+    context.fillText('咖啡 · 冰饮', 325, 66);
+    context.font = '18px "PingFang SC", "Microsoft YaHei", sans-serif';
+    context.fillStyle = '#f4c96b';
+    context.fillText('小食 · 甜品', 325, 96);
+    context.fillText('落日特调', 325, 124);
+    context.fillStyle = accentHex;
+    context.fillRect(392, 152, 76, 22);
+    context.fillStyle = '#101820';
+    context.font = '700 15px "DIN Condensed", sans-serif';
+    context.fillText('OPEN', 430, 168);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function createMenuBoardTexture(accentHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 320;
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.fillStyle = '#101820';
+    context.fillRect(0, 0, 256, 320);
+    context.strokeStyle = accentHex;
+    context.lineWidth = 7;
+    context.strokeRect(9, 9, 238, 302);
+    context.fillStyle = '#f7f1e4';
+    context.textAlign = 'center';
+    context.font = '700 38px "PingFang SC", "Microsoft YaHei", sans-serif';
+    context.fillText('海 滨 小 食', 128, 62);
+    context.strokeStyle = 'rgba(244,201,107,0.6)';
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(34, 82);
+    context.lineTo(222, 82);
+    context.stroke();
+    context.font = '22px "PingFang SC", "Microsoft YaHei", sans-serif';
+    const lines = ['冰咖啡', '椰子水', '烤玉米', '鲜虾卷', '落日特调'];
+    lines.forEach((line, index) => {
+      context.fillStyle = index === 4 ? accentHex : '#f3ead8';
+      context.textAlign = 'left';
+      context.fillText(line, 38, 122 + index * 38);
+      context.textAlign = 'right';
+      context.fillText(index === 4 ? '¥ 28' : `¥ ${12 + index * 3}`, 218, 122 + index * 38);
+    });
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 function createNeonPanelTexture(
   text: string,
   neonHex: string,
@@ -221,6 +338,42 @@ function createFlagTexture(label: string, accentHex: string): THREE.CanvasTextur
   return texture;
 }
 
+function createTowerBoardTexture(label: string, accentHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.fillStyle = '#fbf8ef';
+    context.fillRect(0, 0, 256, 256);
+    context.fillStyle = accentHex;
+    context.fillRect(0, 0, 256, 54);
+    context.fillRect(0, 202, 256, 54);
+    context.fillStyle = '#0e1626';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.font = '700 30px "DIN Condensed", "Bebas Neue", sans-serif';
+    context.fillText('LIFEGUARD', 128, 76);
+    context.fillStyle = accentHex;
+    context.font = '700 92px "DIN Condensed", "Bebas Neue", sans-serif';
+    context.fillText(label.replace(' ST', ''), 128, 139);
+    context.fillStyle = '#0e1626';
+    context.font = '600 22px "DIN Condensed", "Bebas Neue", sans-serif';
+    context.fillText(`${label} · SOUTH BEACH`, 128, 187);
+    for (let i = 0; i < 3; i++) {
+      context.strokeStyle = accentHex;
+      context.lineWidth = 5;
+      context.beginPath();
+      context.arc(56 + i * 72, 228, 13, Math.PI * 1.05, Math.PI * 1.95);
+      context.stroke();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 function addBox(
   list: THREE.BufferGeometry[],
   width: number,
@@ -259,7 +412,7 @@ function buildLifeguardTower(
   materials: MaterialSet,
   assets: AssetLoader,
   flagWaves: THREE.Mesh[],
-): { group: THREE.Group; box: BoxCollider; circle: CircleCollider } {
+): { group: THREE.Group; boxes: BoxCollider[]; circle: CircleCollider } {
   const group = new THREE.Group();
   group.position.set(110, getGroundHeight(110, z), z);
   group.name = `Lifeguard_${label}`;
@@ -299,6 +452,21 @@ function buildLifeguardTower(
   addBox(accentGeometries, 2.46, 0.14, 0.08, 0, stiltHeight + 0.26, 1.23);
   addBox(trimGeometries, 2.6, 0.1, 0.1, 0, stiltHeight + 0.12, 1.23);
 
+  // Broad pastel bands and white corner boards on every cabin face.
+  for (const sideZ of [-1.23, 1.23]) {
+    addBox(accentGeometries, 2.46, 0.4, 0.08, 0, stiltHeight + 0.52, sideZ);
+    addBox(accentGeometries, 2.46, 0.34, 0.08, 0, stiltHeight + 2.3, sideZ);
+  }
+  for (const sideX of [-1.23, 1.23]) {
+    addBox(accentGeometries, 0.08, 0.4, 2.46, sideX, stiltHeight + 0.52, 0);
+    addBox(accentGeometries, 0.08, 0.34, 2.46, sideX, stiltHeight + 2.3, 0);
+  }
+  for (const x of [-1.25, 1.25]) {
+    for (const z of [-1.25, 1.25]) {
+      addBox(trimGeometries, 0.14, 2.2, 0.14, x, stiltHeight + 1.12, z);
+    }
+  }
+
   addBox(accentGeometries, 0.72, 0.82, 0.06, -0.42, stiltHeight + 1.08, 1.23, 0.18);
   addBox(trimGeometries, 0.84, 0.62, 0.06, 0.45, stiltHeight + 1.2, 1.23, -0.12);
   addBox(trimGeometries, 0.62, 0.58, 0.06, 0.2, stiltHeight + 1.15, -1.23, 0.1);
@@ -315,10 +483,15 @@ function buildLifeguardTower(
   }
 
   const roofBase = stiltHeight + cabinHeight + 0.06;
+  addBox(accentGeometries, 3.18, 0.16, 3.18, 0, roofBase + 0.06, 0);
   const mainGable = new THREE.ConeGeometry(2.75, 1.2, 4);
   mainGable.rotateY(Math.PI / 4);
   mainGable.translate(0, roofBase + 0.6, 0);
   roofGeometries.push(nonIndexed(mainGable));
+  const ridge = new THREE.BoxGeometry(0.12, 0.12, 3.9);
+  ridge.rotateY(Math.PI / 4);
+  ridge.translate(0, roofBase + 1.2, 0);
+  trimGeometries.push(nonIndexed(ridge));
   const finial = new THREE.CylinderGeometry(0.03, 0.05, 0.42, 6);
   finial.translate(0, roofBase + 1.4, 0);
   metalGeometries.push(nonIndexed(finial));
@@ -349,6 +522,42 @@ function buildLifeguardTower(
   group.add(flag);
   flagWaves.push(flag);
 
+  // Large pastel station board and striped awning facing the promenade.
+  const boardTexture = createTowerBoardTexture(label, accentHex);
+  const boardMaterial = assets.trackMaterial(
+    new THREE.MeshStandardMaterial({
+      map: boardTexture,
+      emissiveMap: boardTexture,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.14,
+      roughness: 0.54,
+    }),
+  );
+  const boardBacking = new THREE.Mesh(
+    new THREE.BoxGeometry(0.05, 0.9, 1.56),
+    materials.metal,
+  );
+  boardBacking.position.set(-1.27, stiltHeight + 0.63, 0);
+  boardBacking.castShadow = true;
+  group.add(boardBacking);
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.84), boardMaterial);
+  board.position.set(-1.3, stiltHeight + 0.63, 0);
+  board.rotation.y = -Math.PI * 0.5;
+  group.add(board);
+
+  const awningMaterial = assets.trackMaterial(
+    new THREE.MeshStandardMaterial({
+      map: createStripeTexture(accentHex),
+      side: THREE.DoubleSide,
+      roughness: 0.78,
+    }),
+  );
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.1, 2.85), awningMaterial);
+  awning.rotation.z = 0.18;
+  awning.position.set(-1.72, stiltHeight + 1.92, 0);
+  awning.castShadow = true;
+  group.add(awning);
+
   addMesh(group, creamGeometries, materials.cream);
   addMesh(
     group,
@@ -372,14 +581,33 @@ function buildLifeguardTower(
     ),
   );
   addMesh(group, woodGeometries, materials.wood);
-  addMesh(group, roofGeometries, materials.roof);
+  const roofColor = new THREE.Color(cabinHex).lerp(new THREE.Color(accentHex), 0.55);
+  addMesh(
+    group,
+    roofGeometries,
+    assets.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.6, metalness: 0.03 }),
+    ),
+  );
   addMesh(group, glassGeometries, materials.glass);
   addMesh(group, metalGeometries, materials.metal);
   group.add(createGroundShadow(assets, 5.4, 5.4, 0.55));
 
+  const cabinBox: BoxCollider = {
+    minX: 110 - 2.1,
+    maxX: 110 + 2.1,
+    minZ: z - 2.2,
+    maxZ: z + 2.2,
+  };
+  const rampBox: BoxCollider = {
+    minX: 110 - 4.95,
+    maxX: 110 - 1.75,
+    minZ: z - 0.82,
+    maxZ: z + 0.82,
+  };
   return {
     group,
-    box: { minX: 110 - 2.1, maxX: 110 + 2.1, minZ: z - 2.2, maxZ: z + 2.2 },
+    boxes: [cabinBox, rampBox],
     circle: { x: 110, z, radius: 2.4 },
   };
 }
@@ -511,8 +739,6 @@ function buildRoundaboutMonument(
 function buildBeachBar(
   assets: AssetLoader,
   materials: MaterialSet,
-  crateGltf: GLTF,
-  hydrantGltf: GLTF,
 ): { group: THREE.Group; box: BoxCollider; interactable: Interactable } {
   const group = new THREE.Group();
   group.position.set(86, getGroundHeight(86, 58), 58);
@@ -555,20 +781,38 @@ function buildBeachBar(
   const windowFrame = new THREE.Mesh(new THREE.BoxGeometry(2.75, 1.85, 0.08), seafoam);
   windowFrame.position.set(0, 1.8, 1.72);
   group.add(windowFrame);
+  const barInteriorTexture = createCafeInteriorTexture('#ee9a85');
+  const barMenuTexture = createMenuBoardTexture('#ee9a85');
   const southWindow = new THREE.Mesh(
     new THREE.BoxGeometry(2.4, 1.52, 0.1),
     assets.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0x18313d,
-        emissive: 0x2b1a13,
-        emissiveIntensity: 0.2,
-        roughness: 0.15,
-        metalness: 0.4,
+        map: barInteriorTexture,
+        emissiveMap: barInteriorTexture,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.34,
+        roughness: 0.3,
+        metalness: 0.12,
       }),
     ),
   );
   southWindow.position.set(0, 1.8, 1.79);
   group.add(southWindow);
+
+  const barMenu = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.72, 0.96),
+    assets.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        map: barMenuTexture,
+        emissiveMap: barMenuTexture,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.2,
+        roughness: 0.45,
+      }),
+    ),
+  );
+  barMenu.position.set(1.55, 1.82, 1.82);
+  group.add(barMenu);
 
   for (const x of [-2.0, 2.0]) {
     for (const z of [-1.6, 1.6]) {
@@ -649,35 +893,6 @@ function buildBeachBar(
     group.add(leg);
   }
 
-  // Manifest crates and hydrant dressing.
-  const cratePositions: Array<[number, number, number]> = [
-    [-3.4, 0, 3.0],
-    [-2.4, 0, 3.5],
-    [-3.0, 0.82, 3.2],
-  ];
-  cratePositions.forEach(([x, y, z], index) => {
-    const crate = crateGltf.scene.clone(true);
-    crate.position.set(x, y, z);
-    crate.rotation.y = index * 0.6;
-    crate.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        object.castShadow = true;
-        object.receiveShadow = true;
-      }
-    });
-    group.add(crate);
-  });
-
-  const hydrant = hydrantGltf.scene.clone(true);
-  hydrant.position.set(-2.4, 0, 4.5);
-  hydrant.traverse((object) => {
-    if (object instanceof THREE.Mesh) {
-      object.castShadow = true;
-      object.receiveShadow = true;
-    }
-  });
-  group.add(hydrant);
-
   const bulbMaterial = assets.trackMaterial(
     new THREE.MeshStandardMaterial({
       color: 0xffe2a8,
@@ -747,26 +962,53 @@ function buildParkKiosk(
   plinth.castShadow = true;
   group.add(plinth);
 
+  const interiorTexture = createCafeInteriorTexture(`#${new THREE.Color(accent).getHexString()}`);
+  const menuTexture = createMenuBoardTexture(`#${new THREE.Color(accent).getHexString()}`);
+  const interiorMaterial = assets.trackMaterial(
+    new THREE.MeshStandardMaterial({
+      map: interiorTexture,
+      emissiveMap: interiorTexture,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.32,
+      roughness: 0.32,
+      metalness: 0.12,
+    }),
+  );
   const southWindow = new THREE.Mesh(
     new THREE.BoxGeometry(2.5, 1.45, 0.1),
-    assets.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0x1b3038,
-        emissive: 0x2b1a13,
-        emissiveIntensity: 0.18,
-        roughness: 0.15,
-        metalness: 0.4,
-      }),
-    ),
+    interiorMaterial,
   );
   southWindow.position.set(0, 1.7, 1.83);
   group.add(southWindow);
   const westWindow = new THREE.Mesh(
     new THREE.BoxGeometry(0.1, 1.4, 2.2),
-    southWindow.material,
+    interiorMaterial,
   );
   westWindow.position.set(-2.23, 1.7, 0);
   group.add(westWindow);
+
+  const serviceCounter = new THREE.Mesh(
+    new THREE.BoxGeometry(2.8, 0.16, 0.42),
+    materials.wood,
+  );
+  serviceCounter.position.set(0, 0.95, 2.01);
+  serviceCounter.castShadow = true;
+  group.add(serviceCounter);
+
+  const menuBoard = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.64, 0.96),
+    assets.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        map: menuTexture,
+        emissiveMap: menuTexture,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.22,
+        roughness: 0.42,
+      }),
+    ),
+  );
+  menuBoard.position.set(1.62, 1.52, 1.86);
+  group.add(menuBoard);
 
   const windowTrim = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.7, 0.06), materials.trim);
   windowTrim.position.set(0, 1.72, 1.79);
@@ -801,10 +1043,10 @@ function buildParkKiosk(
       roughness: 0.32,
     }),
   );
-  const signBacking = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.7, 0.1), materials.metal);
+  const signBacking = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.94, 0.1), materials.metal);
   signBacking.position.set(0, 3.62, 2.16);
   group.add(signBacking);
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.45, 0.6), signMaterial);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.08, 0.82), signMaterial);
   sign.position.set(0, 3.62, 2.22);
   group.add(sign);
 
@@ -1021,15 +1263,17 @@ export async function buildLandmarks(assets: AssetLoader): Promise<LandmarksResu
       flagWaves,
     );
     group.add(result.group);
-    boxes.push(result.box);
-    solids.push({
-      minX: result.box.minX,
-      maxX: result.box.maxX,
-      minY: BEACH_Y,
-      maxY: BEACH_Y + 5.4,
-      minZ: result.box.minZ,
-      maxZ: result.box.maxZ,
-    });
+    for (const box of result.boxes) {
+      boxes.push(box);
+      solids.push({
+        minX: box.minX,
+        maxX: box.maxX,
+        minY: BEACH_Y,
+        maxY: BEACH_Y + (box.minX < 107.5 ? 2.2 : 5.4),
+        minZ: box.minZ,
+        maxZ: box.maxZ,
+      });
+    }
     interactables.push({
       x: 110,
       z: tower.z,
@@ -1047,7 +1291,7 @@ export async function buildLandmarks(assets: AssetLoader): Promise<LandmarksResu
     assets.getModelEntry('prop_hydrant'),
   ]);
 
-  const bar = buildBeachBar(assets, materials, crateGltf, hydrantGltf);
+  const bar = buildBeachBar(assets, materials);
   group.add(bar.group);
   boxes.push(bar.box);
   solids.push({
@@ -1103,16 +1347,19 @@ export async function buildLandmarks(assets: AssetLoader): Promise<LandmarksResu
       }
     });
     group.add(prop);
+    const shadow = createGroundShadow(assets, 1.2, 1.2, 0.38);
+    shadow.position.set(x, ground + 0.022, z);
+    group.add(shadow);
   };
 
-  addPropClone(hydrantGltf, hydrantEntry, 46.7, 88.2, 0.3);
-  addPropClone(hydrantGltf, hydrantEntry, 47.2, 104.5, -0.4);
-  circles.push({ x: 46.7, z: 88.2, radius: 0.38 }, { x: 47.2, z: 104.5, radius: 0.38 });
+  addPropClone(hydrantGltf, hydrantEntry, -142.0, -22.0, 0.3);
+  addPropClone(hydrantGltf, hydrantEntry, -97.5, 40.0, -0.4);
+  circles.push({ x: -142.0, z: -22.0, radius: 0.38 }, { x: -97.5, z: 40.0, radius: 0.38 });
 
-  addPropClone(crateGltf, crateEntry, 48.8, 82.5, 0.25);
-  addPropClone(crateGltf, crateEntry, 49.5, 83.2, -0.35);
-  addPropClone(crateGltf, crateEntry, 48.8, 82.5, 0.45, 0.8);
-  circles.push({ x: 49.1, z: 82.8, radius: 0.62 });
+  addPropClone(crateGltf, crateEntry, -140.5, -118.0, 0.25);
+  addPropClone(crateGltf, crateEntry, -140.0, -117.2, -0.35);
+  addPropClone(crateGltf, crateEntry, -140.5, -118.0, 0.45, 0.8);
+  circles.push({ x: -140.3, z: -117.6, radius: 0.62 });
 
   const pylon = buildWayfindingPylon(assets, materials);
   group.add(pylon.group);

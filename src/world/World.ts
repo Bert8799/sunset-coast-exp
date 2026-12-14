@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { type Engine } from '../core/Engine';
 import { buildArtDecoDistrict } from './ArtDeco';
+import { BeachDressing } from './BeachDressing';
 import { CollisionWorld } from './CollisionWorld';
 import { buildLandmarks, type Interactable } from './Landmarks';
 import { createSunsetOcean, type OceanSystem } from './Ocean';
-import { buildParkedCars } from './StreetCars';
 import { buildTerrain } from './Terrain';
 import { buildVegetation } from './Vegetation';
 
@@ -26,10 +26,8 @@ export async function buildWorld(engine: Engine): Promise<World> {
   const terrain = buildTerrain(engine.assets);
   const artDeco = buildArtDecoDistrict(engine.assets);
   const vegetation = buildVegetation(engine.assets);
-  const [landmarks, parkedCars] = await Promise.all([
-    buildLandmarks(engine.assets),
-    buildParkedCars(engine.assets),
-  ]);
+  const beachDressing = new BeachDressing(engine.assets);
+  const landmarks = await buildLandmarks(engine.assets);
 
   const fog = engine.scene.fog as THREE.FogExp2;
   const ocean = createSunsetOcean(engine.sunDirection, fog.color, fog.density);
@@ -39,16 +37,15 @@ export async function buildWorld(engine: Engine): Promise<World> {
     artDeco.group,
     landmarks.group,
     vegetation.group,
-    parkedCars.group,
+    beachDressing.group,
     ocean.mesh,
   );
   engine.scene.add(group);
 
   const collision = new CollisionWorld({
-    boxes: [...terrain.boxes, ...artDeco.boxes, ...landmarks.boxes, ...parkedCars.boxes],
-    circles: [...vegetation.circles, ...landmarks.circles],
-    solids: [...terrain.solids, ...artDeco.solids, ...landmarks.solids, ...parkedCars.solids],
-    orientedBoxes: parkedCars.orientedBoxes,
+    boxes: [...terrain.boxes, ...artDeco.boxes, ...landmarks.boxes, ...beachDressing.boxes],
+    circles: [...vegetation.circles, ...landmarks.circles, ...beachDressing.circles],
+    solids: [...terrain.solids, ...artDeco.solids, ...landmarks.solids],
   });
 
   const update = (

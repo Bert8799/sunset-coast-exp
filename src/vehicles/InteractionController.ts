@@ -1,0 +1,624 @@
+import * as THREE from 'three';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { type AssetLoader } from '../core/AssetLoader';
+import { type Input } from '../core/Input';
+import { type ThirdPersonCamera } from '../camera/ThirdPersonCamera';
+import { type PlayerController } from '../entities/PlayerController';
+import { type CollisionWorld, type OrientedBoxCollider } from '../world/CollisionWorld';
+import { getGroundHeight } from '../world/WorldLayout';
+import { SkidAndSmoke } from './SkidAndSmoke';
+import { VehicleCatalog, type VehicleTypeId } from './VehicleCatalog';
+import { type SurfaceType, VehiclePhysics } from './VehiclePhysics';
+import { VehicleVisuals } from './VehicleVisuals';
+
+export interface VehicleSpawnSpec {
+  typeId: VehicleTypeId;
+  x: number;
+  z: number;
+  yaw: number;
+  paintHex?: string;
+}
+
+export interface VehicleEntity {
+  id: string;
+  typeId: VehicleTypeId;
+  label: string;
+  physics: VehiclePhysics;
+  visuals: VehicleVisuals;
+  npcDriver: boolean;
+}
+
+export interface VehicleMapBlip {
+  id: string;
+  typeId: VehicleTypeId;
+  x: number;
+  z: number;
+  yaw: number;
+  isCurrent: boolean;
+}
+
+export interface VehicleHudSnapshot {
+  isDriving: boolean;
+  label: string | null;
+  typeId: VehicleTypeId | null;
+  speedKmh: number;
+  gear: string;
+  isDrifting: boolean;
+  surface: SurfaceType | null;
+  lightsOn: boolean;
+  nearestVehicle: { label: string; distance: number } | null;
+  vehicleBlips: VehicleMapBlip[];
+  wantedLevel: number;
+}
+
+interface FleeingDriver {
+  root: THREE.Object3D;
+  mixer: THREE.AnimationMixer;
+  vx: number;
+  vz: number;
+  remaining: number;
+}
+
+const ENTER_DISTANCE = 3.2;
+const ON_FOOT_FOV = 58;
+const DRIVING_FOV = 70;
+const DRIVING_MIN_DISTANCE = 7.6;
+const DRIVING_MAX_DISTANCE = 9.0;
+const DRIVING_BASE_DISTANCE = 8.2;
+const BODY_WIDTH_FACTOR = 0.85;
+const BODY_LENGTH_FACTOR = 0.96;
+const CARJACK_SPEED = 2.0;
+
+function shortestAngleDifference(from: number, to: number): number {
+  let difference = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (difference < -Math.PI) difference += Math.PI * 2;
+  return difference;
+}
+
+function distanceToVehicleBody(px: number, pz: number, vehicle: VehicleEntity): number {
+  const dx = px - vehicle.physics.position.x;
+  const dz = pz - vehicle.physics.position.z;
+  const sin = Math.sin(vehicle.physics.yaw);
+  const cos = Math.cos(vehicle.physics.yaw);
+  const localX = dx * cos - dz * sin;
+  const localZ = dx * sin + dz * cos;
+  const halfWidth = vehicle.physics.definition.entry.bounds.width * BODY_WIDTH_FACTOR * 0.5;
+  const halfLength = vehicle.physics.definition.entry.bounds.length * BODY_LENGTH_FACTOR * 0.5;
+  const closestX = Math.max(-halfWidth, Math.min(localX, halfWidth));
+  const closestZ = Math.max(-halfLength, Math.min(localZ, halfLength));
+  return Math.hypot(localX - closestX, localZ - closestZ);
+}
+
+export class InteractionController {
+  public readonly group = new THREE.Group();
+  public readonly skidAndSmoke = new SkidAndSmoke();
+  public readonly vehicles: VehicleEntity[] = [];
+  public activeVehicle: VehicleEntity | null = null;
+  public wantedLevel = 0;
+
+  private readonly driverTemplate: THREE.Object3D | null;
+  private readonly driverAnimations: THREE.AnimationClip[];
+  private readonly fleeingDrivers: FleeingDriver[] = [];
+  private readonly dynamicBoxes: OrientedBoxCollider[] = [];
+  private toastCallback: ((message: string, duration?: number) => void) | null = null;
+
+  private driveCamYaw = 0;
+  private driveCamPitch = 0.22;
+  private driveCamDistance = DRIVING_BASE_DISTANCE;
+  private manualOrbitIdle = 99;
+  private lastTwilightFactor = 0;
+
+  private audioContext: AudioContext | null = null;
+
+  private readonly lookTarget = new THREE.Vector3();
+  private readonly cameraPosition = new THREE.Vector3();
+  private readonly cameraDirection = new THREE.Vector3();
+  private readonly spotLeft: THREE.SpotLight;
+  private readonly spotRight: THREE.SpotLight;
+  private readonly headlightLeft = new THREE.Vector3();
+  private readonly headlightRight = new THREE.Vector3();
+  private readonly headlightForward = new THREE.Vector3();
+
+  private constructor(
+    vehicles: VehicleEntity[],
+    driverTemplate: THREE.Object3D | null,
+    driverAnimations: THREE.AnimationClip[],
+  ) {
+    this.driverTemplate = driverTemplate;
+    this.driverAnimations = driverAnimations;
+    this.group.name = 'DynamicVehicles';
+    for (const vehicle of vehicles) {
+      this.vehicles.push(vehicle);
+      this.group.add(vehicle.visuals.root, vehicle.visuals.shadow);
+    }
+    this.group.add(this.skidAndSmoke.group);
+
+    this.spotLeft = new THREE.SpotLight(0xfff1c4, 0, 28, Math.PI * 0.22, 0.58, 1.5);
+    this.spotRight = new THREE.SpotLight(0xfff1c4, 0, 28, Math.PI * 0.22, 0.58, 1.5);
+    this.group.add(this.spotLeft, this.spotLeft.target, this.spotRight, this.spotRight.target);
+  }
+
+  public static async create(
+    assets: AssetLoader,
+    spawns: readonly VehicleSpawnSpec[],
+  ): Promise<InteractionController> {
+    const catalog = await VehicleCatalog.loadAll(assets);
+    const [playerTemplate, vehicles] = await Promise.all([
+      assets.loadGltfById('player'),
+      Promise.all(
+        spawns.map(async (spawn, index) => {
+          const definition = catalog.get(spawn.typeId);
+          const physics = new VehiclePhysics(definition, spawn.x, spawn.z, spawn.yaw);
+          const visuals = await VehicleVisuals.create(assets, definition, spawn.paintHex);
+          visuals.sync(physics, 0.016, 0);
+          return {
+            id: `${spawn.typeId}_${index}`,
+            typeId: spawn.typeId,
+            label: definition.handling.label,
+            physics,
+            visuals,
+            npcDriver: true,
+          };
+        }),
+      ),
+    ]);
+
+    return new InteractionController(
+      vehicles,
+      playerTemplate.scene,
+      playerTemplate.animations,
+    );
+  }
+
+  public setToastCallback(callback: (message: string, duration?: number) => void): void {
+    this.toastCallback = callback;
+  }
+
+  public findNearestVehicle(px: number, pz: number, maxDistance = ENTER_DISTANCE): VehicleEntity | null {
+    let best: VehicleEntity | null = null;
+    let bestDistance = maxDistance;
+    for (const vehicle of this.vehicles) {
+      const distance = distanceToVehicleBody(px, pz, vehicle);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = vehicle;
+      }
+    }
+    return best;
+  }
+
+  public enterVehicle(
+    vehicle: VehicleEntity,
+    player: PlayerController,
+    onFootCamera: ThirdPersonCamera,
+    twilightFactor: number,
+  ): void {
+    if (this.activeVehicle) return;
+
+    if (vehicle.npcDriver && vehicle.physics.totalSpeed > CARJACK_SPEED) {
+      this.ejectDriver(vehicle);
+      this.wantedLevel = Math.min(3, this.wantedLevel + 1);
+      this.toastCallback?.('抢车成功 · 通缉 +1★', 3.0);
+    }
+    vehicle.npcDriver = false;
+
+    this.activeVehicle = vehicle;
+    player.root.visible = false;
+    player.velocity.set(0, 0, 0);
+    vehicle.visuals.lightsOn = twilightFactor >= 0.35;
+    if (vehicle.physics.definition.handling.hasLightbar) {
+      vehicle.visuals.lightbarActive = true;
+    }
+
+    this.driveCamYaw = vehicle.physics.yaw;
+    this.driveCamPitch = THREE.MathUtils.clamp(onFootCamera.pitch, 0.08, 0.55);
+    this.driveCamDistance = DRIVING_BASE_DISTANCE;
+    this.manualOrbitIdle = 0.25;
+    this.toastCallback?.(
+      `${vehicle.label} · [W] 油门 · [Space] 手刹 · [L] 车灯 · [F] 下车`,
+      3.0,
+    );
+  }
+
+  public exitVehicle(
+    input: Input,
+    player: PlayerController,
+    collision: CollisionWorld,
+    onFootCamera: ThirdPersonCamera,
+  ): void {
+    const vehicle = this.activeVehicle;
+    if (!vehicle) return;
+
+    const bounds = vehicle.physics.definition.entry.bounds;
+    const halfWidth = bounds.width * BODY_WIDTH_FACTOR * 0.5;
+    const halfLength = bounds.length * BODY_LENGTH_FACTOR * 0.5;
+    const sin = Math.sin(vehicle.physics.yaw);
+    const cos = Math.cos(vehicle.physics.yaw);
+    const candidates: ReadonlyArray<readonly [number, number]> = [
+      [halfWidth + 1.1, 0],
+      [-halfWidth - 1.1, 0],
+      [0, halfLength + 1.2],
+      [0, -halfLength - 1.2],
+    ];
+
+    this.activeVehicle = null;
+    this.refreshCollisionBoxes(collision);
+
+    let chosen: { x: number; z: number } | null = null;
+    for (const [localX, localZ] of candidates) {
+      const x = vehicle.physics.position.x + localX * cos + localZ * sin;
+      const z = vehicle.physics.position.z - localX * sin + localZ * cos;
+      const resolved = collision.resolveHorizontalCircle(x, z, 0.45);
+      if (!chosen) chosen = resolved;
+      if (!resolved.collided) {
+        chosen = resolved;
+        break;
+      }
+    }
+
+    const exit = chosen ?? {
+      x: vehicle.physics.position.x,
+      z: vehicle.physics.position.z,
+    };
+    const ground = collision.getGroundHeight(exit.x, exit.z);
+    player.position.set(exit.x, ground, exit.z);
+    player.velocity.set(0, 0, 0);
+    player.yaw = vehicle.physics.yaw;
+    player.root.position.set(exit.x, ground, exit.z);
+    player.root.rotation.y = player.yaw;
+    player.root.visible = true;
+
+    onFootCamera.yaw = this.driveCamYaw;
+    onFootCamera.pitch = THREE.MathUtils.clamp(this.driveCamPitch, -0.05, 0.72);
+    onFootCamera.snap(input, player.position, collision);
+
+    vehicle.visuals.lightsOn = false;
+    vehicle.visuals.lightbarActive = false;
+    this.toastCallback?.('已下车', 1.8);
+  }
+
+  public refreshCollisionBoxes(collision: CollisionWorld): void {
+    this.dynamicBoxes.length = 0;
+    for (const vehicle of this.vehicles) {
+      if (vehicle === this.activeVehicle) continue;
+      const bounds = vehicle.physics.definition.entry.bounds;
+      this.dynamicBoxes.push({
+        x: vehicle.physics.position.x,
+        z: vehicle.physics.position.z,
+        halfWidth: bounds.width * BODY_WIDTH_FACTOR * 0.5,
+        halfLength: bounds.length * BODY_LENGTH_FACTOR * 0.5,
+        yaw: vehicle.physics.yaw,
+        minY: vehicle.physics.position.y,
+        maxY: vehicle.physics.position.y + bounds.height,
+      });
+    }
+    collision.setDynamicOrientedBoxes(this.dynamicBoxes);
+  }
+
+  public update(
+    dt: number,
+    input: Input,
+    collision: CollisionWorld,
+    camera: THREE.PerspectiveCamera,
+    twilightFactor: number,
+  ): void {
+    const active = this.activeVehicle;
+
+    if (active) {
+      if (this.lastTwilightFactor < 0.35 && twilightFactor >= 0.35) {
+        active.visuals.lightsOn = true;
+      } else if (this.lastTwilightFactor >= 0.35 && twilightFactor < 0.35) {
+        active.visuals.lightsOn = false;
+      }
+      if (input.consumePressed('KeyL')) {
+        active.visuals.lightsOn = !active.visuals.lightsOn;
+        this.toastCallback?.(active.visuals.lightsOn ? '车灯已开启' : '车灯已关闭', 1.8);
+      }
+      if (input.consumePressed('KeyH')) {
+        this.playHorn();
+      }
+      if (input.consumePressed('KeyR')) {
+        active.physics.recover(collision);
+        this.toastCallback?.('车辆已复位', 1.8);
+      }
+    }
+
+    this.refreshCollisionBoxes(collision);
+
+    for (const vehicle of this.vehicles) {
+      if (vehicle === active) {
+        let throttle = 0;
+        let steer = 0;
+        if (input.isAnyDown(['KeyW', 'ArrowUp'])) throttle += 1;
+        if (input.isAnyDown(['KeyS', 'ArrowDown'])) throttle -= 1;
+        if (input.isAnyDown(['KeyA', 'ArrowLeft'])) steer += 1;
+        if (input.isAnyDown(['KeyD', 'ArrowRight'])) steer -= 1;
+        const events = vehicle.physics.step(
+          dt,
+          { throttle, steer, handbrake: input.isDown('Space') },
+          collision,
+        );
+        if (events.impactSpeed > 6.5) {
+          this.skidAndSmoke.emitImpactDust(
+            vehicle.physics.position.x,
+            vehicle.physics.position.y,
+            vehicle.physics.position.z,
+            events.impactSpeed / 12,
+          );
+        }
+      } else if (
+        Math.abs(vehicle.physics.velX) > 0.04 ||
+        Math.abs(vehicle.physics.velZ) > 0.04 ||
+        !vehicle.physics.grounded
+      ) {
+        vehicle.physics.step(dt, { throttle: 0, steer: 0, handbrake: true }, collision);
+      } else {
+        vehicle.physics.isBraking = false;
+        vehicle.physics.isReversing = false;
+        vehicle.physics.isDrifting = false;
+      }
+    }
+
+    for (const vehicle of this.vehicles) {
+      vehicle.visuals.sync(vehicle.physics, dt, twilightFactor);
+      this.skidAndSmoke.recordVehicle(vehicle.physics, dt);
+    }
+    this.updateHeadlightSpotLights(twilightFactor);
+    this.updateFleeingDrivers(dt);
+    this.skidAndSmoke.update(dt, camera);
+    this.refreshCollisionBoxes(collision);
+
+    if (active) {
+      this.updateDrivingCamera(dt, input, camera, collision);
+    } else if (Math.abs(camera.fov - ON_FOOT_FOV) > 0.05) {
+      camera.fov = THREE.MathUtils.lerp(camera.fov, ON_FOOT_FOV, 1 - Math.exp(-8 * dt));
+      camera.updateProjectionMatrix();
+    }
+
+    this.lastTwilightFactor = twilightFactor;
+  }
+
+  public getHudSnapshot(player: PlayerController): VehicleHudSnapshot {
+    const vehicleBlips: VehicleMapBlip[] = this.vehicles.map((vehicle) => ({
+      id: vehicle.id,
+      typeId: vehicle.typeId,
+      x: vehicle.physics.position.x,
+      z: vehicle.physics.position.z,
+      yaw: vehicle.physics.yaw,
+      isCurrent: vehicle === this.activeVehicle,
+    }));
+
+    if (this.activeVehicle) {
+      const physics = this.activeVehicle.physics;
+      let gear = 'N';
+      if (physics.forwardSpeed < -0.5) {
+        gear = 'R';
+      } else if (physics.totalSpeed > 0.8) {
+        const ratio = physics.totalSpeed / physics.definition.handling.maxSpeed;
+        gear = `D${Math.min(5, Math.max(1, Math.ceil(ratio * 5)))}`;
+      }
+      return {
+        isDriving: true,
+        label: this.activeVehicle.label,
+        typeId: this.activeVehicle.typeId,
+        speedKmh: Math.round(physics.totalSpeed * 3.6),
+        gear,
+        isDrifting: physics.isDrifting,
+        surface: physics.surface,
+        lightsOn: this.activeVehicle.visuals.lightsOn,
+        nearestVehicle: null,
+        vehicleBlips,
+        wantedLevel: this.wantedLevel,
+      };
+    }
+
+    const nearest = this.findNearestVehicle(player.position.x, player.position.z);
+    return {
+      isDriving: false,
+      label: null,
+      typeId: null,
+      speedKmh: 0,
+      gear: 'N',
+      isDrifting: false,
+      surface: null,
+      lightsOn: false,
+      nearestVehicle: nearest
+        ? {
+            label: nearest.label,
+            distance: distanceToVehicleBody(player.position.x, player.position.z, nearest),
+          }
+        : null,
+      vehicleBlips,
+      wantedLevel: this.wantedLevel,
+    };
+  }
+
+  private updateHeadlightSpotLights(twilightFactor: number): void {
+    const vehicle = this.activeVehicle;
+    if (!vehicle || !vehicle.visuals.lightsOn) {
+      this.spotLeft.intensity = 0;
+      this.spotRight.intensity = 0;
+      return;
+    }
+
+    vehicle.visuals.getHeadlightWorldAnchors(
+      this.headlightLeft,
+      this.headlightRight,
+      this.headlightForward,
+    );
+    const intensity = THREE.MathUtils.lerp(24, 52, twilightFactor);
+    this.spotLeft.position.copy(this.headlightLeft);
+    this.spotLeft.target.position
+      .copy(this.headlightLeft)
+      .addScaledVector(this.headlightForward, 12);
+    this.spotLeft.intensity = intensity;
+    this.spotRight.position.copy(this.headlightRight);
+    this.spotRight.target.position
+      .copy(this.headlightRight)
+      .addScaledVector(this.headlightForward, 12);
+    this.spotRight.intensity = intensity;
+  }
+
+  private updateDrivingCamera(
+    dt: number,
+    input: Input,
+    camera: THREE.PerspectiveCamera,
+    collision: CollisionWorld,
+  ): void {
+    const vehicle = this.activeVehicle;
+    if (!vehicle) return;
+
+    const { dx, dy } = input.consumeLookDelta();
+    if (dx !== 0 || dy !== 0) {
+      this.driveCamYaw -= dx * 0.0018;
+      this.driveCamPitch = THREE.MathUtils.clamp(
+        this.driveCamPitch + dy * 0.0014,
+        -0.05,
+        0.72,
+      );
+      this.manualOrbitIdle = 0;
+    } else {
+      this.manualOrbitIdle += dt;
+    }
+
+    const wheel = input.consumeWheelDelta();
+    if (wheel !== 0) {
+      this.driveCamDistance = THREE.MathUtils.clamp(
+        this.driveCamDistance + wheel * 0.0035,
+        DRIVING_MIN_DISTANCE,
+        DRIVING_MAX_DISTANCE,
+      );
+    }
+
+    const physics = vehicle.physics;
+    if (!input.isOrbitActive() && this.manualOrbitIdle > 0.65 && physics.totalSpeed > 1.8) {
+      const targetYaw = physics.forwardSpeed >= -1 ? physics.yaw : physics.yaw + Math.PI;
+      const difference = shortestAngleDifference(this.driveCamYaw, targetYaw);
+      const rate = THREE.MathUtils.lerp(2.2, 4.6, Math.min(1, physics.totalSpeed / 18));
+      this.driveCamYaw += difference * (1 - Math.exp(-rate * dt));
+    }
+
+    const speedRatio = THREE.MathUtils.clamp(physics.totalSpeed / 18, 0, 1);
+    const targetFov = THREE.MathUtils.lerp(ON_FOOT_FOV, DRIVING_FOV, speedRatio);
+    camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-6.5 * dt));
+    camera.updateProjectionMatrix();
+
+    const desiredDistance = THREE.MathUtils.clamp(
+      this.driveCamDistance + speedRatio * 0.8,
+      DRIVING_MIN_DISTANCE,
+      DRIVING_MAX_DISTANCE,
+    );
+    const forwardX = Math.sin(physics.yaw);
+    const forwardZ = Math.cos(physics.yaw);
+    this.lookTarget.set(
+      physics.position.x + forwardX * speedRatio * 0.7,
+      physics.position.y + 1.32,
+      physics.position.z + forwardZ * speedRatio * 0.7,
+    );
+
+    const cosPitch = Math.cos(this.driveCamPitch);
+    this.cameraDirection.set(
+      -Math.sin(this.driveCamYaw) * cosPitch,
+      Math.sin(this.driveCamPitch),
+      -Math.cos(this.driveCamYaw) * cosPitch,
+    ).normalize();
+
+    const hit = collision.raycastCamera(this.lookTarget, this.cameraDirection, desiredDistance);
+    const distance = hit !== null ? Math.max(2.2, hit - 0.45) : desiredDistance;
+    this.cameraPosition.copy(this.lookTarget).addScaledVector(this.cameraDirection, distance);
+    const floor = collision.getGroundHeight(this.cameraPosition.x, this.cameraPosition.z) + 0.55;
+    if (this.cameraPosition.y < floor) this.cameraPosition.y = floor;
+
+    camera.position.lerp(this.cameraPosition, 1 - Math.exp(-11.5 * dt));
+    camera.lookAt(this.lookTarget);
+  }
+
+  private ejectDriver(vehicle: VehicleEntity): void {
+    if (!this.driverTemplate) return;
+    const root = cloneSkeleton(this.driverTemplate);
+    const tint = new THREE.Color(['#ffb703', '#35e6d0', '#ff6b7a'][Math.floor(Math.random() * 3)]!);
+    root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      const tinted = materials.map((material) => {
+        if (material instanceof THREE.MeshStandardMaterial && material.name.startsWith('Shirt')) {
+          const clone = material.clone();
+          clone.color.copy(tint);
+          return clone;
+        }
+        return material;
+      });
+      object.material = Array.isArray(object.material) ? tinted : tinted[0]!;
+    });
+
+    const cos = Math.cos(vehicle.physics.yaw);
+    const sin = Math.sin(vehicle.physics.yaw);
+    const offsetX = 1.2;
+    const x = vehicle.physics.position.x + offsetX * cos;
+    const z = vehicle.physics.position.z - offsetX * sin;
+    const ground = getGroundHeight(x, z);
+    root.position.set(x, ground, z);
+    this.group.add(root);
+
+    const mixer = new THREE.AnimationMixer(root);
+    const run = this.driverAnimations.find((clip) => clip.name === 'Run');
+    if (run) mixer.clipAction(run).play();
+
+    const awayX = cos;
+    const awayZ = -sin;
+    this.fleeingDrivers.push({
+      root,
+      mixer,
+      vx: awayX * 3.6 + vehicle.physics.velX * 0.15,
+      vz: awayZ * 3.6 + vehicle.physics.velZ * 0.15,
+      remaining: 6,
+    });
+  }
+
+  private updateFleeingDrivers(dt: number): void {
+    for (let i = this.fleeingDrivers.length - 1; i >= 0; i--) {
+      const driver = this.fleeingDrivers[i]!;
+      driver.remaining -= dt;
+      if (driver.remaining <= 0) {
+        this.group.remove(driver.root);
+        this.fleeingDrivers.splice(i, 1);
+        continue;
+      }
+      driver.root.position.x += driver.vx * dt;
+      driver.root.position.z += driver.vz * dt;
+      driver.root.position.y = getGroundHeight(driver.root.position.x, driver.root.position.z);
+      driver.root.rotation.y = Math.atan2(driver.vx, driver.vz);
+      driver.mixer.update(dt);
+    }
+  }
+
+  private playHorn(): void {
+    try {
+      if (!this.audioContext) {
+        const Constructor =
+          window.AudioContext ??
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!Constructor) return;
+        this.audioContext = new Constructor();
+      }
+      const context = this.audioContext;
+      void context.resume();
+      const start = context.currentTime;
+      for (const frequency of [392, 494]) {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.type = 'sawtooth';
+        oscillator.frequency.setValueAtTime(frequency, start);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.08, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.38);
+        oscillator.connect(gain);
+        gain.connect(context.destination);
+        oscillator.start(start);
+        oscillator.stop(start + 0.4);
+      }
+    } catch {
+      // Audio is best-effort and may be blocked before the first user gesture.
+    }
+  }
+}

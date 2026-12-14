@@ -133,6 +133,24 @@ function createStreetlightGeometry(): {
   return { pole, globe };
 }
 
+function createSoftShadowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const context = canvas.getContext('2d');
+  if (context) {
+    const gradient = context.createRadialGradient(64, 64, 4, 64, 64, 62);
+    gradient.addColorStop(0, 'rgba(5, 8, 12, 0.48)');
+    gradient.addColorStop(0.5, 'rgba(5, 8, 12, 0.2)');
+    gradient.addColorStop(1, 'rgba(5, 8, 12, 0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 128, 128);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 function createBenchGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const seat = new THREE.BoxGeometry(1.9, 0.1, 0.55);
@@ -161,19 +179,6 @@ function createBushGeometry(): THREE.BufferGeometry {
     lump.scale(scale, scale * 0.78, scale);
     lump.translate(x, 0.4 + y, z);
     parts.push(nonIndexed(lump));
-  }
-  return mergeAll(parts);
-}
-
-function createSeaOatGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 5; i++) {
-    const angle = (i / 5) * Math.PI * 2;
-    const blade = new THREE.ConeGeometry(0.07, 0.8, 4);
-    blade.rotateZ(Math.sin(angle) * 0.35);
-    blade.rotateX(Math.cos(angle) * 0.35);
-    blade.translate(Math.cos(angle) * 0.14, 0.38, Math.sin(angle) * 0.14);
-    parts.push(nonIndexed(blade));
   }
   return mergeAll(parts);
 }
@@ -223,15 +228,6 @@ export function buildVegetation(assets: AssetLoader): VegetationResult {
     const z = Math.sin(angle) * 8.3;
     palms.push({ x, y: ISLAND_Y, z, scale: 1.0 + (i % 2) * 0.05, yaw: angle + 0.8 });
   }
-
-  // A few beach palms near the bar and dune line.
-  const beachPalms: ReadonlyArray<readonly [number, number, number]> = [
-    [80.5, 48, 1.06],
-    [79.5, 74, 0.96],
-    [92, 76, 1.02],
-    [94, -78, 0.98],
-  ];
-  beachPalms.forEach(([x, z, scale]) => addPalm(x, z, scale, x + z));
 
   const trunkGeometry = createPalmTrunk();
   const crownGeometry = createPalmCrown();
@@ -354,78 +350,12 @@ export function buildVegetation(assets: AssetLoader): VegetationResult {
   globes.instanceMatrix.needsUpdate = true;
   group.add(poles, globes);
 
-  // Beach umbrellas, no taller than 2.2 m.
-  const beachUmbrellas: ReadonlyArray<readonly [number, number, string]> = [
-    [76, 66, '#f3d98c'],
-    [80, 58, '#ee9a85'],
-    [74, 80, '#a6d7c7'],
-    [96, -42, '#ee9a85'],
-    [104, -30, '#f3d98c'],
-    [99, -8, '#a6d7c7'],
-    [112, 18, '#f2c3bd'],
-    [101, 34, '#f3d98c'],
-    [118, 40, '#ee9a85'],
-    [98, 48, '#a6d7c7'],
-    [105, 8, '#fbf8ef'],
-  ];
-  const umbrellaPole = new THREE.CylinderGeometry(0.035, 0.05, 1.95, 8);
-  umbrellaPole.translate(0, 0.975, 0);
-  const umbrellaPoleMesh = new THREE.InstancedMesh(
-    umbrellaPole,
-    assets.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0xe9dfd0, roughness: 0.5 }),
-    ),
-    beachUmbrellas.length,
-  );
-  const umbrellaCanopy = new THREE.ConeGeometry(1.1, 0.38, 10, 1, true);
-  umbrellaCanopy.translate(0, 1.93, 0);
-  const umbrellaCanopyMesh = new THREE.InstancedMesh(
-    umbrellaCanopy,
-    assets.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: 0.74,
-        side: THREE.DoubleSide,
-      }),
-    ),
-    beachUmbrellas.length,
-  );
-  umbrellaCanopyMesh.castShadow = true;
-  umbrellaPoleMesh.castShadow = true;
-  const color = new THREE.Color();
-  beachUmbrellas.forEach(([x, z, hex], index) => {
-    dummy.position.set(x, getGroundHeight(x, z), z);
-    dummy.rotation.set(0, index * 0.7, 0);
-    dummy.scale.setScalar(1);
-    dummy.updateMatrix();
-    umbrellaPoleMesh.setMatrixAt(index, dummy.matrix);
-    umbrellaCanopyMesh.setMatrixAt(index, dummy.matrix);
-    color.set(hex);
-    umbrellaCanopyMesh.setColorAt(index, color);
-    circles.push({ x, z, radius: 0.16 });
-  });
-  umbrellaPoleMesh.instanceMatrix.needsUpdate = true;
-  umbrellaCanopyMesh.instanceMatrix.needsUpdate = true;
-  if (umbrellaCanopyMesh.instanceColor) umbrellaCanopyMesh.instanceColor.needsUpdate = true;
-  group.add(umbrellaPoleMesh, umbrellaCanopyMesh);
-
-  // Low hedges and dune grass.
+  // Low hedges define the park walks without spilling onto the open sand.
   const bushPlacements: Array<{ x: number; y: number; z: number; scale: number; yaw: number }> = [];
   for (let z = -194; z <= 194; z += 13) {
     if (isOnRampSpan(z, 4)) continue;
     bushPlacements.push({ x: 49.1, y: PARK_Y, z, scale: 0.8 + (Math.abs(z) % 5) * 0.06, yaw: z });
     bushPlacements.push({ x: 70.9, y: PARK_Y, z: z + 6, scale: 0.74 + (Math.abs(z) % 4) * 0.05, yaw: -z });
-  }
-  for (let z = -180; z <= 180; z += 24) {
-    if (isOnRampSpan(z, 8)) continue;
-    const bushX = 77.5 + (Math.abs(z) % 3);
-    bushPlacements.push({
-      x: bushX,
-      y: getGroundHeight(bushX, z),
-      z,
-      scale: 0.5,
-      yaw: z * 1.3,
-    });
   }
   const bushGeometry = createBushGeometry();
   const bushMaterial = assets.trackMaterial(
@@ -444,31 +374,42 @@ export function buildVegetation(assets: AssetLoader): VegetationResult {
   bushes.instanceMatrix.needsUpdate = true;
   group.add(bushes);
 
-  const seaOatPlacements: Array<{ x: number; y: number; z: number; scale: number }> = [];
-  for (let z = -200; z <= 200; z += 8) {
-    if (isOnRampSpan(z, 3)) continue;
-    seaOatPlacements.push({
-      x: 75.6 + (Math.abs(z) % 3) * 0.9,
-      y: getGroundHeight(76, z),
-      z,
-      scale: 0.8 + (Math.abs(z) % 4) * 0.08,
-    });
-  }
-  const seaOatGeometry = createSeaOatGeometry();
-  const seaOatMaterial = assets.trackMaterial(
-    new THREE.MeshStandardMaterial({ color: 0x8fa56b, roughness: 0.9, side: THREE.DoubleSide }),
+  const softShadowGeometry = new THREE.PlaneGeometry(1, 1);
+  softShadowGeometry.rotateX(-Math.PI / 2);
+  const softShadowMaterial = assets.trackMaterial(
+    new THREE.MeshBasicMaterial({
+      map: createSoftShadowTexture(),
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+    }),
   );
-  const seaOats = new THREE.InstancedMesh(seaOatGeometry, seaOatMaterial, seaOatPlacements.length);
-  seaOats.castShadow = true;
-  seaOatPlacements.forEach((oat, index) => {
-    dummy.position.set(oat.x, oat.y, oat.z);
-    dummy.rotation.set(0, oat.z * 0.4, 0);
-    dummy.scale.setScalar(oat.scale);
+  const softShadows = new THREE.InstancedMesh(
+    softShadowGeometry,
+    softShadowMaterial,
+    benchPlacements.length + bushPlacements.length,
+  );
+  softShadows.renderOrder = 2;
+  softShadows.frustumCulled = false;
+  let shadowIndex = 0;
+  for (const bench of benchPlacements) {
+    dummy.position.set(bench.x, bench.y + 0.025, bench.z);
+    dummy.rotation.set(0, bench.yaw, 0);
+    dummy.scale.set(2.35, 1, 1.05);
     dummy.updateMatrix();
-    seaOats.setMatrixAt(index, dummy.matrix);
-  });
-  seaOats.instanceMatrix.needsUpdate = true;
-  group.add(seaOats);
+    softShadows.setMatrixAt(shadowIndex++, dummy.matrix);
+  }
+  for (const bush of bushPlacements) {
+    dummy.position.set(bush.x, bush.y + 0.022, bush.z);
+    dummy.rotation.set(0, bush.yaw, 0);
+    dummy.scale.set(1.35 * bush.scale, 1, 1.35 * bush.scale);
+    dummy.updateMatrix();
+    softShadows.setMatrixAt(shadowIndex++, dummy.matrix);
+  }
+  softShadows.instanceMatrix.needsUpdate = true;
+  group.add(softShadows);
 
   return {
     group,

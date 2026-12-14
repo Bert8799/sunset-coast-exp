@@ -54,12 +54,17 @@ export class CollisionWorld {
   private readonly circles: CircleCollider[];
   private readonly solids: SolidCollider[];
   private readonly orientedBoxes: OrientedBoxCollider[];
+  private dynamicOrientedBoxes: OrientedBoxCollider[] = [];
 
   constructor(input: CollisionInput) {
     this.boxes = input.boxes;
     this.circles = input.circles;
     this.solids = input.solids;
     this.orientedBoxes = input.orientedBoxes ?? [];
+  }
+
+  public setDynamicOrientedBoxes(boxes: OrientedBoxCollider[]): void {
+    this.dynamicOrientedBoxes = boxes;
   }
 
   public getGroundHeight(x: number, z: number): number {
@@ -116,35 +121,37 @@ export class CollisionWorld {
         }
       }
 
-      for (const box of this.orientedBoxes) {
-        const dx = resolvedX - box.x;
-        const dz = resolvedZ - box.z;
-        const cos = Math.cos(box.yaw);
-        const sin = Math.sin(box.yaw);
-        let localX = dx * cos - dz * sin;
-        let localZ = dx * sin + dz * cos;
+      for (const orientedSet of [this.orientedBoxes, this.dynamicOrientedBoxes]) {
+        for (const box of orientedSet) {
+          const dx = resolvedX - box.x;
+          const dz = resolvedZ - box.z;
+          const cos = Math.cos(box.yaw);
+          const sin = Math.sin(box.yaw);
+          let localX = dx * cos - dz * sin;
+          let localZ = dx * sin + dz * cos;
 
-        const closestX = Math.max(-box.halfWidth, Math.min(localX, box.halfWidth));
-        const closestZ = Math.max(-box.halfLength, Math.min(localZ, box.halfLength));
-        const offsetX = localX - closestX;
-        const offsetZ = localZ - closestZ;
-        const distanceSq = offsetX * offsetX + offsetZ * offsetZ;
-        if (distanceSq >= radius * radius) continue;
+          const closestX = Math.max(-box.halfWidth, Math.min(localX, box.halfWidth));
+          const closestZ = Math.max(-box.halfLength, Math.min(localZ, box.halfLength));
+          const offsetX = localX - closestX;
+          const offsetZ = localZ - closestZ;
+          const distanceSq = offsetX * offsetX + offsetZ * offsetZ;
+          if (distanceSq >= radius * radius) continue;
 
-        collided = true;
-        if (distanceSq > 1e-8) {
-          const distance = Math.sqrt(distanceSq);
-          const push = radius - distance;
-          localX = closestX + (offsetX / distance) * push;
-          localZ = closestZ + (offsetZ / distance) * push;
-        } else if (box.halfWidth - Math.abs(localX) < box.halfLength - Math.abs(localZ)) {
-          localX = (localX >= 0 ? 1 : -1) * (box.halfWidth + radius);
-        } else {
-          localZ = (localZ >= 0 ? 1 : -1) * (box.halfLength + radius);
+          collided = true;
+          if (distanceSq > 1e-8) {
+            const distance = Math.sqrt(distanceSq);
+            const push = radius - distance;
+            localX = closestX + (offsetX / distance) * push;
+            localZ = closestZ + (offsetZ / distance) * push;
+          } else if (box.halfWidth - Math.abs(localX) < box.halfLength - Math.abs(localZ)) {
+            localX = (localX >= 0 ? 1 : -1) * (box.halfWidth + radius);
+          } else {
+            localZ = (localZ >= 0 ? 1 : -1) * (box.halfLength + radius);
+          }
+
+          resolvedX = box.x + localX * cos + localZ * sin;
+          resolvedZ = box.z - localX * sin + localZ * cos;
         }
-
-        resolvedX = box.x + localX * cos + localZ * sin;
-        resolvedZ = box.z - localX * sin + localZ * cos;
       }
 
       for (const circle of this.circles) {
@@ -181,10 +188,12 @@ export class CollisionWorld {
       if (nearest === null || hit < nearest) nearest = hit;
     }
 
-    for (const box of this.orientedBoxes) {
-      const hit = this.rayOrientedBox(origin, dirX, dirY, dirZ, box, maxDistance);
-      if (hit === null) continue;
-      if (nearest === null || hit < nearest) nearest = hit;
+    for (const orientedSet of [this.orientedBoxes, this.dynamicOrientedBoxes]) {
+      for (const box of orientedSet) {
+        const hit = this.rayOrientedBox(origin, dirX, dirY, dirZ, box, maxDistance);
+        if (hit === null) continue;
+        if (nearest === null || hit < nearest) nearest = hit;
+      }
     }
 
     return nearest;
