@@ -19,7 +19,58 @@ const LOCK_PATH = path.join(WORKFLOW_DIR, '.lock');
 const CONFIG_PATH = path.join(ROOT, 'workflow.config.json');
 const EXAMPLE_CONFIG_PATH = path.join(ROOT, 'workflow.config.example.json');
 const PROMPTS_DIR = path.join(ROOT, 'tools', 'prompts');
-const VALID_STAGES = new Set(['S1', 'S2', 'S3', 'S4']);
+const DESIGN_FILE = 'DESIGN.md';
+const INCREMENT_DESIGN = 'DESIGN.increment.md';
+const FALLBACK_STAGES = ['S1', 'S2', 'S3', 'S4'];
+const STAGE_HEADING_RE = /^#{2,4}\s+(?:Stage\s+)?[*`]*?(S\d+)\b/gm;
+
+/**
+ * Stage IDs are project data, not a fixed list. They are declared by headings
+ * such as "### `S1` — ..." in DESIGN.md / DESIGN.increment.md.
+ */
+function parseStageIds(filePath) {
+  if (!fs.existsSync(filePath)) return [];
+  const text = fs.readFileSync(filePath, 'utf8');
+  return parseStageIdsFromText(text);
+}
+
+function parseStageIdsFromText(text) {
+  const ids = [];
+  for (const match of String(text || '').matchAll(STAGE_HEADING_RE)) {
+    const id = match[1];
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+function getBaseStageIds() {
+  return parseStageIds(path.join(ROOT, DESIGN_FILE));
+}
+
+function getIncrementStageIds() {
+  return parseStageIds(path.join(ROOT, INCREMENT_DESIGN));
+}
+
+function getStageIds() {
+  const ids = [...new Set([...getBaseStageIds(), ...getIncrementStageIds()])];
+  return ids.length > 0 ? ids : [...FALLBACK_STAGES];
+}
+
+function isIncrementStage(stage) {
+  return Boolean(stage) && getIncrementStageIds().includes(stage);
+}
+
+function stageNumber(stage) {
+  return Number(String(stage || '').slice(1)) || 0;
+}
+
+function getNextIncrementStartNumber({ fresh = false } = {}) {
+  const baseIds = getBaseStageIds();
+  const incIds = fresh ? [] : getIncrementStageIds();
+  const maxExisting = [...baseIds, ...incIds].reduce((max, id) => Math.max(max, stageNumber(id)), 0);
+  if (maxExisting > 0) return maxExisting + 1;
+  return FALLBACK_STAGES.length + 1;
+}
 const VALID_HARNESSES = new Set(['agy', 'codex', 'opencode']);
 const NET_QUOTA_RE = /\b(ECONNREFUSED|ETIMEDOUT|ENOTFOUND)\b|rate\s*limit|usage\s*limit/i;
 const MAX_CAPTURED_LOG_BYTES = 256 * 1024;
@@ -900,7 +951,7 @@ function listReferenceFiles(refDir) {
 /**
  * Build critic prompt and aligned image attachment list (screenshots first, reference photos second).
  */
-function buildCriticContextSpec({ stage, promptTemplate, hasBrief, hasSnap, presentShots, refPaths }) {
+function buildCriticContextSpec({ stage, promptTemplate, hasBrief, hasSnap, hasIncrement, presentShots, refPaths }) {
   const images = [...presentShots, ...refPaths];
   const prompt = [
     promptTemplate,
@@ -916,6 +967,7 @@ function buildCriticContextSpec({ stage, promptTemplate, hasBrief, hasSnap, pres
     'Supporting context files in your current working directory:',
     hasBrief ? '- GAME_BRIEF.md' : '',
     hasSnap ? '- snap.json' : '',
+    hasIncrement ? `- ${INCREMENT_DESIGN}` : '',
   ]
     .filter((line) => line !== '')
     .join('\n');
@@ -968,6 +1020,12 @@ async function runVisualCritic(stage, roundDir, config) {
       fs.copyFileSync(snapSrc, path.join(tmpDir, 'snap.json'));
     }
 
+    const incrementSrc = path.join(ROOT, INCREMENT_DESIGN);
+    const hasIncrement = isIncrementStage(stage) && fs.existsSync(incrementSrc);
+    if (hasIncrement) {
+      fs.copyFileSync(incrementSrc, path.join(tmpDir, INCREMENT_DESIGN));
+    }
+
     // 1. Copy rendered screenshots first so -i attachment order matches prompt sections.
     const shotNames = ['01_launch.png', '02_move.png', '03_interact.png'];
     const presentShots = [];
@@ -997,6 +1055,7 @@ async function runVisualCritic(stage, roundDir, config) {
       promptTemplate,
       hasBrief,
       hasSnap,
+      hasIncrement,
       presentShots,
       refPaths,
     });
@@ -1031,12 +1090,28 @@ function readPrompt(name) {
   return fs.readFileSync(path.join(PROMPTS_DIR, name), 'utf8').trim();
 }
 
+function incrementContextLines(stage) {
+  const hasIncrement = isIncrementStage(stage) || (!stage && getIncrementStageIds().length > 0);
+  if (!hasIncrement) return [];
+  const stageNum = stage ? stageNumber(stage) : 0;
+  const priorStages = getStageIds().filter((id) => (stageNum > 0 ? stageNumber(id) < stageNum : true));
+  const priorLabel = priorStages.length > 0 ? priorStages.join(', ') : 'existing';
+  return [
+    '',
+    `Increment design: read ${INCREMENT_DESIGN} (base game design: ${DESIGN_FILE}).`,
+    `This is an incremental addition on top of the existing ${priorLabel} build; do not regress existing systems.`,
+  ];
+}
+
 function buildStagePrompt(stage, designExists) {
   const base = readPrompt('build.md');
+  const increment = isIncrementStage(stage);
+  const designName = increment ? INCREMENT_DESIGN : 'DESIGN.md';
   return [
     base,
+    ...incrementContextLines(stage),
     '',
-    `Task: Implement stage ${stage}${designExists ? ' as defined in DESIGN.md' : ''}.`,
+    `Task: Implement ${increment ? 'increment stage' : 'stage'} ${stage}${designExists || increment ? ` as defined in ${designName}` : ''}.`,
     'Keep changes focused on this stage and verify `npm run typecheck` and `npm run build` pass.',
   ].join('\n');
 }
@@ -1045,6 +1120,7 @@ function buildGateRepairPrompt(stage, gateError) {
   const base = readPrompt('build.md');
   return [
     base,
+    ...incrementContextLines(stage),
     '',
     `Task: Fix the verification gate failure for stage ${stage}.`,
     '',
@@ -1058,6 +1134,7 @@ function buildReviewRepairPrompt(stage, verdict, roundDir) {
   const relDir = path.relative(ROOT, roundDir);
   return [
     base,
+    ...incrementContextLines(stage),
     '',
     `Task: Fix the visual/functional critic issues reported for stage ${stage}.`,
     `Screenshots inspected by critic are in ${relDir}/ (01_launch.png, 02_move.png, 03_interact.png).`,
@@ -1157,10 +1234,152 @@ async function cmdPlan() {
   }
 }
 
+async function cmdPlanIncrement(incrementDoc, { fresh = false } = {}) {
+  const config = loadConfig();
+  const startedAt = Date.now();
+  const incrementPath = path.resolve(ROOT, incrementDoc);
+  if (!fs.existsSync(incrementPath)) {
+    throw new Error(`Increment requirement not found: ${incrementDoc}`);
+  }
+  const baseDesignPath = path.join(ROOT, DESIGN_FILE);
+  if (!fs.existsSync(baseDesignPath) || !fs.readFileSync(baseDesignPath, 'utf8').trim()) {
+    throw new Error(`Base ${DESIGN_FILE} is missing or empty; cannot plan an increment`);
+  }
+
+  const incrementDesignPath = path.join(ROOT, INCREMENT_DESIGN);
+  const hadExistingIncrement = fs.existsSync(incrementDesignPath) && fs.readFileSync(incrementDesignPath, 'utf8').trim().length > 0;
+  const prevIncrementText = hadExistingIncrement ? fs.readFileSync(incrementDesignPath, 'utf8') : '';
+  const prevIncrementIds = fresh ? [] : parseStageIdsFromText(prevIncrementText);
+  const baseIds = getBaseStageIds();
+  const existingIds = [...new Set([...baseIds, ...prevIncrementIds])];
+  const existingSet = new Set(existingIds);
+  const nextStartNum = getNextIncrementStartNumber({ fresh });
+  const nextStartStage = `S${nextStartNum}`;
+  const relDoc = path.relative(ROOT, incrementPath);
+
+  acquireLock('plan-increment');
+  let terminationReason = 'error';
+  try {
+    saveState({
+      activeStage: 'plan-increment',
+      checkpoint: null,
+      currentRound: 0,
+      lastRoundDir: null,
+      pendingIncrementDoc: relDoc,
+      pendingIncrementFresh: fresh,
+    });
+
+    const basePrompt = readPrompt('plan-increment.md');
+    const refImages = listReferenceFiles(path.join(ROOT, 'docs', 'references')).map((p) =>
+      path.relative(ROOT, p),
+    );
+    const hasManifest = fs.existsSync(path.join(ROOT, 'public', 'models', 'manifest.json'));
+    const appendMode = !fresh && prevIncrementIds.length > 0;
+
+    const prompt = [
+      basePrompt,
+      '',
+      'Increment requirement:',
+      `- ${relDoc}`,
+      '',
+      'Stage numbering & file mode:',
+      `- Start numbering the new increment stages at \`${nextStartStage}\` (use headings like \`### \\\`${nextStartStage}\\\` — <Stage Title>\`).`,
+      appendMode
+        ? `- ${INCREMENT_DESIGN} already exists and defines ${prevIncrementIds.join(', ')}. APPEND a new increment section for \`${nextStartStage}\` onward to ${INCREMENT_DESIGN} without removing or altering existing stages.`
+        : `- Create or overwrite ${INCREMENT_DESIGN} with the new increment stages starting at \`${nextStartStage}\`.`,
+      '',
+      'Available project inputs:',
+      `- ${DESIGN_FILE}`,
+      appendMode ? `- ${INCREMENT_DESIGN}` : '',
+      '- docs/GAME_BRIEF.md',
+      hasManifest ? '- public/models/manifest.json' : '',
+      ...refImages.map((r) => `- @${r}`),
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const res = await runAgent({
+      role: 'planner',
+      roleConfig: config.planner,
+      prompt,
+      cwd: ROOT,
+      sessionId: null,
+      images: refImages,
+      config,
+    });
+
+    terminationReason = res.terminationReason;
+    if (!res.ok) {
+      throw new Error(`Increment planner failed (${res.terminationReason}, exit=${res.exitCode})`);
+    }
+    if (
+      !fs.existsSync(incrementDesignPath) ||
+      !fs.readFileSync(incrementDesignPath, 'utf8').trim()
+    ) {
+      throw new Error(`Planner completed but ${INCREMENT_DESIGN} was not created or is empty`);
+    }
+
+    let designText = fs.readFileSync(incrementDesignPath, 'utf8');
+    let afterIds = parseStageIdsFromText(designText);
+    const newStageIds = afterIds.filter((id) => !existingSet.has(id) && stageNumber(id) >= nextStartNum);
+    if (newStageIds.length === 0) {
+      throw new Error(
+        `Increment design must define at least one new stage starting at ${nextStartStage} (e.g. "### \\\`${nextStartStage}\\\` — ...")`,
+      );
+    }
+
+    // Guard against accidental overwrite when appending a subsequent increment round.
+    if (appendMode) {
+      const missingPrev = prevIncrementIds.filter((id) => !afterIds.includes(id));
+      if (missingPrev.length > 0) {
+        designText = `${prevIncrementText.trimEnd()}\n\n${designText.trimStart()}`;
+        fs.writeFileSync(incrementDesignPath, designText, 'utf8');
+        afterIds = parseStageIdsFromText(designText);
+      }
+    }
+
+    saveState({
+      activeStage: newStageIds[0],
+      checkpoint: null,
+      currentRound: 1,
+      lastRoundDir: null,
+      builderSessionId: null,
+      builderHarness: null,
+      incrementDoc: relDoc,
+      incrementDesign: INCREMENT_DESIGN,
+      incrementStages: afterIds,
+      pendingIncrementDoc: null,
+      pendingIncrementFresh: false,
+    });
+    terminationReason = 'success';
+    logInfo(
+      'workflow',
+      `Increment plan complete: ${INCREMENT_DESIGN} updated with ${newStageIds.join(', ')}; next stage ${newStageIds[0]}`,
+    );
+  } catch (err) {
+    if (hadExistingIncrement) {
+      fs.writeFileSync(incrementDesignPath, prevIncrementText, 'utf8');
+    }
+    throw err;
+  } finally {
+    appendTelemetry({
+      command: 'plan',
+      stage: 'increment-plan',
+      cli: config.planner.harness,
+      model: config.planner.model || '(default)',
+      durationMs: Date.now() - startedAt,
+      gateResults: [],
+      criticVerdict: null,
+      terminationReason,
+    });
+    releaseLock();
+  }
+}
+
 /**
  * Determine which phase `resume` should enter for a persisted state object.
  */
-function resolveResumePlan(state) {
+function resolveResumePlan(state, validStages = getStageIds()) {
   if (!state || !state.activeStage) {
     return { action: 'none', reason: 'No active stage in .workflow/state.json' };
   }
@@ -1170,7 +1389,20 @@ function resolveResumePlan(state) {
     }
     return { action: 'plan', stage: 'plan', reason: 'Interrupted during planning; re-running plan' };
   }
-  if (!VALID_STAGES.has(state.activeStage)) {
+  if (state.activeStage === 'plan-increment') {
+    const doc = state.pendingIncrementDoc || state.incrementDoc;
+    if (!doc) {
+      return { action: 'none', reason: 'Interrupted during plan-increment, but incrementDoc is missing in state.json' };
+    }
+    return {
+      action: 'plan-increment',
+      stage: 'plan-increment',
+      incrementDoc: doc,
+      fresh: Boolean(state.pendingIncrementFresh),
+      reason: `Interrupted during increment planning; re-running plan --increment ${doc}`,
+    };
+  }
+  if (!validStages.includes(state.activeStage)) {
     return { action: 'none', reason: `Unrecognized activeStage: ${state.activeStage}` };
   }
   if (state.checkpoint === 'reviewed') {
@@ -1186,8 +1418,11 @@ function resolveResumePlan(state) {
 }
 
 async function executeStage(stage, { startPhase = 'build', initialRound = 1, commandName = 'step' } = {}) {
-  if (!VALID_STAGES.has(stage)) {
-    throw new Error(`Invalid stage "${stage}". Expected one of: S1, S2, S3, S4`);
+  const validStages = getStageIds();
+  if (!validStages.includes(stage)) {
+    throw new Error(
+      `Invalid stage "${stage}". Expected one of: ${validStages.join(', ')}`,
+    );
   }
   const config = loadConfig();
   const startedAt = Date.now();
@@ -1199,6 +1434,11 @@ async function executeStage(stage, { startPhase = 'build', initialRound = 1, com
   try {
     let state = loadState();
     const designExists = fs.existsSync(path.join(ROOT, 'DESIGN.md'));
+    if (isIncrementStage(stage) && !fs.existsSync(path.join(ROOT, INCREMENT_DESIGN))) {
+      throw new Error(
+        `Increment design ${INCREMENT_DESIGN} is missing. Run "node tools/workflow.mjs plan --increment <path>" first.`,
+      );
+    }
     let round = initialRound;
     let gateRepairs = 0;
     let reviewRepairs = 0;
@@ -1369,6 +1609,7 @@ async function cmdFix(note) {
 
     const prompt = [
       readPrompt('build.md'),
+      ...incrementContextLines(isIncrementStage(state.activeStage) ? state.activeStage : null),
       '',
       'Task: Address the following human playtest feedback cleanly without regressing existing mechanics:',
       note.trim(),
@@ -1454,6 +1695,9 @@ function cmdStatus() {
   console.log(`Builder session  : ${state.builderSessionId || '(none)'} (${state.builderHarness || 'n/a'})`);
   console.log(`Current round    : ${state.currentRound || 0}`);
   console.log(`Last round dir   : ${state.lastRoundDir || '(none)'}`);
+  if (state.incrementDesign) {
+    console.log(`Increment        : ${state.incrementDesign} (${state.incrementDoc || 'doc n/a'})`);
+  }
   console.log(`Git              : ${state.gitCommit || 'n/a'}${state.gitDirty ? ' (dirty)' : ''}`);
   console.log(`Dist digest      : ${state.distDigest || '(no dist)'}`);
   console.log(
@@ -1546,6 +1790,10 @@ async function cmdResume() {
   }
   if (plan.action === 'plan') {
     await cmdPlan();
+    return;
+  }
+  if (plan.action === 'plan-increment') {
+    await cmdPlanIncrement(plan.incrementDoc, { fresh: plan.fresh });
     return;
   }
   await executeStage(plan.stage, {
@@ -1819,20 +2067,45 @@ async function cmdDryRun() {
   assert.equal(netRes.terminationReason, 'network_or_quota_error');
   console.log('[dry-run] PASS: 5+ consecutive network/quota error fast-fail');
 
-  // 4. Checkpoint resume logic verification.
-  assert.deepEqual(resolveResumePlan({ activeStage: 'S2', checkpoint: 'built', currentRound: 2 }), {
+  // 4. Checkpoint resume & dynamic stage parsing logic verification.
+  assert.deepEqual(
+    parseStageIdsFromText('### `S1` — Base\n### `S2` — Next\n### **S5** — Inc\n#### Stage S6 — More\n'),
+    ['S1', 'S2', 'S5', 'S6'],
+  );
+  assert.equal(stageNumber('S12'), 12);
+  assert.deepEqual(resolveResumePlan({ activeStage: 'S2', checkpoint: 'built', currentRound: 2 }, ['S1', 'S2', 'S5']), {
     action: 'step',
     stage: 'S2',
     startPhase: 'gates',
     round: 2,
   });
   assert.deepEqual(
-    resolveResumePlan({ activeStage: 'S2', checkpoint: 'verified', currentRound: 2, lastRoundDir: '.workflow/runs/S2/round_2' }),
-    { action: 'step', stage: 'S2', startPhase: 'review', round: 2 },
+    resolveResumePlan({ activeStage: 'S5', checkpoint: 'verified', currentRound: 2, lastRoundDir: '.workflow/runs/S5/round_2' }, ['S1', 'S2', 'S5']),
+    { action: 'step', stage: 'S5', startPhase: 'review', round: 2 },
   );
-  assert.equal(resolveResumePlan({ activeStage: 'S2', checkpoint: 'reviewed' }).action, 'done');
-  assert.equal(resolveResumePlan({ activeStage: 'plan', checkpoint: null }).action, 'plan');
-  console.log('[dry-run] PASS: checkpoint resume state machine logic');
+  assert.equal(resolveResumePlan({ activeStage: 'S2', checkpoint: 'reviewed' }, ['S1', 'S2']).action, 'done');
+  assert.equal(resolveResumePlan({ activeStage: 'plan', checkpoint: null }, ['S1']).action, 'plan');
+  assert.deepEqual(
+    resolveResumePlan({ activeStage: 'plan-increment', checkpoint: null, pendingIncrementDoc: 'docs/increment.md', pendingIncrementFresh: false }, ['S1']),
+    {
+      action: 'plan-increment',
+      stage: 'plan-increment',
+      incrementDoc: 'docs/increment.md',
+      fresh: false,
+      reason: 'Interrupted during increment planning; re-running plan --increment docs/increment.md',
+    },
+  );
+  const incCriticSpec = buildCriticContextSpec({
+    stage: 'S5',
+    promptTemplate: 'Review',
+    hasBrief: true,
+    hasSnap: true,
+    hasIncrement: true,
+    presentShots: ['01_launch.png'],
+    refPaths: [],
+  });
+  assert.ok(incCriticSpec.prompt.includes(INCREMENT_DESIGN));
+  console.log('[dry-run] PASS: checkpoint resume & dynamic increment stage logic');
 
   // 4b. Stop subcommand: stale lock cleanup and SIGTERM on active runner PID.
   const stopTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-stop-dryrun-'));
@@ -1891,12 +2164,13 @@ async function cmdDryRun() {
 }
 
 function printHelp() {
+  const stages = getStageIds();
   console.log(`Usage: node tools/workflow.mjs <command> [options]
 
 Commands:
   configure --planner <h[:m]> --builder <h[:m]> --critic <h[:m]>
-  plan
-  step <S1|S2|S3|S4>
+  plan [--increment <path> [--fresh]]
+  step <stage>   (available: ${stages.join(', ')})
   fix "<human playtest note>"
   status
   resume
@@ -1919,7 +2193,17 @@ async function main() {
   if (cmd === 'configure') {
     await cmdConfigure(rest);
   } else if (cmd === 'plan') {
-    await cmdPlan();
+    const incrementIdx = rest.indexOf('--increment');
+    if (incrementIdx !== -1) {
+      const incrementDoc = rest[incrementIdx + 1];
+      if (!incrementDoc || incrementDoc.startsWith('--')) {
+        throw new Error('Usage: node tools/workflow.mjs plan --increment <path> [--fresh]');
+      }
+      const fresh = rest.includes('--fresh');
+      await cmdPlanIncrement(incrementDoc, { fresh });
+    } else {
+      await cmdPlan();
+    }
   } else if (cmd === 'step') {
     await executeStage(rest[0], { startPhase: 'build', initialRound: 1, commandName: 'step' });
   } else if (cmd === 'fix') {

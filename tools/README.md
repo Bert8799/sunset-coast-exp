@@ -31,12 +31,20 @@ Lightweight, resumable, game-agnostic workflow for `Vite + TypeScript + Three.js
 
    ```bash
    node tools/workflow.mjs plan
+   # Incremental plan (keeps DESIGN.md, writes/appends DESIGN.increment.md):
+   node tools/workflow.mjs plan --increment docs/increment.md
+   # Subsequent increment round (appends S9+ after existing increment stages):
+   node tools/workflow.mjs plan --increment docs/increment_round2.md
+   # Replace DESIGN.increment.md from scratch instead of appending:
+   node tools/workflow.mjs plan --increment docs/increment.md --fresh
    ```
 
 4. **Build & verify one stage at a time**:
 
    ```bash
    node tools/workflow.mjs step S1
+   # Increment stages are parsed dynamically from DESIGN.increment.md (e.g. S5, S6, ...):
+   # node tools/workflow.mjs step S5
    # Playtest manually with: npm run dev
    node tools/workflow.mjs step S2
    ```
@@ -58,10 +66,11 @@ Lightweight, resumable, game-agnostic workflow for `Vite + TypeScript + Three.js
 ## Subcommands & Gates
 
 - **`plan`**: Fresh `planner` reads `docs/GAME_BRIEF.md`, `public/models/manifest.json` (if present), and `docs/references/` (if present), producing a 1-page `DESIGN.md` with stages `S1..S3` or `S1..S4`.
-- **`step <S1|S2|S3|S4>`**:
+- **`plan --increment <path> [--fresh]`**: Increment `planner` reads `DESIGN.md`, the increment note, `docs/GAME_BRIEF.md`, existing `DESIGN.increment.md` (if appending), and `src/`. Writes `DESIGN.increment.md` with sequential stages starting at `S<max+1>` (appending across multiple increment rounds unless `--fresh` is passed) without overwriting `DESIGN.md`.
+- **`step <stage>`** (any stage declared in `DESIGN.md` or `DESIGN.increment.md`, e.g. `S1..S4`, `S5..`):
   - Starts or resumes a warm `builder` session (`agy --resume <id>` / `codex exec resume <id>` / `opencode run --session <id>`), falling back cleanly to a fresh session if resume fails.
   - Runs gates (`npm run typecheck`, `npm run build`, `node scripts/snap.mjs --out .workflow/runs/<stage>/round_<n>/`), feeding exact gate failures back to the warm Builder up to `maxGateRepairs`.
-  - Runs a fresh, code-blind `critic` inside an isolated temp directory containing only `GAME_BRIEF.md`, `references/*`, `snap.json`, and the round PNGs. On `pass: false`, feeds `issues` back to Builder up to `maxReviewRepairs`.
+  - Runs a fresh, code-blind `critic` inside an isolated temp directory containing `GAME_BRIEF.md`, optional `DESIGN.increment.md`, `references/*`, `snap.json`, and the round PNGs. On `pass: false`, feeds `issues` back to Builder up to `maxReviewRepairs`.
 - **`fix "<note>"`**: Resumes the warm Builder with your playtest note and runs `typecheck`, `build`, and `snap.mjs` into `.workflow/runs/fix_<n>/`.
 - **`status`**: Prints active stage, Builder session ID, last completed checkpoint (`planned` | `built` | `verified` | `reviewed`), `.workflow/.lock` status, and recent telemetry.
 - **`resume`**: Inspects `.workflow/state.json` and resumes from the last completed checkpoint without repeating already-verified work.
