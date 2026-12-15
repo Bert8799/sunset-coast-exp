@@ -11,12 +11,16 @@ import { VehicleCatalog, type VehicleTypeId } from './VehicleCatalog';
 import { type SurfaceType, VehiclePhysics } from './VehiclePhysics';
 import { VehicleVisuals } from './VehicleVisuals';
 
+export type VehicleDriverMode = 'parked' | 'traffic' | 'police' | 'player' | 'pool';
+
 export interface VehicleSpawnSpec {
   typeId: VehicleTypeId;
   x: number;
   z: number;
   yaw: number;
   paintHex?: string;
+  driverMode?: VehicleDriverMode;
+  driverShirtHex?: string;
 }
 
 export interface VehicleEntity {
@@ -25,12 +29,14 @@ export interface VehicleEntity {
   label: string;
   physics: VehiclePhysics;
   visuals: VehicleVisuals;
-  npcDriver: boolean;
+  driverMode: VehicleDriverMode;
+  driverShirtHex?: string;
 }
 
 export interface VehicleMapBlip {
   id: string;
   typeId: VehicleTypeId;
+  driverMode: VehicleDriverMode;
   x: number;
   z: number;
   yaw: number;
@@ -46,7 +52,7 @@ export interface VehicleHudSnapshot {
   isDrifting: boolean;
   surface: SurfaceType | null;
   lightsOn: boolean;
-  nearestVehicle: { label: string; distance: number } | null;
+  nearestVehicle: { label: string; distance: number; isCarjack: boolean } | null;
   vehicleBlips: VehicleMapBlip[];
   wantedLevel: number;
 }
@@ -67,7 +73,6 @@ const DRIVING_MAX_DISTANCE = 9.0;
 const DRIVING_BASE_DISTANCE = 8.2;
 const BODY_WIDTH_FACTOR = 0.85;
 const BODY_LENGTH_FACTOR = 0.96;
-const CARJACK_SPEED = 2.0;
 
 function shortestAngleDifference(from: number, to: number): number {
   let difference = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -95,6 +100,7 @@ export class InteractionController {
   public readonly vehicles: VehicleEntity[] = [];
   public activeVehicle: VehicleEntity | null = null;
   public wantedLevel = 0;
+  public onCarjack: ((vehicle: VehicleEntity) => void) | null = null;
 
   private readonly driverTemplate: THREE.Object3D | null;
   private readonly driverAnimations: THREE.AnimationClip[];
@@ -157,7 +163,8 @@ export class InteractionController {
             label: definition.handling.label,
             physics,
             visuals,
-            npcDriver: true,
+            driverMode: spawn.driverMode ?? 'parked',
+            driverShirtHex: spawn.driverShirtHex,
           };
         }),
       ),
@@ -195,12 +202,14 @@ export class InteractionController {
   ): void {
     if (this.activeVehicle) return;
 
-    if (vehicle.npcDriver && vehicle.physics.totalSpeed > CARJACK_SPEED) {
+    const wasNpcDriven = vehicle.driverMode === 'traffic' || vehicle.driverMode === 'police';
+    if (wasNpcDriven) {
       this.ejectDriver(vehicle);
       this.wantedLevel = Math.min(3, this.wantedLevel + 1);
+      this.onCarjack?.(vehicle);
       this.toastCallback?.('抢车成功 · 通缉 +1★', 3.0);
     }
-    vehicle.npcDriver = false;
+    vehicle.driverMode = 'player';
 
     this.activeVehicle = vehicle;
     player.root.visible = false;
@@ -242,6 +251,7 @@ export class InteractionController {
     ];
 
     this.activeVehicle = null;
+    vehicle.driverMode = 'parked';
     this.refreshCollisionBoxes(collision);
 
     let chosen: { x: number; z: number } | null = null;
@@ -277,10 +287,42 @@ export class InteractionController {
     this.toastCallback?.('已下车', 1.8);
   }
 
-  public refreshCollisionBoxes(collision: CollisionWorld): void {
+  public acquirePoliceUnit(
+    x: number,
+    z: number,
+    yaw: number,
+    collision: CollisionWorld,
+  ): VehicleEntity | null {
+    const unit = this.vehicles.find((vehicle) => vehicle.driverMode === 'pool');
+    if (!unit) return null;
+    unit.driverMode = 'police';
+    unit.visuals.root.visible = true;
+    unit.visuals.shadow.visible = true;
+    unit.physics.position.set(x, collision.getGroundHeight(x, z), z);
+    unit.physics.yaw = yaw;
+    unit.physics.recover(collision);
+    unit.physics.position.set(x, collision.getGroundHeight(x, z), z);
+    unit.physics.yaw = yaw;
+    unit.visuals.lightsOn = true;
+    unit.visuals.lightbarActive = true;
+    unit.visuals.sync(unit.physics, 0.016, 0);
+    return unit;
+  }
+
+  public releasePoliceUnit(unit: VehicleEntity): void {
+    if (unit === this.activeVehicle) return;
+    unit.driverMode = 'pool';
+    unit.visuals.root.visible = false;
+    unit.visuals.shadow.visible = false;
+    unit.visuals.lightsOn = false;
+    unit.visuals.lightbarActive = false;
+  }
+
+  public refreshCollisionBoxes(collision: CollisionWorld, includeActive = false): void {
     this.dynamicBoxes.length = 0;
     for (const vehicle of this.vehicles) {
-      if (vehicle === this.activeVehicle) continue;
+      if (vehicle === this.activeVehicle && !includeActive) continue;
+      if (vehicle.driverMode === 'pool') continue;
       const bounds = vehicle.physics.definition.entry.bounds;
       this.dynamicBoxes.push({
         x: vehicle.physics.position.x,
@@ -290,6 +332,7 @@ export class InteractionController {
         yaw: vehicle.physics.yaw,
         minY: vehicle.physics.position.y,
         maxY: vehicle.physics.position.y + bounds.height,
+        ownerId: vehicle.id,
       });
     }
     collision.setDynamicOrientedBoxes(this.dynamicBoxes);
@@ -337,6 +380,7 @@ export class InteractionController {
           dt,
           { throttle, steer, handbrake: input.isDown('Space') },
           collision,
+          vehicle.id,
         );
         if (events.impactSpeed > 6.5) {
           this.skidAndSmoke.emitImpactDust(
@@ -346,16 +390,23 @@ export class InteractionController {
             events.impactSpeed / 12,
           );
         }
-      } else if (
-        Math.abs(vehicle.physics.velX) > 0.04 ||
-        Math.abs(vehicle.physics.velZ) > 0.04 ||
-        !vehicle.physics.grounded
-      ) {
-        vehicle.physics.step(dt, { throttle: 0, steer: 0, handbrake: true }, collision);
-      } else {
-        vehicle.physics.isBraking = false;
-        vehicle.physics.isReversing = false;
-        vehicle.physics.isDrifting = false;
+      } else if (vehicle.driverMode === 'parked') {
+        const hasMomentum =
+          Math.abs(vehicle.physics.velX) > 0.04 ||
+          Math.abs(vehicle.physics.velZ) > 0.04 ||
+          !vehicle.physics.grounded;
+        if (hasMomentum) {
+          vehicle.physics.step(
+            dt,
+            { throttle: 0, steer: 0, handbrake: true },
+            collision,
+            vehicle.id,
+          );
+        } else {
+          vehicle.physics.isBraking = false;
+          vehicle.physics.isReversing = false;
+          vehicle.physics.isDrifting = false;
+        }
       }
     }
 
@@ -382,6 +433,7 @@ export class InteractionController {
     const vehicleBlips: VehicleMapBlip[] = this.vehicles.map((vehicle) => ({
       id: vehicle.id,
       typeId: vehicle.typeId,
+      driverMode: vehicle.driverMode,
       x: vehicle.physics.position.x,
       z: vehicle.physics.position.z,
       yaw: vehicle.physics.yaw,
@@ -426,6 +478,7 @@ export class InteractionController {
         ? {
             label: nearest.label,
             distance: distanceToVehicleBody(player.position.x, player.position.z, nearest),
+            isCarjack: nearest.driverMode === 'traffic' || nearest.driverMode === 'police',
           }
         : null,
       vehicleBlips,
@@ -536,7 +589,10 @@ export class InteractionController {
   private ejectDriver(vehicle: VehicleEntity): void {
     if (!this.driverTemplate) return;
     const root = cloneSkeleton(this.driverTemplate);
-    const tint = new THREE.Color(['#ffb703', '#35e6d0', '#ff6b7a'][Math.floor(Math.random() * 3)]!);
+    const tint = new THREE.Color(
+      vehicle.driverShirtHex ??
+        ['#ffd166', '#35e6d0', '#8a9a5b', '#6ea8d8', '#efa6bd'][Math.floor(Math.random() * 5)]!,
+    );
     root.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       const materials = Array.isArray(object.material) ? object.material : [object.material];

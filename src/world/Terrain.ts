@@ -93,6 +93,45 @@ function createGrassTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+function createFoamTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 512;
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.clearRect(0, 0, 128, 512);
+    for (let i = 0; i < 180; i++) {
+      const x = (i * 53) % 128;
+      const y = (i * 197 + Math.floor(i / 7) * 41) % 512;
+      const radius = 3 + ((i * 17) % 14);
+      const gradient = context.createRadialGradient(x, y, 1, x, y, radius);
+      gradient.addColorStop(0, 'rgba(255, 250, 236, 0.9)');
+      gradient.addColorStop(0.55, 'rgba(255, 244, 220, 0.42)');
+      gradient.addColorStop(1, 'rgba(255, 244, 220, 0)');
+      context.fillStyle = gradient;
+      context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+    context.strokeStyle = 'rgba(255, 249, 233, 0.68)';
+    for (let i = 0; i < 22; i++) {
+      const y = (i / 22) * 512 + Math.sin(i * 1.7) * 12;
+      context.lineWidth = 1.5 + (i % 3);
+      context.beginPath();
+      for (let x = 0; x <= 128; x += 8) {
+        const wobble = Math.sin(x * 0.16 + i) * 3;
+        if (x === 0) context.moveTo(x, y + wobble);
+        else context.lineTo(x, y + wobble);
+      }
+      context.stroke();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 function createBikeLaneTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -182,32 +221,76 @@ function makeRampSurface(
   return geometry.toNonIndexed();
 }
 
-function makeRampSide(
-  z: number,
+function makeRampWall(
+  zCenter: number,
+  thickness: number,
   x0: number,
   x1: number,
   y0: number,
   y1: number,
-  height: number,
+  topY: number,
+  bottomOffset = 0.34,
+  tileSize = 4,
 ): THREE.BufferGeometry {
-  const positions = new Float32Array([
-    x0, y0, z,
-    x1, y1, z,
-    x0, y0 + height, z,
-    x1, y1 + height, z,
-  ]);
-  const uvs = new Float32Array([
-    x0 / 4, y0 / 4,
-    x1 / 4, y1 / 4,
-    x0 / 4, (y0 + height) / 4,
-    x1 / 4, (y1 + height) / 4,
-  ]);
+  const steps = 6;
+  const innerZ = zCenter - thickness * 0.5;
+  const outerZ = zCenter + thickness * 0.5;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const addVertex = (x: number, y: number, z: number): number => {
+    const index = positions.length / 3;
+    positions.push(x, y, z);
+    uvs.push(x / tileSize, y / tileSize);
+    return index;
+  };
+
+  const innerBottom: number[] = [];
+  const innerTop: number[] = [];
+  const outerBottom: number[] = [];
+  const outerTop: number[] = [];
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = x0 + (x1 - x0) * t;
+    const rampY = y0 + (y1 - y0) * t;
+    const bottom = rampY - bottomOffset;
+    innerBottom.push(addVertex(x, bottom, innerZ));
+    innerTop.push(addVertex(x, topY, innerZ));
+    outerBottom.push(addVertex(x, bottom, outerZ));
+    outerTop.push(addVertex(x, topY, outerZ));
+  }
+
+  const addQuad = (a: number, b: number, c: number, d: number): void => {
+    indices.push(a, b, c, b, d, c);
+  };
+
+  for (let i = 0; i < steps; i++) {
+    addQuad(innerBottom[i]!, innerTop[i]!, innerBottom[i + 1]!, innerTop[i + 1]!);
+    addQuad(outerBottom[i]!, outerBottom[i + 1]!, outerTop[i]!, outerTop[i + 1]!);
+    addQuad(innerTop[i]!, outerTop[i]!, innerTop[i + 1]!, outerTop[i + 1]!);
+  }
+
+  addQuad(
+    innerBottom[0]!,
+    outerBottom[0]!,
+    innerTop[0]!,
+    outerTop[0]!,
+  );
+  addQuad(
+    innerBottom[steps]!,
+    innerTop[steps]!,
+    outerBottom[steps]!,
+    outerTop[steps]!,
+  );
+
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geometry.setIndex([0, 2, 1, 1, 2, 3]);
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  return geometry.toNonIndexed();
+  return nonIndexed(geometry);
 }
 
 function makeSandStrip(
@@ -258,18 +341,18 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   cobble.side = THREE.DoubleSide;
   const sand = assets.loadPbrMaterial({
     folder: 'aerial_beach_03',
-    tintHex: '#f3e4ca',
-    roughness: 0.94,
+    tintHex: '#dcc6a6',
+    roughness: 0.96,
     metalness: 0,
     normalScale: 0.55,
   });
   const wetSand = assets.trackMaterial(
     new THREE.MeshStandardMaterial({
-      color: 0xbd9f7c,
-      roughness: 0.52,
-      metalness: 0.06,
+      color: 0x496b66,
+      roughness: 0.32,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.7,
+      opacity: 0.88,
       depthWrite: false,
     }),
   );
@@ -602,6 +685,23 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   const yellowGeometries: THREE.BufferGeometry[] = [];
   const whiteGeometries: THREE.BufferGeometry[] = [];
 
+  for (const rampZ of RAMP_ZS) {
+    for (const side of [-1, 1] as const) {
+      const edgeZ = rampZ + side * (RAMP_HALF_WIDTH - 0.3);
+      whiteGeometries.push(
+        makeRampSurface(
+          edgeZ - 0.065,
+          edgeZ + 0.065,
+          RAMP_START_X,
+          SEAWALL_X,
+          PARK_Y + 0.024,
+          BEACH_Y + 0.024,
+          4,
+        ),
+      );
+    }
+  }
+
   for (const [z0, z1] of PROMENADE_SEGMENTS) {
     const segments = Math.ceil((z1 - z0) / 4);
     for (const offset of [0.46, 2.72]) {
@@ -745,12 +845,87 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
     });
   }
 
+  const rampMetalGeometries: THREE.BufferGeometry[] = [];
   for (const rampZ of RAMP_ZS) {
+    const rampWidth = RAMP_HALF_WIDTH;
+    const wallTop = PARK_Y + 0.48;
+    const wallCap = wallTop + 0.12;
+
+    // Closed deck underside and solid side retaining walls.
+    concreteGeometries.push(
+      makeRampSurface(
+        rampZ - rampWidth,
+        rampZ + rampWidth,
+        RAMP_START_X,
+        SEAWALL_X,
+        PARK_Y - 0.34,
+        BEACH_Y - 0.34,
+        4,
+      ),
+    );
+    concreteGeometries.push(
+      makeBox(
+        RAMP_START_X - 0.12,
+        RAMP_START_X + 0.22,
+        PARK_Y,
+        PARK_Y + 0.014,
+        rampZ - rampWidth,
+        rampZ + rampWidth,
+        4,
+      ),
+    );
+    concreteGeometries.push(
+      makeBox(
+        RAMP_START_X - 0.16,
+        RAMP_START_X + 0.16,
+        PARK_Y - 0.38,
+        PARK_Y,
+        rampZ - rampWidth,
+        rampZ + rampWidth,
+        4,
+      ),
+    );
+
     for (const side of [-1, 1] as const) {
-      const edgeZ = rampZ + side * (RAMP_HALF_WIDTH + 0.18);
+      const edgeZ = rampZ + side * (rampWidth + 0.18);
       concreteGeometries.push(
-        makeRampSide(edgeZ, RAMP_START_X, SEAWALL_X, PARK_Y, BEACH_Y, 0.42),
+        makeRampWall(
+          edgeZ,
+          0.36,
+          RAMP_START_X - 0.1,
+          SEAWALL_X + 0.16,
+          PARK_Y,
+          BEACH_Y,
+          wallTop,
+          0.36,
+          4,
+        ),
       );
+      concreteGeometries.push(
+        makeBox(
+          RAMP_START_X - 0.2,
+          SEAWALL_X + 0.24,
+          wallTop,
+          wallCap,
+          edgeZ - 0.22,
+          edgeZ + 0.22,
+          4,
+        ),
+      );
+
+      // Metal handrail with posts.
+      for (const postX of [60.35, 63.0, 65.65, 68.3, 70.95, 71.9]) {
+        rampMetalGeometries.push(
+          makeBox(postX - 0.05, postX + 0.05, wallCap, wallCap + 1.02, edgeZ - 0.05, edgeZ + 0.05, 4),
+        );
+      }
+      rampMetalGeometries.push(
+        makeBox(RAMP_START_X - 0.1, SEAWALL_X + 0.16, wallCap + 0.9, wallCap + 0.98, edgeZ - 0.04, edgeZ + 0.04, 4),
+      );
+      rampMetalGeometries.push(
+        makeBox(RAMP_START_X - 0.1, SEAWALL_X + 0.16, wallCap + 0.44, wallCap + 0.5, edgeZ - 0.035, edgeZ + 0.035, 4),
+      );
+
       boxes.push({
         minX: RAMP_START_X - 0.2,
         maxX: SEAWALL_X + 0.2,
@@ -760,12 +935,28 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
       solids.push({
         minX: RAMP_START_X - 0.2,
         maxX: SEAWALL_X + 0.2,
-        minY: BEACH_Y - 0.2,
-        maxY: PARK_Y + 0.5,
+        minY: BEACH_Y - 0.4,
+        maxY: PARK_Y + 1.75,
         minZ: edgeZ - 0.24,
         maxZ: edgeZ + 0.24,
       });
     }
+  }
+  if (rampMetalGeometries.length > 0) {
+    const rampMetal = new THREE.Mesh(
+      mergeAll(rampMetalGeometries),
+      assets.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0x3f4c58,
+          roughness: 0.36,
+          metalness: 0.78,
+        }),
+      ),
+    );
+    rampMetal.castShadow = true;
+    rampMetal.receiveShadow = true;
+    rampMetal.name = 'RampRailings';
+    group.add(rampMetal);
   }
 
   // Park perimeter and world edge walls.
@@ -820,6 +1011,46 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   wetMesh.receiveShadow = true;
   wetMesh.name = 'WetShoreline';
   group.add(wetMesh);
+
+  const foamMaterial = assets.trackMaterial(
+    new THREE.MeshBasicMaterial({
+      map: createFoamTexture(),
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    }),
+  );
+  const foamGeometry = makeRibbon(212, -212, 150, (z) => {
+    const left = 147.1 + Math.sin(z * 0.045) * 1.1 + Math.sin(z * 0.13 + 1.2) * 0.35;
+    return { left, right: left + 4.4, y: -1.36 };
+  }, 8);
+  const foamMesh = new THREE.Mesh(foamGeometry, foamMaterial);
+  foamMesh.name = 'ShorelineFoam';
+  foamMesh.renderOrder = 4;
+  group.add(foamMesh);
+
+  const rampApronGeometries: THREE.BufferGeometry[] = [];
+  for (const rampZ of RAMP_ZS) {
+    rampApronGeometries.push(
+      makeQuad(
+        SEAWALL_X - 0.2,
+        SEAWALL_X + 2.5,
+        BEACH_Y + 0.008,
+        rampZ - RAMP_HALF_WIDTH - 0.15,
+        rampZ + RAMP_HALF_WIDTH + 0.15,
+        4,
+      ),
+    );
+  }
+  const rampApronMesh = new THREE.Mesh(mergeAll(rampApronGeometries), wetSand);
+  rampApronMesh.receiveShadow = true;
+  rampApronMesh.name = 'RampWetSandTransition';
+  group.add(rampApronMesh);
 
   return { group, boxes, solids };
 }

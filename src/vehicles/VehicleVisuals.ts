@@ -673,8 +673,8 @@ export class VehicleVisuals {
     const context = canvas.getContext('2d');
     if (context) {
       const gradient = context.createRadialGradient(64, 64, 8, 64, 64, 62);
-      gradient.addColorStop(0, 'rgba(4, 7, 11, 0.7)');
-      gradient.addColorStop(0.58, 'rgba(4, 7, 11, 0.32)');
+      gradient.addColorStop(0, 'rgba(4, 7, 11, 0.82)');
+      gradient.addColorStop(0.58, 'rgba(4, 7, 11, 0.42)');
       gradient.addColorStop(1, 'rgba(4, 7, 11, 0)');
       context.fillStyle = gradient;
       context.fillRect(0, 0, 128, 128);
@@ -684,17 +684,17 @@ export class VehicleVisuals {
     const material = assets.trackMaterial(
       new THREE.MeshBasicMaterial({
         map: texture,
-        color: 0x0a0d12,
+        color: 0x080b10,
         transparent: true,
         depthWrite: false,
         toneMapped: false,
         polygonOffset: true,
-        polygonOffsetFactor: -5,
+        polygonOffsetFactor: -6,
       }),
     );
     const geometry = new THREE.PlaneGeometry(
-      this.definition.entry.bounds.width * 1.1,
-      this.definition.entry.bounds.length * 1.06,
+      this.definition.entry.bounds.width * 1.2,
+      this.definition.entry.bounds.length * 1.12,
     );
     geometry.rotateX(-Math.PI / 2);
     const mesh = new THREE.Mesh(geometry, material);

@@ -230,6 +230,25 @@ export class SkidAndSmoke {
     }
   }
 
+  public emitWaterBurst(x: number, y: number, z: number): void {
+    for (let i = 0; i < 20; i++) {
+      const angle = (i / 20) * Math.PI * 2 + Math.random() * 0.3;
+      const spread = 0.8 + Math.random() * 2.2;
+      this.spawn({
+        x: x + (Math.random() - 0.5) * 0.2,
+        y: y + 0.45,
+        z: z + (Math.random() - 0.5) * 0.2,
+        vx: Math.cos(angle) * spread,
+        vy: 5.2 + Math.random() * 4.2,
+        vz: Math.sin(angle) * spread,
+        lifetime: 0.7 + Math.random() * 0.35,
+        startScale: 0.32,
+        endScale: 1.35,
+        color: i % 2 === 0 ? 0xd9f6ff : 0xffffff,
+      });
+    }
+  }
+
   public emitImpactDust(x: number, y: number, z: number, intensity = 1): void {
     const count = Math.min(10, Math.max(4, Math.round(intensity * 6)));
     for (let i = 0; i < count; i++) {

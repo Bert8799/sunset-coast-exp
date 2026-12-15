@@ -1,5 +1,7 @@
 import { type VehicleHudSnapshot } from '../vehicles/InteractionController';
 import { type SurfaceType } from '../vehicles/VehiclePhysics';
+import { type WantedSnapshot } from '../gameplay/WantedSystem';
+import { type DeliveryHudSnapshot } from '../gameplay/DeliveryMission';
 import {
   CITY_BLOCKS,
   OCEAN_DRIVE_HALF_WIDTH,
@@ -18,6 +20,8 @@ export interface S1HudState {
   pointerLocked: boolean;
   driving: VehicleHudSnapshot;
   nearestInteractable: { label: string; prompt: string } | null;
+  wanted: WantedSnapshot;
+  mission: DeliveryHudSnapshot;
 }
 
 const SURFACE_LABELS: Record<SurfaceType, string> = {
@@ -27,7 +31,7 @@ const SURFACE_LABELS: Record<SurfaceType, string> = {
   sand: '白沙海滩',
 };
 
-const MINIMAP_SPAN = 210;
+const MINIMAP_SPAN = 320;
 
 const MINIMAP_LANDMARKS = [
   { x: 19, z: 60, color: '#f4c96b' },
@@ -38,8 +42,17 @@ const MINIMAP_LANDMARKS = [
 export class S1Hud {
   private readonly root: HTMLElement;
   private readonly starsEl: HTMLElement;
+  private readonly cashEl: HTMLElement;
+  private readonly wantedStatusEl: HTMLElement;
+  private readonly bannerEl: HTMLElement;
+  private readonly bustedWrapEl: HTMLElement;
+  private readonly bustedTextEl: HTMLElement;
+  private readonly bustedFillEl: HTMLElement;
   private readonly zoneEl: HTMLElement;
   private readonly modeEl: HTMLElement;
+  private readonly missionEl: HTMLElement;
+  private readonly missionTitleEl: HTMLElement;
+  private readonly missionMetaEl: HTMLElement;
   private readonly promptEl: HTMLElement;
   private readonly lockHintEl: HTMLElement;
   private readonly controlHintEl: HTMLElement;
@@ -53,6 +66,9 @@ export class S1Hud {
   private readonly minimapCtx: CanvasRenderingContext2D | null;
   private toastTimer = 0;
   private controlHintTimer = 8.0;
+  private bannerTimer = 0;
+  private bannerText: string | null = null;
+  private bannerTone: 'wanted' | 'busted' | 'escaped' | null = null;
 
   constructor(container: HTMLElement) {
     this.root = document.createElement('div');
@@ -61,13 +77,20 @@ export class S1Hud {
       <div class="hud-top-right">
         <div class="hud-stats-row">
           <span class="hud-stars" id="hud-stars" aria-label="通缉等级 0">☆☆☆</span>
-          <span class="hud-cash">$ 0</span>
+          <span class="hud-cash" id="hud-cash">$ 0</span>
         </div>
         <div class="hud-zone-row">
           <span class="hud-zone" id="hud-zone">海洋大道 · 南滩</span>
           <span class="hud-mode" id="hud-mode">☀ 黄金落日</span>
         </div>
+        <div class="hud-wanted-status hidden" id="hud-wanted-status"></div>
+        <div class="hud-mission hidden" id="hud-mission">
+          <span class="hud-mission-title" id="hud-mission-title">送达任务</span>
+          <span class="hud-mission-meta" id="hud-mission-meta"></span>
+        </div>
       </div>
+
+      <div class="hud-banner hidden" id="hud-banner"></div>
 
       <div class="hud-minimap-wrap">
         <canvas id="hud-minimap" width="152" height="152"></canvas>
@@ -75,6 +98,10 @@ export class S1Hud {
       </div>
 
       <div class="hud-bottom-center">
+        <div class="hud-busted-bar-wrap hidden" id="hud-busted-wrap">
+          <div id="hud-busted-text">已被警方合围逼停！加速突围</div>
+          <div class="hud-busted-track"><div class="hud-busted-fill" id="hud-busted-fill"></div></div>
+        </div>
         <div class="hud-toast hidden" id="hud-toast"></div>
         <div class="hud-prompt hidden" id="hud-prompt"></div>
         <div class="hud-control-hint" id="hud-control-hint">[WASD] 移动 · [Shift] 奔跑 · [鼠标] 视角 · [F] 互动 · [T] 氛围切换 · [Esc] 释放鼠标</div>
@@ -96,8 +123,17 @@ export class S1Hud {
     container.appendChild(this.root);
 
     this.starsEl = this.root.querySelector('#hud-stars') as HTMLElement;
+    this.cashEl = this.root.querySelector('#hud-cash') as HTMLElement;
+    this.wantedStatusEl = this.root.querySelector('#hud-wanted-status') as HTMLElement;
+    this.bannerEl = this.root.querySelector('#hud-banner') as HTMLElement;
+    this.bustedWrapEl = this.root.querySelector('#hud-busted-wrap') as HTMLElement;
+    this.bustedTextEl = this.root.querySelector('#hud-busted-text') as HTMLElement;
+    this.bustedFillEl = this.root.querySelector('#hud-busted-fill') as HTMLElement;
     this.zoneEl = this.root.querySelector('#hud-zone') as HTMLElement;
     this.modeEl = this.root.querySelector('#hud-mode') as HTMLElement;
+    this.missionEl = this.root.querySelector('#hud-mission') as HTMLElement;
+    this.missionTitleEl = this.root.querySelector('#hud-mission-title') as HTMLElement;
+    this.missionMetaEl = this.root.querySelector('#hud-mission-meta') as HTMLElement;
     this.promptEl = this.root.querySelector('#hud-prompt') as HTMLElement;
     this.lockHintEl = this.root.querySelector('#hud-lock-hint') as HTMLElement;
     this.controlHintEl = this.root.querySelector('#hud-control-hint') as HTMLElement;
@@ -117,11 +153,28 @@ export class S1Hud {
     this.toastTimer = duration;
   }
 
+  public showBanner(
+    text: string,
+    duration = 2.6,
+    tone: 'wanted' | 'busted' | 'escaped' | null = null,
+  ): void {
+    this.bannerText = text;
+    this.bannerTimer = duration;
+    this.bannerTone = tone;
+  }
+
   public update(dt: number, state: S1HudState): void {
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) {
         this.toastEl.classList.add('hidden');
+      }
+    }
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= dt;
+      if (this.bannerTimer <= 0) {
+        this.bannerText = null;
+        this.bannerTone = null;
       }
     }
 
@@ -130,10 +183,62 @@ export class S1Hud {
     this.modeEl.classList.toggle('twilight', state.twilightMode);
 
     const d = state.driving;
-    const wantedLevel = Math.max(0, Math.min(3, d.wantedLevel));
+    const wantedLevel = Math.max(0, Math.min(3, state.wanted.stars));
     this.starsEl.textContent = '★'.repeat(wantedLevel) + '☆'.repeat(3 - wantedLevel);
     this.starsEl.classList.toggle('wanted', wantedLevel > 0);
+    this.starsEl.classList.toggle(
+      'chased',
+      wantedLevel > 0 && state.wanted.state === 'chased',
+    );
+    this.starsEl.classList.toggle(
+      'evading',
+      wantedLevel > 0 && state.wanted.state === 'evading',
+    );
     this.starsEl.setAttribute('aria-label', `通缉等级 ${wantedLevel}`);
+    this.cashEl.textContent = `$ ${state.wanted.cash}`;
+
+    if (wantedLevel > 0) {
+      const evading = state.wanted.state === 'evading';
+      this.wantedStatusEl.classList.remove('hidden');
+      this.wantedStatusEl.classList.toggle('evading', evading);
+      this.wantedStatusEl.textContent = evading
+        ? `已脱离视线 · 摆脱倒计时 ${state.wanted.cooldownRemaining.toFixed(1)}s`
+        : '警方追捕中 · 甩开并脱离视线即可逃脱';
+    } else {
+      this.wantedStatusEl.classList.add('hidden');
+    }
+
+    const bustedActive = wantedLevel > 0 && state.wanted.bustedProgress > 0.02;
+    this.bustedWrapEl.classList.toggle('hidden', !bustedActive);
+    if (bustedActive) {
+      this.bustedTextEl.textContent = `已被警方合围逼停！加速突围 (${state.wanted.bustedSecondsLeft.toFixed(1)}s)`;
+      this.bustedFillEl.style.width = `${Math.round(state.wanted.bustedProgress * 100)}%`;
+    }
+
+    const forcedBanner = this.bannerTimer > 0 ? this.bannerText : null;
+    const banner = state.wanted.bannerText ?? forcedBanner ?? state.mission.bannerText;
+    if (banner) {
+      this.bannerEl.textContent = banner;
+      this.bannerEl.classList.remove('hidden');
+      const busted = state.wanted.state === 'busted';
+      const escaped =
+        state.wanted.state === 'escaped' ||
+        (!state.wanted.bannerText && this.bannerTone === 'escaped');
+      const wanted = !busted && !escaped && this.bannerTone === 'wanted';
+      this.bannerEl.classList.toggle('busted', busted);
+      this.bannerEl.classList.toggle('escaped', escaped);
+      this.bannerEl.classList.toggle('wanted', wanted);
+    } else {
+      this.bannerEl.classList.add('hidden');
+    }
+
+    if (state.mission.active) {
+      this.missionEl.classList.remove('hidden');
+      this.missionTitleEl.textContent = `送达 · ${state.mission.targetLabel ?? ''}`;
+      this.missionMetaEl.textContent = `${Math.ceil(state.mission.timeRemaining)}s · $${state.mission.reward}`;
+    } else {
+      this.missionEl.classList.add('hidden');
+    }
 
     if (this.controlHintTimer > 0) {
       this.controlHintTimer = Math.max(0, this.controlHintTimer - dt);
@@ -156,8 +261,17 @@ export class S1Hud {
       this.promptEl.classList.remove('highlight');
     } else {
       this.speedoEl.classList.add('hidden');
+      const missionHint = state.mission.nearbyPickup
+        ? `[E] 接取送达任务 · ${state.mission.nearbyPickup.label}`
+        : null;
       if (d.nearestVehicle) {
-        this.promptEl.textContent = `[F] 上车 · ${d.nearestVehicle.label}`;
+        const action = d.nearestVehicle.isCarjack ? '抢车' : '上车';
+        this.promptEl.textContent = missionHint
+          ? `[F] ${action} · ${d.nearestVehicle.label} · ${missionHint}`
+          : `[F] ${action} · ${d.nearestVehicle.label}`;
+        this.promptEl.classList.add('highlight');
+      } else if (missionHint) {
+        this.promptEl.textContent = missionHint;
         this.promptEl.classList.add('highlight');
       } else if (state.nearestInteractable) {
         this.promptEl.textContent = `[F] ${state.nearestInteractable.prompt}`;
@@ -204,7 +318,7 @@ export class S1Hud {
     ctx.arc(half, half, half - 2, 0, Math.PI * 2);
     ctx.clip();
 
-    ctx.fillStyle = '#0c1422';
+    ctx.fillStyle = '#070e19';
     ctx.fillRect(0, 0, size, size);
 
     const toX = (x: number): number => half + (x - state.playerX) * scale;
@@ -216,23 +330,34 @@ export class S1Hud {
       ctx.fillRect(left, 0, Math.max(1, right - left), size);
     };
 
-    // City blocks and coastal bands.
-    band(-220, 18, '#111927');
+    // City land, coastal park, white sand and ocean.
+    band(-220, 18, '#121e31');
     for (const block of CITY_BLOCKS) {
-      ctx.fillStyle = '#1b2434';
+      ctx.fillStyle = '#2b4164';
       ctx.fillRect(
         toX(block.minX),
         toY(block.minZ),
         (block.maxX - block.minX) * scale,
         (block.maxZ - block.minZ) * scale,
       );
+      ctx.strokeStyle = '#6c83a8';
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(
+        toX(block.minX),
+        toY(block.minZ),
+        (block.maxX - block.minX) * scale,
+        (block.maxZ - block.minZ) * scale,
+      );
     }
-    band(48, SEAWALL_X, '#2e5c43');
-    band(SEAWALL_X, 148, '#cdb58f');
-    band(148, 174, '#1c6a73');
+    band(18, 48, '#16253b');
+    band(48, SEAWALL_X, '#2f6d4b');
+    band(SEAWALL_X, 148, '#d8c39b');
+    band(148, 188, '#0e5c6d');
+    band(188, 240, '#0a4656');
 
-    ctx.strokeStyle = 'rgba(255, 244, 224, 0.5)';
-    ctx.lineWidth = 1;
+    // Foam/coast edge.
+    ctx.strokeStyle = 'rgba(248, 240, 220, 0.9)';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(toX(148), 0);
     ctx.lineTo(toX(148), size);
@@ -242,39 +367,53 @@ export class S1Hud {
       ctx.strokeStyle = color;
       ctx.lineWidth = lineWidthWorld * scale;
       ctx.beginPath();
-      for (let z = state.playerZ - 120; z <= state.playerZ + 120; z += 5) {
+      for (let z = state.playerZ - 130; z <= state.playerZ + 130; z += 5) {
         const x = getOceanDriveCenterX(z) + offset;
-        if (z === state.playerZ - 120) ctx.moveTo(toX(x), toY(z));
+        if (z === state.playerZ - 130) ctx.moveTo(toX(x), toY(z));
         else ctx.lineTo(toX(x), toY(z));
       }
       ctx.stroke();
     };
 
-    traceCoast(0, OCEAN_DRIVE_HALF_WIDTH * 2, '#3b4252');
-    traceCoast(10.5, 4.0, '#4d5363');
-    traceCoast(9.6, 2.5, '#4d8f62');
+    traceCoast(0, OCEAN_DRIVE_HALF_WIDTH * 2, '#7d8ca8');
+    traceCoast(10.5, 4.0, '#9aa7bd');
+    traceCoast(9.6, 2.5, '#49b077');
 
-    // West avenues.
-    ctx.strokeStyle = '#343b4b';
+    // West avenue grid.
+    ctx.strokeStyle = '#7d8ca8';
     for (const avenueX of [-150, -90]) {
-      ctx.lineWidth = 12 * scale;
+      ctx.lineWidth = 8 * scale;
       ctx.beginPath();
-      ctx.moveTo(toX(avenueX), toY(state.playerZ - 118));
-      ctx.lineTo(toX(avenueX), toY(state.playerZ + 118));
+      ctx.moveTo(toX(avenueX), toY(state.playerZ - 140));
+      ctx.lineTo(toX(avenueX), toY(state.playerZ + 140));
       ctx.stroke();
+      ctx.strokeStyle = 'rgba(247, 241, 228, 0.42)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(toX(avenueX), toY(state.playerZ - 140));
+      ctx.lineTo(toX(avenueX), toY(state.playerZ + 140));
+      ctx.stroke();
+      ctx.strokeStyle = '#7d8ca8';
     }
-    for (const avenueZ of [0, 130]) {
-      ctx.lineWidth = 14 * scale;
+    for (const avenueZ of [-130, 0, 130]) {
+      ctx.lineWidth = (avenueZ === 0 ? 9 : 7) * scale;
       ctx.beginPath();
       ctx.moveTo(toX(-220), toY(avenueZ));
       ctx.lineTo(toX(getOceanDriveCenterX(avenueZ) - 8), toY(avenueZ));
       ctx.stroke();
+      ctx.strokeStyle = 'rgba(247, 241, 228, 0.38)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(toX(-220), toY(avenueZ));
+      ctx.lineTo(toX(getOceanDriveCenterX(avenueZ) - 8), toY(avenueZ));
+      ctx.stroke();
+      ctx.strokeStyle = '#7d8ca8';
     }
 
     // Roundabout ring.
     const roundaboutX = toX(0);
     const roundaboutY = toY(0);
-    ctx.strokeStyle = '#3b4252';
+    ctx.strokeStyle = '#7d8ca8';
     ctx.lineWidth = (ROUNDABOUT_OUTER_R - ROUNDABOUT_INNER_R) * scale;
     ctx.beginPath();
     ctx.arc(
@@ -284,6 +423,11 @@ export class S1Hud {
       0,
       Math.PI * 2,
     );
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(244, 201, 107, 0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(roundaboutX, roundaboutY, ROUNDABOUT_INNER_R * scale, 0, Math.PI * 2);
     ctx.stroke();
 
     for (const blip of MINIMAP_LANDMARKS) {
@@ -300,17 +444,48 @@ export class S1Hud {
     }
 
     for (const vehicle of state.driving.vehicleBlips) {
-      if (vehicle.isCurrent) continue;
+      if (vehicle.isCurrent || vehicle.driverMode === 'pool') continue;
       const vx = toX(vehicle.x);
       const vy = toY(vehicle.z);
       if (Math.hypot(vx - half, vy - half) > half - 5) continue;
-      ctx.fillStyle = vehicle.typeId === 'car_police' ? '#4da9ff' : '#f4c96b';
+      ctx.fillStyle =
+        vehicle.driverMode === 'police'
+          ? '#4da9ff'
+          : vehicle.driverMode === 'traffic'
+            ? '#ff8f70'
+            : '#f4c96b';
       ctx.strokeStyle = '#0b111d';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.arc(vx, vy, 2.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+    }
+
+    for (const pickup of state.mission.pickupBlips) {
+      const px = toX(pickup.x);
+      const py = toY(pickup.z);
+      if (Math.hypot(px - half, py - half) > half - 5) continue;
+      ctx.fillStyle = '#ffd166';
+      ctx.strokeStyle = '#0b111d';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (state.mission.active && state.mission.targetX !== null && state.mission.targetZ !== null) {
+      const dx = toX(state.mission.targetX);
+      const dy = toY(state.mission.targetZ);
+      if (Math.hypot(dx - half, dy - half) <= half - 5) {
+        ctx.fillStyle = '#35e6d0';
+        ctx.strokeStyle = '#0b111d';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(dx, dy, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
 
     ctx.restore();

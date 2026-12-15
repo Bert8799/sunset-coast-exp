@@ -34,6 +34,7 @@ export interface OrientedBoxCollider {
   yaw: number;
   minY: number;
   maxY: number;
+  ownerId?: string;
 }
 
 export interface CollisionInput {
@@ -71,7 +72,12 @@ export class CollisionWorld {
     return getGroundHeight(x, z);
   }
 
-  public resolveHorizontalCircle(x: number, z: number, radius: number): ResolvedPosition {
+  public resolveHorizontalCircle(
+    x: number,
+    z: number,
+    radius: number,
+    ignoreOwnerId?: string,
+  ): ResolvedPosition {
     let resolvedX = x;
     let resolvedZ = z;
     let collided = false;
@@ -123,6 +129,7 @@ export class CollisionWorld {
 
       for (const orientedSet of [this.orientedBoxes, this.dynamicOrientedBoxes]) {
         for (const box of orientedSet) {
+          if (ignoreOwnerId && box.ownerId === ignoreOwnerId) continue;
           const dx = resolvedX - box.x;
           const dz = resolvedZ - box.z;
           const cos = Math.cos(box.yaw);
@@ -176,6 +183,7 @@ export class CollisionWorld {
     origin: THREE.Vector3,
     direction: THREE.Vector3,
     maxDistance: number,
+    ignoreOwnerId?: string,
   ): number | null {
     const dirX = direction.x;
     const dirY = direction.y;
@@ -190,6 +198,7 @@ export class CollisionWorld {
 
     for (const orientedSet of [this.orientedBoxes, this.dynamicOrientedBoxes]) {
       for (const box of orientedSet) {
+        if (ignoreOwnerId && box.ownerId === ignoreOwnerId) continue;
         const hit = this.rayOrientedBox(origin, dirX, dirY, dirZ, box, maxDistance);
         if (hit === null) continue;
         if (nearest === null || hit < nearest) nearest = hit;

@@ -13,6 +13,7 @@ export interface World {
   collision: CollisionWorld;
   interactables: Interactable[];
   ocean: OceanSystem;
+  beachDressing: BeachDressing;
   update: (elapsed: number, cameraPosition: THREE.Vector3, fogColor: THREE.Color) => void;
   setTwilightFactor: (factor: number) => void;
   setSunDirection: (direction: THREE.Vector3) => void;
@@ -73,6 +74,7 @@ export async function buildWorld(engine: Engine): Promise<World> {
     collision,
     interactables: landmarks.interactables,
     ocean,
+    beachDressing,
     update,
     setTwilightFactor,
     setSunDirection,

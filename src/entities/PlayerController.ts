@@ -28,9 +28,9 @@ function createContactShadow(assets: AssetLoader): THREE.Mesh {
   const context = canvas.getContext('2d');
   if (context) {
     const gradient = context.createRadialGradient(128, 128, 8, 128, 128, 126);
-    gradient.addColorStop(0, 'rgba(8, 11, 16, 0.62)');
-    gradient.addColorStop(0.3, 'rgba(8, 11, 16, 0.4)');
-    gradient.addColorStop(0.62, 'rgba(8, 11, 16, 0.15)');
+    gradient.addColorStop(0, 'rgba(8, 11, 16, 0.78)');
+    gradient.addColorStop(0.34, 'rgba(8, 11, 16, 0.52)');
+    gradient.addColorStop(0.7, 'rgba(8, 11, 16, 0.2)');
     gradient.addColorStop(1, 'rgba(8, 11, 16, 0)');
     context.fillStyle = gradient;
     context.fillRect(0, 0, 256, 256);
@@ -41,9 +41,9 @@ function createContactShadow(assets: AssetLoader): THREE.Mesh {
   const material = assets.trackMaterial(
     new THREE.MeshBasicMaterial({
       map: texture,
-      color: 0x0b0f16,
+      color: 0x080b10,
       transparent: true,
-      opacity: 1,
+      opacity: 0.95,
       depthWrite: false,
       toneMapped: false,
       polygonOffset: true,
@@ -51,7 +51,7 @@ function createContactShadow(assets: AssetLoader): THREE.Mesh {
       polygonOffsetUnits: -8,
     }),
   );
-  const geometry = new THREE.PlaneGeometry(1.3, 1.65);
+  const geometry = new THREE.PlaneGeometry(1.7, 2.1);
   geometry.rotateX(-Math.PI / 2);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'PlayerContactShadow';
