@@ -1,3 +1,5 @@
+import { SERVICES } from '../gameplay/Services';
+import type { Combat } from '../gameplay/Combat';
 import { type VehicleHudSnapshot } from '../vehicles/InteractionController';
 import { type SurfaceType } from '../vehicles/VehiclePhysics';
 import { type WantedSnapshot } from '../gameplay/WantedSystem';
@@ -18,6 +20,9 @@ import {
 } from '../world/WorldLayout';
 
 export interface S1HudState {
+  serviceHint: string | null;
+  officers: readonly { x: number; z: number }[];
+  bundles: readonly { x: number; z: number }[];
   playerX: number;
   playerZ: number;
   playerYaw: number;
@@ -84,14 +89,40 @@ export class S1Hud {
   private minimapRotating = false;
   private elapsed = 0;
 
+  private combatKey = '';
+
+  updateCombat(combat: Combat, foot: boolean, locked: boolean) {
+    const points = Math.ceil(combat.health.points);
+    const key = [points, combat.equipment, foot, locked].join();
+    if (key === this.combatKey) return;
+    this.combatKey = key;
+    this.root.querySelector<HTMLElement>('#aim')!.hidden = !foot || !locked;
+    this.root.querySelector<HTMLMeterElement>('#health')!.value = points;
+    this.root.querySelector('#points')!.textContent = String(points);
+    const index = ['rifle','pistol','fists'].indexOf(combat.equipment);
+    this.root.querySelectorAll<SVGPathElement>('#equipment path').forEach((path,i) => {
+      path.style.display = foot && i === index ? '' : 'none';
+    });
+  }
+
   constructor(container: HTMLElement) {
     this.root = document.createElement('div');
     this.root.id = 'sunset-hud';
     this.root.innerHTML = `
+      <div id="aim" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:5px;height:5px;background:white;border:1px solid #172437;border-radius:50%;box-shadow:0 0 0 5px #14253444"></div>
       <div class="hud-top-right">
         <div class="hud-stats-row">
           <span class="hud-stars" id="hud-stars" aria-label="通缉等级 0">☆☆☆</span>
           <span class="hud-cash" id="hud-cash">$ 0</span>
+        </div>
+        <div class="hud-stats-row" style="gap:9px;color:#fff1ca">
+          <svg id="equipment" width="46" height="24" viewBox="0 0 46 24" fill="currentColor">
+            <path d="M1 6H32L45 10L32 12H26L29 20H23L20 12H14L11 20H6L9 11L1 14Z"/>
+            <path d="M10 3H35L38 7L34 10H22L18 22H10L14 10H10Z"/>
+            <path d="M14 5Q16 1 19 5Q22 0 25 4Q29 1 30 6Q35 4 34 10L31 17V22H17L11 13Q10 8 15 11Z"/>
+          </svg>
+          <span>生命</span><meter id="health" min="0" max="100" low="30" high="60" optimum="100" value="100"></meter>
+          <span id="points">100</span>
         </div>
         <div class="hud-zone-row">
           <span class="hud-zone" id="hud-zone">海洋大道 · 南滩</span>
@@ -127,7 +158,7 @@ export class S1Hud {
         </div>
         <div class="hud-toast hidden" id="hud-toast"></div>
         <div class="hud-prompt hidden" id="hud-prompt"></div>
-        <div class="hud-control-hint" id="hud-control-hint">[WASD] 移动 · [Shift] 奔跑 · [F] 互动 · [H] 喇叭 · [T] 氛围 · [N] 雷达 · [M] 音效 · [P] 摄影 · [Esc] 释放鼠标</div>
+        <div class="hud-control-hint" id="hud-control-hint">[WASD] 移动 · [Shift] 奔跑 · [空格] 跳跃 · [1/2/3] 切换装备 · [左键] 攻击 · [F] 互动 · [H] 喇叭 · [T] 氛围 · [N] 雷达 · [M] 音效 · [P] 摄影 · [Esc] 释放鼠标</div>
         <div class="hud-lock-hint hidden" id="hud-lock-hint">点击画面锁定视角</div>
       </div>
 
@@ -137,6 +168,7 @@ export class S1Hud {
           <span class="hud-speed-unit">km/h</span>
           <span class="hud-speed-gear" id="hud-speed-gear">N</span>
         </div>
+        <div style="color:#ffedca;font-size:14px">车辆耐久 <meter id="car-life" min="0" max="100" low="30" high="60" optimum="100"></meter> <span id="car-percent"></span></div>
         <div class="hud-speedo-meta">
           <span class="hud-drift-badge hidden" id="hud-drift-badge">DRIFT 漂移</span>
           <span class="hud-surface-tag" id="hud-surface-tag">柏油路面</span>
@@ -336,24 +368,27 @@ export class S1Hud {
     const showControls = this.controlHintTimer > 0 && !d.isDriving;
     this.controlHintEl.classList.toggle('hidden', !showControls);
 
+    const missionHint = state.mission.nearbyPickup && !state.mission.active
+      ? `[E] 接取送达任务 · ${state.mission.nearbyPickup.label}`
+      : state.serviceHint;
     let showPrompt = true;
     this.promptEl.classList.remove('hidden');
 
     if (d.isDriving) {
       this.speedoEl.classList.remove('hidden');
+      this.root.querySelector<HTMLMeterElement>('#car-life')!.value = d.durability;
+      this.root.querySelector('#car-percent')!.textContent = d.durability + '%';
       this.speedNumEl.textContent = String(d.speedKmh);
       this.gearEl.textContent = d.gear;
       this.surfaceEl.textContent = d.surface ? SURFACE_LABELS[d.surface] : '';
       this.driftEl.classList.toggle('hidden', !d.isDrifting);
 
       const lightHint = d.lightsOn ? '关灯' : '开灯';
-      this.promptEl.textContent = `[F] 下车 · [Space] 漂移 · [L] ${lightHint} · [T] 氛围 · [M] ${state.audio.muted ? '开音' : '静音'} · [N] 雷达`;
-      this.promptEl.classList.remove('highlight');
+      this.promptEl.textContent = missionHint ? `[F] 下车 · ${missionHint}` : `[F] 下车 · [Space] 漂移 · [L] ${lightHint} · [T] 氛围 · [M] ${state.audio.muted ? '开音' : '静音'} · [N] 雷达`;
+      this.promptEl.classList.toggle('highlight', !!missionHint);
     } else {
       this.speedoEl.classList.add('hidden');
-      const missionHint = state.mission.nearbyPickup
-        ? `[E] 接取送达任务 · ${state.mission.nearbyPickup.label}`
-        : null;
+
       if (d.nearestVehicle) {
         const action = d.nearestVehicle.isCarjack ? '抢车' : '上车';
         this.promptEl.textContent = missionHint
@@ -594,6 +629,56 @@ export class S1Hud {
       ctx.arc(vx, vy, radius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+    }
+
+    for (const site of SERVICES) {
+      const dx = toX(site.x) - half;
+      const dy = toY(site.z) - half;
+      const k = Math.min(1, (half - 10) / Math.hypot(dx, dy));
+      ctx.save();
+      ctx.translate(half + dx * k, half + dy * k);
+      ctx.fillStyle = '#132037';
+      ctx.strokeStyle = site.color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = site.color;
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(site.kind === 'cafe' ? '咖' : '修', 0, 0);
+      ctx.restore();
+    }
+
+    for (const officer of state.officers) {
+      const x = toX(officer.x);
+      const y = toY(officer.z);
+      if (Math.hypot(x - half, y - half) > half - 6) continue;
+      ctx.fillStyle = state.wanted.stars ? '#ff5066' : '#499cff';
+      ctx.strokeStyle = '#fff4c6';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x - 4, y - 4);
+      ctx.lineTo(x + 4, y - 4);
+      ctx.lineTo(x + 3, y + 2);
+      ctx.lineTo(x, y + 5);
+      ctx.lineTo(x - 3, y + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    for (const bundle of state.bundles) {
+      const x = toX(bundle.x);
+      const y = toY(bundle.z);
+      if (Math.hypot(x - half, y - half) > half - 6) continue;
+      ctx.fillStyle = '#68ffc0';
+      ctx.strokeStyle = '#083329';
+      ctx.fillRect(x - 5, y - 3, 10, 6);
+      ctx.strokeRect(x - 5, y - 3, 10, 6);
+      ctx.fillStyle = '#083329';
+      ctx.fillRect(x - 1, y - 2, 2, 4);
     }
 
     for (const pickup of state.mission.pickupBlips) {

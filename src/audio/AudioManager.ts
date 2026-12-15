@@ -424,10 +424,10 @@ export class AudioManager {
     };
   }
 
-  public playCrash(impactSpeed: number): void {
+  public playCrash(impactSpeed: number, explosion = false): void {
     if (!this.ctx || !this.masterGain || !this.isContextRunning() || this.muted) return;
     const now = this.ctx.currentTime;
-    if (now - this.lastCrashTime < 0.12) return;
+    if (!explosion && now - this.lastCrashTime < 0.12) return;
     this.lastCrashTime = now;
 
     const norm = THREE.MathUtils.clamp((impactSpeed - 2.8) / 16, 0.12, 1.0);

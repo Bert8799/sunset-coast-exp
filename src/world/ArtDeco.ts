@@ -1,3 +1,4 @@
+import { SERVICES } from '../gameplay/Services';
 import * as THREE from 'three';
 import { type AssetLoader } from '../core/AssetLoader';
 import { type BoxCollider, type SolidCollider } from './CollisionWorld';
@@ -151,6 +152,12 @@ function createStorefrontTexture(): THREE.CanvasTexture {
       glow.addColorStop(1, 'rgba(255, 150, 70, 0)');
       context.fillStyle = glow;
       context.fillRect(x - 58, 12, 116, 132);
+      context.fillStyle = '#382129';
+      context.fillRect(x - 1, 0, 2, 61);
+      context.fillStyle = '#fff2af';
+      context.beginPath();
+      context.arc(x, 70, 10, 0, Math.PI * 2);
+      context.fill();
     }
 
     context.fillStyle = '#141016';
@@ -513,15 +520,23 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
     // Horizontal eyebrows wrap each floor and throw the long sunset shadows.
     for (let floor = 0; floor < spec.floors; floor++) {
       const eyebrowY = baseY + groundHeight + floor * upperHeight - 0.16;
+      const projection = spec.hero ? (floor === 0 ? 2.54 : 1.32 + index * .14) : .7;
       const eyebrow = createRoundedMass(
-        spec.depthX + 1.4,
-        0.2,
-        spec.widthZ + 1.4,
-        Math.min(facetRadius + 0.4, 2.7),
+        spec.depthX + projection * 2,
+        spec.hero ? .29 : .2,
+        spec.widthZ + projection * 2,
+        facetRadius + projection - .3,
         5,
       );
       eyebrow.translate(spec.cx, eyebrowY, spec.cz);
       push(trimBuckets, spec.palette.trim, eyebrow);
+      if (spec.hero) {
+        const reveal = createRoundedMass(spec.depthX + projection * 2 + .06, .085,
+          spec.widthZ + projection * 2 + .06, facetRadius + projection - .27);
+        reveal.translate(spec.cx, eyebrowY + .10, spec.cz);
+        if (floor === 0) push(neonStripBuckets, spec.palette.neon, reveal);
+        else push(facadeBuckets, spec.palette.facade, reveal);
+      }
     }
 
     const roofCap = createRoundedMass(
@@ -660,6 +675,20 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
       metalGeometries.push(nonIndexed(hvac));
     }
 
+    // Fluted central tower rises from the marquee to the stepped parapet.
+    if (spec.hero) {
+      for (let rib = -2; rib <= 2; rib++) {
+        const top = totalHeight - Math.abs(rib) * .46;
+        const height = top - 6.24;
+        const flute = createRoundedMass(1.95, height, .48, .23);
+        flute.translate(maxX + .76, baseY + 6.24, spec.cz + rib * .58);
+        push(trimBuckets, spec.palette.trim, flute);
+        const inlay = new THREE.CylinderGeometry(.058, .058, height - .32, 8);
+        inlay.translate(maxX + 1.74, baseY + 6.24 + height / 2, spec.cz + rib * .58);
+        push(neonStripBuckets, spec.palette.neon, nonIndexed(inlay));
+      }
+    }
+
     // Upper-floor windows on all four facades.
     const upperFloors = spec.floors - 1;
     const addWindowGrid = (
@@ -675,6 +704,20 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
           const [wx, wy, wz] = facePosition(floorY, along);
           const lit = (index * 7 + floor * 3 + bay * 5) % 4 === 0;
           const target = lit ? warmWindowGeometries : glassGeometries;
+          if (spec.hero && face === 'east') {
+            if (floor === 0 && Math.abs(along) < 4) continue;
+            if (spec.portholes || bay === 0 || bay === count - 1) {
+              const disc = new THREE.CylinderGeometry(.76, .76, .16, 32);
+              disc.rotateZ(Math.PI / 2);
+              disc.translate(wx, wy, wz);
+              target.push(nonIndexed(disc));
+              const rim = new THREE.TorusGeometry(.79, .115, 8, 32);
+              rim.rotateY(Math.PI / 2);
+              rim.translate(wx + .12, wy, wz);
+              push(trimBuckets, spec.palette.trim, nonIndexed(rim));
+              continue;
+            }
+          }
           if (face === 'east' || face === 'west') {
             addPanel(target, 0.13, 1.76, 1.36, wx, wy, wz);
             const outward = face === 'east' ? 0.14 : -0.14;
@@ -729,20 +772,51 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
       }
     }
 
-    // Crescent portholes.
-    if (spec.portholes) {
-      for (let floor = 0; floor < 2; floor++) {
-        for (let bay = -1; bay <= 1; bay++) {
-          const portholeY = baseY + groundHeight + floor * upperHeight + 1.8;
-          const portholeZ = spec.cz + bay * 7.6;
-          const glassDisc = new THREE.CylinderGeometry(0.5, 0.5, 0.12, 20);
-          glassDisc.rotateZ(Math.PI / 2);
-          glassDisc.translate(maxX + 0.1, portholeY, portholeZ);
-          glassGeometries.push(nonIndexed(glassDisc));
-          const ring = new THREE.TorusGeometry(0.58, 0.075, 8, 22);
-          ring.rotateY(Math.PI / 2);
-          ring.translate(maxX + 0.14, portholeY, portholeZ);
-          push(trimBuckets, spec.palette.trim, nonIndexed(ring));
+    const service = SERVICES.find(site => site.z === spec.cz &&
+      Math.min(Math.abs(site.x - minX), Math.abs(site.x - maxX)) < 6);
+    if (service) {
+      const cafe = service.kind === 'cafe';
+      const face = cafe ? maxX : minX;
+      const out = cafe ? 1 : -1;
+      const span = cafe ? 5.2 : 7.4;
+      const reach = cafe ? 2.7 : 4.1;
+      const slab = (depth: number, height: number, width: number, offset: number, y: number) => {
+        const shape = createRoundedMass(depth, height, width, Math.min(depth * .22, .9));
+        shape.translate(face + out * offset, baseY + y, spec.cz);
+        return shape;
+      };
+      push(trimBuckets, spec.palette.trim, slab(reach, .26, span, reach / 2, 3.32));
+      push(neonStripBuckets, service.color, slab(reach + .04, .09, span + .05, reach / 2, 3.39));
+      const label = createFaceSign(createSignTexture(service.name + '  $' + service.price, service.color),
+        span * .79, .96, .14, cafe ? 0 : 1, 2.8, 'x', face + out * (reach - .16),
+        baseY + 2.83, spec.cz);
+      label.material.userData.sunsetBase = 1.25;
+      signMeshes.push(label.mesh);
+      if (cafe) {
+        push(facadeBuckets, '#21655d', slab(.94, .94, 3.9, .78, 0));
+        push(trimBuckets, '#fff1d3', slab(1.12, .1, 4.1, .78, .94));
+        push(neonStripBuckets, service.color, slab(.98, .07, 3.95, .78, .79));
+        const counter = { minX: face, maxX: face + 1.34, minZ: spec.cz - 2, maxZ: spec.cz + 2 };
+        boxes.push(counter);
+        solids.push({ ...counter, minY: baseY, maxY: baseY + 1.04 });
+        for (const offset of [-.85, -.55, .75]) {
+          const cup = new THREE.CylinderGeometry(.085, .058, .19, 16);
+          cup.translate(face + .95, baseY + 1.135, spec.cz + offset);
+          push(trimBuckets, '#fff1d3', nonIndexed(cup));
+        }
+      } else {
+        addPanel(metalGeometries, .14, 3.18, 5.6, face - .15, baseY + 1.59, spec.cz);
+        for (let row = 1; row < 13; row++) {
+          addPanel(metalGeometries, .09, .045, 5.56, face - .24, baseY + row * .24, spec.cz);
+        }
+        for (const side of [-1, 1]) {
+          const jamb = new THREE.CylinderGeometry(.105, .105, 3.32, 12);
+          jamb.translate(face - .29, baseY + 1.66, spec.cz + side * 2.85);
+          push(neonStripBuckets, service.color, nonIndexed(jamb));
+          const stripe = new THREE.PlaneGeometry(5.1, .13);
+          stripe.rotateX(-Math.PI / 2);
+          stripe.translate(face - 3.1, baseY + .024, spec.cz + side * 2.75);
+          push(neonStripBuckets, service.color, nonIndexed(stripe));
         }
       }
     }
@@ -761,6 +835,7 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
       const faceX = spec.front === 'east' ? maxX + 0.05 : minX - 0.05;
       addPanel(storefrontGeometries, 0.16, storefrontHeight, storefrontWidth, faceX, baseY + storefrontHeight * 0.5 + 0.26, spec.cz);
       for (let bay = -3; bay <= 3; bay++) {
+        if (service?.kind === 'cafe' && Math.abs(bay) < 2) continue;
         const colZ = spec.cz + (bay / 3) * storefrontWidth * 0.5;
         const column = new THREE.CylinderGeometry(0.19, 0.24, groundHeight - 0.12, 10);
         column.translate(
@@ -1078,7 +1153,7 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
         }
       }
 
-      const bulbCount = spec.hero ? 7 : 5;
+      const bulbCount = spec.hero ? 19 : 5;
       for (let i = 0; i < bulbCount; i++) {
         const along = -awningWidth * 0.44 + (i / Math.max(1, bulbCount - 1)) * awningWidth * 0.88;
         if (spec.front === 'east') {
@@ -1167,7 +1242,7 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
       map: storefrontTexture,
       emissiveMap: storefrontTexture,
       emissive: new THREE.Color(0xffb860),
-      emissiveIntensity: 0.06,
+      emissiveIntensity: 0.66,
       roughness: 0.24,
       metalness: 0.18,
     }),
@@ -1310,7 +1385,7 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
   }
 
   if (bulbPositions.length > 0) {
-    const bulbGeometry = new THREE.SphereGeometry(0.055, 8, 6);
+    const bulbGeometry = new THREE.SphereGeometry(0.09, 8, 6);
     const bulbMaterial = assets.trackMaterial(
       new THREE.MeshStandardMaterial({
         color: 0xffe0a0,
@@ -1319,7 +1394,7 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
         roughness: 0.3,
       }),
     );
-    bulbMaterial.userData.sunsetBase = 0.25;
+    bulbMaterial.userData.sunsetBase = 1.5;
     bulbMaterial.userData.sunsetDusk = 2.4;
     neonMaterials.push(bulbMaterial);
     const bulbs = new THREE.InstancedMesh(bulbGeometry, bulbMaterial, bulbPositions.length);
@@ -1335,7 +1410,7 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
 
   const setTwilightFactor = (factor: number): void => {
     warmWindowMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.03, 2.1, factor);
-    storefrontMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.04, 1.65, factor);
+    storefrontMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.66, 1.65, factor);
     applyInteriorDaylight(factor);
     for (const material of neonMaterials) {
       const base = (material.userData.sunsetBase as number | undefined) ?? 0.35;

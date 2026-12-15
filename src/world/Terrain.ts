@@ -11,7 +11,6 @@ import {
 import {
   BEACH_Y,
   CITY_BLOCKS,
-  OCEAN_Y,
   PARK_Y,
   RAMP_HALF_WIDTH,
   RAMP_START_X,
@@ -92,45 +91,6 @@ function createGrassTexture(): THREE.CanvasTexture {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.anisotropy = 8;
-  return texture;
-}
-
-function createFoamTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 512;
-  const context = canvas.getContext('2d');
-  if (context) {
-    context.clearRect(0, 0, 128, 512);
-    for (let i = 0; i < 180; i++) {
-      const x = (i * 53) % 128;
-      const y = (i * 197 + Math.floor(i / 7) * 41) % 512;
-      const radius = 3 + ((i * 17) % 14);
-      const gradient = context.createRadialGradient(x, y, 1, x, y, radius);
-      gradient.addColorStop(0, 'rgba(255, 250, 236, 0.9)');
-      gradient.addColorStop(0.55, 'rgba(255, 244, 220, 0.42)');
-      gradient.addColorStop(1, 'rgba(255, 244, 220, 0)');
-      context.fillStyle = gradient;
-      context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-    }
-    context.strokeStyle = 'rgba(255, 249, 233, 0.68)';
-    for (let i = 0; i < 22; i++) {
-      const y = (i / 22) * 512 + Math.sin(i * 1.7) * 12;
-      context.lineWidth = 1.5 + (i % 3);
-      context.beginPath();
-      for (let x = 0; x <= 128; x += 8) {
-        const wobble = Math.sin(x * 0.16 + i) * 3;
-        if (x === 0) context.moveTo(x, y + wobble);
-        else context.lineTo(x, y + wobble);
-      }
-      context.stroke();
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 4;
   return texture;
 }
 
@@ -1126,49 +1086,17 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   sandMesh.name = 'WhiteSandBeach';
   group.add(sandMesh);
 
-  const foamMaterial = assets.trackMaterial(
-    new THREE.MeshBasicMaterial({
-      map: createFoamTexture(),
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-    }),
-  );
-  const foamGeometry = makeRibbon(212, -212, 150, (z) => {
-    const left = getShoreX(z) - 2.6;
-    return { left, right: left + 7.2, y: OCEAN_Y + 0.03 };
-  }, 8);
-  const foamMesh = new THREE.Mesh(foamGeometry, foamMaterial);
-  foamMesh.name = 'ShorelineFoam';
-  foamMesh.renderOrder = 4;
-  group.add(foamMesh);
-
-  const foamTrailMaterial = assets.trackMaterial(
-    new THREE.MeshBasicMaterial({
-      map: createFoamTexture(),
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.38,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    }),
-  );
-  const foamTrailGeometry = makeRibbon(212, -212, 150, (z) => {
-    const left = getShoreX(z) - 5.2 + Math.sin(z * 0.16) * 0.45;
-    return { left, right: left + 4.8, y: OCEAN_Y + 0.01 };
-  }, 8);
-  const foamTrailMesh = new THREE.Mesh(foamTrailGeometry, foamTrailMaterial);
-  foamTrailMesh.name = 'ShorelineFoamTrail';
-  foamTrailMesh.renderOrder = 4;
-  group.add(foamTrailMesh);
+  // At grazing incidence the environment dominates the direct sun. Attenuate
+  // reflected light too, using the same animated shadow map as the direct light.
+  for (const material of [asphalt, cobble, sand, grassTexture, concrete, bikeGreen, yellowPaint, whitePaint]) {
+    material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <shadowmap_pars_fragment>',
+          '#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>')
+        .replace('#include <opaque_fragment>',
+          'outgoingLight *= mix(0.51, 1.0, getShadowMask());\n#include <opaque_fragment>');
+    };
+  }
 
   return { group, boxes, solids };
 }

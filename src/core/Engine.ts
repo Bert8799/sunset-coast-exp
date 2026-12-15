@@ -12,7 +12,7 @@ export type FrameCallback = (dt: number, elapsed: number) => void;
 // ~7° above the horizon in golden hour, ~4° in dusk.
 const SUN_DIRECTION = new THREE.Vector3(0.94, 0.16, -1.05).normalize();
 const DUSK_SUN_DIRECTION = new THREE.Vector3(0.94, 0.08, -1.05).normalize();
-const SHADOW_EXTENT = 72;
+const SHADOW_EXTENT = 54;
 const SHADOW_MAP_SIZE = 2048;
 
 const GOLDEN_SKY = {
@@ -306,8 +306,8 @@ export class Engine {
     this.sunLight.shadow.camera.near = 1;
     this.sunLight.shadow.camera.far = 340;
     this.sunLight.shadow.camera.updateProjectionMatrix();
-    this.sunLight.shadow.bias = -0.0002;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.bias = -0.00008;
+    this.sunLight.shadow.normalBias = 0.009;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
     this.setShadowFocus(24, 86);

@@ -46,6 +46,7 @@ export interface CollisionInput {
 }
 
 export interface ResolvedPosition {
+  ownerId?: string;
   x: number;
   z: number;
   collided: boolean;
@@ -83,6 +84,7 @@ export class CollisionWorld {
     let resolvedX = x;
     let resolvedZ = z;
     let collided = false;
+    let ownerId: string | undefined;
 
     const maxX = blockBeach ? Math.min(PLAY_MAX_X, RAMP_START_X - 1.5) : PLAY_MAX_X;
     if (resolvedX < PLAY_MIN_X + radius) {
@@ -148,11 +150,11 @@ export class CollisionWorld {
           if (distanceSq >= radius * radius) continue;
 
           collided = true;
+          ownerId = box.ownerId ?? ownerId;
           if (distanceSq > 1e-8) {
             const distance = Math.sqrt(distanceSq);
-            const push = radius - distance;
-            localX = closestX + (offsetX / distance) * push;
-            localZ = closestZ + (offsetZ / distance) * push;
+            localX = closestX + (offsetX / distance) * radius;
+            localZ = closestZ + (offsetZ / distance) * radius;
           } else if (box.halfWidth - Math.abs(localX) < box.halfLength - Math.abs(localZ)) {
             localX = (localX >= 0 ? 1 : -1) * (box.halfWidth + radius);
           } else {
@@ -179,7 +181,7 @@ export class CollisionWorld {
       }
     }
 
-    return { x: resolvedX, z: resolvedZ, collided };
+    return { x: resolvedX, z: resolvedZ, collided, ownerId };
   }
 
   public raycastCamera(
@@ -187,7 +189,9 @@ export class CollisionWorld {
     direction: THREE.Vector3,
     maxDistance: number,
     ignoreOwnerId?: string,
+    hitInfo?: { ownerId?: string },
   ): number | null {
+    if (hitInfo) hitInfo.ownerId = undefined;
     const dirX = direction.x;
     const dirY = direction.y;
     const dirZ = direction.z;
@@ -204,7 +208,10 @@ export class CollisionWorld {
         if (ignoreOwnerId && box.ownerId === ignoreOwnerId) continue;
         const hit = this.rayOrientedBox(origin, dirX, dirY, dirZ, box, maxDistance);
         if (hit === null) continue;
-        if (nearest === null || hit < nearest) nearest = hit;
+        if (nearest === null || hit < nearest) {
+          nearest = hit;
+          if (hitInfo) hitInfo.ownerId = box.ownerId;
+        }
       }
     }
 

@@ -34,6 +34,21 @@ export class ThirdPersonCamera {
     this.yaw = initialYaw;
   }
 
+  private placePivot(input: Input, position: THREE.Vector3, collision: CollisionWorld): void {
+    this.pivot.copy(position);
+    this.pivot.y += PIVOT_HEIGHT;
+    if (!input.isPointerLocked()) return;
+
+    // Offset the entire orbit so the camera's center ray still matches Combat.strike.
+    const shoulder = 0.68;
+    this.rayDirection.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
+    const wall = collision.raycastCamera(this.pivot, this.rayDirection, shoulder + 0.15);
+    const offset = wall === null ? shoulder : Math.max(0, wall - 0.15);
+    this.pivot.addScaledVector(this.rayDirection, offset);
+    // Lift above the head when a wall closes off the shoulder.
+    this.pivot.y += 0.56 * (1 - offset / shoulder);
+  }
+
   public update(
     dt: number,
     input: Input,
@@ -68,12 +83,7 @@ export class ThirdPersonCamera {
       }
     }
 
-    this.pivot.set(
-      playerPosition.x,
-      playerPosition.y + PIVOT_HEIGHT,
-      playerPosition.z,
-    );
-
+    this.placePivot(input, playerPosition, collision);
     const cosPitch = Math.cos(this.pitch);
     const sinPitch = Math.sin(this.pitch);
     this.rayDirection.set(
@@ -111,8 +121,7 @@ export class ThirdPersonCamera {
     playerPosition: THREE.Vector3,
     collision: CollisionWorld,
   ): void {
-    void input;
-    this.pivot.set(playerPosition.x, playerPosition.y + PIVOT_HEIGHT, playerPosition.z);
+    this.placePivot(input, playerPosition, collision);
     const cosPitch = Math.cos(this.pitch);
     const sinPitch = Math.sin(this.pitch);
     this.rayDirection.set(

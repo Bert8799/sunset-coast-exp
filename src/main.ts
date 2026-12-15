@@ -1,3 +1,6 @@
+import { VehicleDamage } from './vehicles/VehicleDamage';
+import { serviceAction } from './gameplay/Services';
+import { Pickups } from './gameplay/Pickups';
 import * as THREE from 'three';
 import { type AudioHudSnapshot, AudioManager } from './audio/AudioManager';
 import { ThirdPersonCamera } from './camera/ThirdPersonCamera';
@@ -122,13 +125,6 @@ async function bootstrap(): Promise<void> {
     environmentPromise,
   ]);
   engine.scene.add(player.root);
-  player.root.traverse((object) => {
-    if (object instanceof THREE.Mesh) {
-      object.castShadow = true;
-      object.receiveShadow = true;
-    }
-  });
-
   const roadGraph = new RoadGraph();
   const traffic = new TrafficManager(roadGraph);
   const trafficSpawns = traffic.generateSpawns(
@@ -175,12 +171,24 @@ async function bootstrap(): Promise<void> {
 
   const wanted = new WantedSystem();
   const delivery = new DeliveryMission();
-  engine.scene.add(delivery.group);
+  delivery.onOutcome = event => {
+    if (event === 'accepted') audio.playMissionAccept();
+    else if (event === 'completed') audio.playMissionComplete();
+    else audio.playMissionFail();
+  };
+  const pickups = new Pickups();
+  engine.scene.add(delivery.group, pickups.group);
+  pedestrians.bindDamage(
+    player.combat.health,
+    () => interaction.activeVehicle?.physics.position ?? player.position,
+    officer => wanted.reportPedestrianHit(officer),
+    (x, z) => pickups.drop(x, z),
+  );
   const police = new PoliceDirector(roadGraph, {
     acquirePoliceUnit: (x, z, yaw, collision) =>
       interaction.acquirePoliceUnit(x, z, yaw, collision),
     releasePoliceUnit: (entity) => interaction.releasePoliceUnit(entity),
-    getAllVehicles: () => interaction.vehicles,
+    getAllVehicles: () => interaction.vehicles.filter(v => v.driverMode !== 'removed' && v.driverMode !== 'pool'),
   });
   interaction.onCarjack = (vehicle) => {
     traffic.releaseCarjacked(vehicle);
@@ -198,14 +206,21 @@ async function bootstrap(): Promise<void> {
 
   const hud = new S1Hud(container);
   const photo = new PhotoMode();
+  const damage = new VehicleDamage(interaction, player, pedestrians, traffic, police,
+    () => {
+      interaction.exitVehicle(engine.input, player, world.collision, camera);
+      hud.showToast('车辆已损毁 · 已紧急下车', 2.5);
+    },
+    () => audio.playCrash(18, true),
+  );
   interaction.onImpact = (impactSpeed) => {
-    audio.playCrash(impactSpeed);
     const driven = interaction.activeVehicle;
+    if (driven?.durability.points) audio.playCrash(impactSpeed);
     if (!driven || impactSpeed <= 5.0) return;
     const px = driven.physics.position.x;
     const pz = driven.physics.position.z;
     const hitTraffic = interaction.vehicles.some((other) => {
-      if (other === driven) return false;
+      if (other === driven || !other.durability.points || other.driverMode === 'pool') return false;
       const dx = other.physics.position.x - px;
       const dz = other.physics.position.z - pz;
       return dx * dx + dz * dz < 49;
@@ -230,8 +245,6 @@ async function bootstrap(): Promise<void> {
   let lastMissionBanner: string | null = null;
   let previousWantedStars = 0;
   let previousWantedState = wanted.state;
-  let previousMissionActive = false;
-  let previousMissionCash = 0;
 
   let nearest: Interactable | null = null;
   let fps = 60;
@@ -358,6 +371,7 @@ async function bootstrap(): Promise<void> {
     if (dt > 0) fps = Math.round(1 / Math.max(dt, 0.001));
 
     if (engine.input.consumePressed('KeyP')) {
+      engine.input.clearHeldKeys();
       if (photo.active) {
         photo.exit(engine.camera, engine.input);
         hud.setPhotoMode(false);
@@ -393,6 +407,7 @@ async function bootstrap(): Promise<void> {
     if (photo.active) {
       if (engine.input.consumePressed('Escape')) {
         photo.exit(engine.camera, engine.input);
+        engine.input.clearHeldKeys();
         hud.setPhotoMode(false);
         return;
       }
@@ -426,6 +441,18 @@ async function bootstrap(): Promise<void> {
       hud.showToast(rotating ? '雷达已切换为旋转模式' : '雷达已恢复北向模式', 2.2);
     }
 
+    const combat = player.combat;
+    if (!combat.health.points) {
+      if (interaction.activeVehicle) interaction.exitVehicle(engine.input, player, world.collision, camera);
+      delivery.cancelOnBusted();
+      wanted.clearPursuit();
+      engine.input.clearHeldKeys();
+      player.respawn(SPAWN_X, world.collision.getGroundHeight(SPAWN_X, SPAWN_Z), SPAWN_Z, SPAWN_YAW);
+      camera.yaw = SPAWN_YAW;
+      camera.snap(engine.input, player.position, world.collision);
+      hud.showToast('已重返海岸 · 生命值已恢复', 3);
+    }
+    const attacking = combat.update(dt, engine.input, !interaction.activeVehicle);
     if (!interaction.activeVehicle) {
       player.update(dt, engine.input, world.collision, camera.yaw);
       const pedestrianResolved = pedestrians.resolvePlayerCollision(
@@ -446,12 +473,12 @@ async function bootstrap(): Promise<void> {
       );
       player.position.x = staticResolved.x;
       player.position.z = staticResolved.z;
-      player.position.y = world.collision.getGroundHeight(staticResolved.x, staticResolved.z);
+      if (player.grounded) player.position.y = world.collision.getGroundHeight(staticResolved.x, staticResolved.z);
       player.root.position.copy(player.position);
     }
 
     nearest = findNearestInteractable();
-    if (engine.input.consumePressed('KeyF')) {
+    if (engine.input.consumePressed('KeyF') && player.grounded) {
       if (interaction.activeVehicle) {
         interaction.exitVehicle(engine.input, player, world.collision, camera);
       } else {
@@ -479,8 +506,12 @@ async function bootstrap(): Promise<void> {
       );
     }
 
+    if (attacking && !interaction.activeVehicle) {
+      combat.strike(engine.camera, player.position, world.collision, pedestrians.liveTargets(),
+        id => interaction.vehicles.find(car => car.id === id)?.durability);
+    }
     interaction.update(dt, engine.input, world.collision, engine.camera, twilightFactor);
-    const focusPosition = interaction.activeVehicle
+    let focusPosition = interaction.activeVehicle
       ? interaction.activeVehicle.physics.position
       : player.position;
     const playerVelocity = interaction.activeVehicle
@@ -489,7 +520,7 @@ async function bootstrap(): Promise<void> {
           vz: interaction.activeVehicle.physics.velZ,
         }
       : { vx: player.velocity.x, vz: player.velocity.z };
-    const playerSpeed = Math.hypot(playerVelocity.vx, playerVelocity.vz);
+    let playerSpeed = Math.hypot(playerVelocity.vx, playerVelocity.vz);
     engine.setShadowFocus(focusPosition.x, focusPosition.z);
 
     interaction.refreshCollisionBoxes(world.collision, true);
@@ -501,7 +532,7 @@ async function bootstrap(): Promise<void> {
       world.collision,
       twilightFactor,
     );
-    const policeResult = police.update(
+    police.update(
       dt,
       wanted,
       focusPosition,
@@ -512,6 +543,15 @@ async function bootstrap(): Promise<void> {
       twilightFactor,
     );
     interaction.resolveVehicleImpacts();
+    damage.update(dt, focusPosition);
+    if (!interaction.activeVehicle) {
+      focusPosition = player.position;
+      playerSpeed = player.horizontalSpeed;
+    }
+    if (!combat.health.points) {
+      interaction.refreshCollisionBoxes(world.collision);
+      return;
+    }
 
     if (interaction.activeVehicle) {
       const activeVehicle = interaction.activeVehicle;
@@ -534,7 +574,8 @@ async function bootstrap(): Promise<void> {
 
     interaction.refreshCollisionBoxes(world.collision, false);
 
-    const vehicleCandidates = interaction.vehicles.map((vehicle) => ({
+    const movingVehicles = interaction.vehicles.filter(v => v.durability.points && v.driverMode !== 'pool');
+    const vehicleCandidates = movingVehicles.map((vehicle) => ({
       physics: vehicle.physics,
       isPlayerControlled: vehicle === interaction.activeVehicle,
     }));
@@ -555,53 +596,67 @@ async function bootstrap(): Promise<void> {
       interaction.skidAndSmoke,
     );
 
-    const threats = interaction.vehicles.map((vehicle) => ({
+    const threats = movingVehicles.map((vehicle) => ({
       physics: vehicle.physics,
       isSirenActive: vehicle.visuals.lightbarActive,
       isPlayerControlled: vehicle === interaction.activeVehicle,
     }));
+    const patrol = {
+      vehicle: interaction.activeVehicle?.durability,
+      get stars() { return wanted.stars; },
+      focus: focusPosition,
+      camera: engine.camera,
+      nearest: Infinity,
+      contact: false,
+    };
     pedestrians.update(
       dt,
       threats,
       world.collision,
       focusPosition.x,
       focusPosition.z,
-      (byPlayer) => {
-        if (byPlayer) wanted.reportPedestrianHit();
-      },
+      combat.health,
       !interaction.activeVehicle,
+      patrol,
     );
+    // Return fire can destroy a driven car after the physics pass.
+    if (patrol.vehicle && !patrol.vehicle.points) {
+      damage.resolveExplosions();
+      focusPosition = player.position;
+      playerSpeed = player.horizontalSpeed;
+      interaction.refreshCollisionBoxes(world.collision);
+    }
+    // Resolve lethal foot patrol damage before any arrest or mission payout.
+    if (!combat.health.points) return;
+    const collected = pickups.update(dt, !interaction.activeVehicle && player.grounded ? player.position : null);
+    if (collected) wanted.addCash(collected);
 
     if (interaction.activeVehicle && interaction.activeVehicle.physics.surface === 'cobble') {
       wanted.reportSidewalkSpeeding(dt, interaction.activeVehicle.physics.totalSpeed);
     }
 
+    const policeResult = police.contact(focusPosition, world.collision);
     wanted.update(
       dt,
       playerSpeed,
       policeResult.minPoliceDistance,
-      policeResult.hasVisualContact,
+      policeResult.hasVisualContact || patrol.contact,
       {
         onBusted: () => delivery.cancelOnBusted(),
       },
+      patrol.nearest,
     );
     interaction.wantedLevel = wanted.stars;
     const mission = delivery.update(dt, elapsed, engine.input, focusPosition, wanted);
+    // Delivery consumes E first, including when the focus is a driven vehicle.
+    const serviceHint = mission.nearbyPickup ? null : serviceAction(
+      focusPosition, interaction.activeVehicle, combat.health, wanted,
+      engine.input.consumePressed('KeyE'), message => hud.showToast(message, 2.4),
+    );
     const wantedSnapshot = wanted.getSnapshot();
 
     if (wantedSnapshot.stars > previousWantedStars) {
       audio.playWantedTrigger();
-    }
-    if (!previousMissionActive && mission.active) {
-      audio.playMissionAccept();
-    } else if (previousMissionActive && !mission.active) {
-      if (wanted.cash > previousMissionCash) audio.playMissionComplete();
-      else audio.playMissionFail();
-    }
-    previousMissionActive = mission.active;
-    previousMissionCash = wanted.cash;
-
-    if (wantedSnapshot.stars > previousWantedStars) {
       hud.showBanner(
         `被通缉 · 通缉等级提升 ${'★'.repeat(wantedSnapshot.stars)}`,
         2.8,
@@ -632,7 +687,9 @@ async function bootstrap(): Promise<void> {
       lastMissionBanner = null;
     }
 
+    if (collected) hud.showToast(`拾取现金 +$${collected}`, 2);
     const driving = interaction.getHudSnapshot(player);
+    if (!player.grounded) driving.nearestVehicle = null;
     const activeYaw = interaction.activeVehicle
       ? interaction.activeVehicle.physics.yaw
       : player.yaw;
@@ -641,8 +698,7 @@ async function bootstrap(): Promise<void> {
     if (engine.input.isAnyDown(['KeyW', 'ArrowUp'])) throttleInput += 1;
     if (engine.input.isAnyDown(['KeyS', 'ArrowDown'])) throttleInput -= 1;
     const cameraRight = new THREE.Vector3(1, 0, 0).applyQuaternion(engine.camera.quaternion);
-    const onFootGrounded =
-      player.position.y <= world.collision.getGroundHeight(player.position.x, player.position.z) + 0.08;
+    const onFootGrounded = player.grounded;
     audio.update(dt, {
       playerX: focusPosition.x,
       playerZ: focusPosition.z,
@@ -658,7 +714,11 @@ async function bootstrap(): Promise<void> {
       vehicles: interaction.vehicles,
     });
 
+    hud.updateCombat(combat, !interaction.activeVehicle, engine.input.isPointerLocked());
     hud.update(dt, {
+      serviceHint,
+      officers: pedestrians.officers,
+      bundles: pickups.markers,
       playerX: focusPosition.x,
       playerZ: focusPosition.z,
       playerYaw: activeYaw,

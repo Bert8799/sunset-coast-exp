@@ -88,6 +88,11 @@ export class Input {
     }
   }
 
+  public clearAttack(): void {
+    this.keysDown.delete('Mouse0');
+    this.keysJustPressed.delete('Mouse0');
+  }
+
   public clearHeldKeys(): void {
     this.keysDown.clear();
     this.keysJustPressed.clear();
@@ -114,7 +119,7 @@ export class Input {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (!this.keysDown.has(event.code)) {
+    if (!event.repeat && !this.keysDown.has(event.code)) {
       this.keysJustPressed.add(event.code);
     }
     this.keysDown.add(event.code);
@@ -148,6 +153,7 @@ export class Input {
   };
 
   private readonly onPointerLockChange = (): void => {
+    this.clearAttack();
     this.dragging = false;
   };
 
@@ -156,7 +162,13 @@ export class Input {
   };
 
   private readonly onPointerDown = (event: PointerEvent): void => {
-    if (this.isPointerLocked()) return;
+    if (this.isPointerLocked()) {
+      if (event.button === 0) {
+        this.keysDown.add('Mouse0');
+        this.keysJustPressed.add('Mouse0');
+      }
+      return;
+    }
     if (event.button === 0 || event.button === 2) {
       this.dragging = true;
       this.lastPointerX = event.clientX;
@@ -178,6 +190,7 @@ export class Input {
   };
 
   private readonly onPointerUp = (): void => {
+    this.keysDown.delete('Mouse0');
     this.dragging = false;
   };
 

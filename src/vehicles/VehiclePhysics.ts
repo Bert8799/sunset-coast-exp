@@ -25,6 +25,7 @@ function detectSurface(x: number, z: number): SurfaceType {
 }
 
 export class VehiclePhysics {
+  onHardImpact?: (speed: number, ownerId?: string) => void;
   public readonly definition: VehicleDefinition;
   public readonly position = new THREE.Vector3();
   public yaw: number;
@@ -272,6 +273,7 @@ export class VehiclePhysics {
       const normalVelocity = this.velX * resolved.nx + this.velZ * resolved.nz;
       if (normalVelocity < 0) {
         impactSpeed = -normalVelocity;
+        if (impactSpeed > 5) this.onHardImpact?.(impactSpeed, resolved.ownerId);
         const restitution = impactSpeed > 7.5 ? 0.18 : 0.04;
         this.velX -= (1 + restitution) * normalVelocity * resolved.nx;
         this.velZ -= (1 + restitution) * normalVelocity * resolved.nz;
@@ -350,7 +352,7 @@ export class VehiclePhysics {
     };
   }
 
-  public recover(collision: CollisionWorld): void {
+  public stop(): void {
     this.velX = 0;
     this.velZ = 0;
     this.velY = 0;
@@ -373,6 +375,10 @@ export class VehiclePhysics {
     this.isReversing = false;
     this.handbrake = false;
     this.grounded = true;
+  }
+
+  public recover(collision: CollisionWorld): void {
+    this.stop();
     this.position.y = getGroundHeight(this.position.x, this.position.z);
     if (!isOnRoadSurface(this.position.x, this.position.z)) {
       const roadX = 34 + 2.0 * Math.sin(this.position.z / 85);
@@ -455,7 +461,7 @@ export class VehiclePhysics {
     collision: CollisionWorld,
     ignoreOwnerId?: string,
     blockBeach = false,
-  ): { x: number; z: number; collided: boolean; nx: number; nz: number } {
+  ): { x: number; z: number; collided: boolean; ownerId?: string; nx: number; nz: number } {
     const forwardX = Math.sin(this.yaw);
     const forwardZ = Math.cos(this.yaw);
     const radius = this.getAxleRadius();
@@ -464,6 +470,7 @@ export class VehiclePhysics {
     let x = centerX;
     let z = centerZ;
     let collided = false;
+    let ownerId: string | undefined;
     let normalX = 0;
     let normalZ = 0;
 
@@ -478,6 +485,7 @@ export class VehiclePhysics {
         blockBeach,
       );
       if (!result.collided) continue;
+      ownerId = result.ownerId ?? ownerId;
       x += result.x - axleX;
       z += result.z - axleZ;
       collided = true;
@@ -489,7 +497,7 @@ export class VehiclePhysics {
     return {
       x,
       z,
-      collided,
+      collided, ownerId,
       nx: length > 1e-5 ? normalX / length : 0,
       nz: length > 1e-5 ? normalZ / length : 0,
     };

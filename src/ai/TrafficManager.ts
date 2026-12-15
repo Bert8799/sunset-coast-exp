@@ -135,6 +135,19 @@ export class TrafficManager {
     return { shirtHex };
   }
 
+  public replace(entity: VehicleEntity, vehicles: VehicleEntity[], focus: THREE.Vector3): boolean {
+    const avoid = vehicles.filter(v => v.driverMode !== 'pool' && v.driverMode !== 'removed')
+      .map(v => v.physics.position);
+    const spawn = this.generateSpawns(avoid).find(s => Math.hypot(s.x - focus.x, s.z - focus.z) > 85);
+    if (!spawn) return false;
+    entity.physics.position.set(spawn.x, 0, spawn.z);
+    entity.physics.yaw = spawn.yaw;
+    entity.durability.reset();
+    entity.visuals.setWrecked(false);
+    this.register(entity, spawn);
+    return true;
+  }
+
   public getActiveCount(): number {
     return this.drivers.length;
   }
@@ -158,7 +171,7 @@ export class TrafficManager {
   ): void {
     const step = Math.min(dt, 0.05);
     for (const driver of this.drivers) {
-      if (driver.entity.driverMode !== 'traffic') continue;
+      if (!driver.entity.durability.points || driver.entity.driverMode !== 'traffic') continue;
       driver.entity.visuals.lightsOn = twilightFactor >= 0.35;
       const control = this.computeControl(
         driver,
@@ -240,7 +253,7 @@ export class TrafficManager {
     let minPedestrianDistance = Infinity;
 
     for (const other of allVehicles) {
-      if (other === driver.entity) continue;
+      if (other === driver.entity || other.driverMode === 'pool' || other.driverMode === 'removed') continue;
       const dx = other.physics.position.x - physics.position.x;
       const dz = other.physics.position.z - physics.position.z;
       const localForward = dx * forwardX + dz * forwardZ;
@@ -292,7 +305,7 @@ export class TrafficManager {
       const nodeDistance = Math.hypot(endNode.x - physics.position.x, endNode.z - physics.position.z);
       if (nodeDistance > 5 && nodeDistance < 13) {
         for (const other of allVehicles) {
-          if (other === driver.entity) continue;
+          if (other === driver.entity || other.driverMode === 'pool' || other.driverMode === 'removed') continue;
           if (
             Math.hypot(other.physics.position.x - endNode.x, other.physics.position.z - endNode.z) < 8 &&
             other.physics.totalSpeed > 1.2

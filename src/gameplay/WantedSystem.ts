@@ -37,6 +37,13 @@ export class WantedSystem {
     this.toastCallback = callback;
   }
 
+  clearPursuit() {
+    this.stars = this.heat = this.bustedTimer = this.cooldownRemaining = 0;
+    this.bannerTimer = this.pursuitGrace = 0;
+    this.bannerText = null;
+    this.state = 'clear';
+  }
+
   public addCash(amount: number): void {
     this.cash = Math.max(0, this.cash + Math.round(amount));
   }
@@ -57,8 +64,9 @@ export class WantedSystem {
     if (this.stars > 0) this.refreshPursuit();
   }
 
-  public reportPedestrianHit(): void {
-    this.heat = Math.min(5, this.heat + 1.10);
+  public reportPedestrianHit(officer = false): void {
+    this.heat = Math.min(5, this.heat + (officer ? 2.5 : 1.10));
+    if (officer) this.toastCallback?.('袭击巡警 · 通缉升级', 2.5);
     this.syncStars();
     if (this.stars > 0) this.refreshPursuit();
   }
@@ -109,6 +117,7 @@ export class WantedSystem {
     minPoliceDistance: number,
     hasVisualContact: boolean,
     callbacks?: { onEscaped?: () => void; onBusted?: (fine: number) => void },
+    nearestOfficer = Infinity,
   ): void {
     const step = Math.min(dt, 0.05);
     this.ramCooldown = Math.max(0, this.ramCooldown - step);
@@ -161,7 +170,7 @@ export class WantedSystem {
       this.state = 'evading';
       this.cooldownRemaining = Math.max(
         0,
-        this.cooldownRemaining - step * (minPoliceDistance > 110 ? 1.5 : 1),
+        this.cooldownRemaining - step * (Math.min(minPoliceDistance, nearestOfficer) > 110 ? 1.5 : 1),
       );
       if (this.cooldownRemaining <= 0) {
         this.stars = 0;

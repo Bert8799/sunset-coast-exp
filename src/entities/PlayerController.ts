@@ -1,3 +1,6 @@
+import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { ActionPose } from './ActionPose';
+import { Combat } from '../gameplay/Combat';
 import * as THREE from 'three';
 import { type AssetLoader } from '../core/AssetLoader';
 import { type Input } from '../core/Input';
@@ -44,7 +47,7 @@ function createContactShadow(assets: AssetLoader): THREE.Mesh {
       map: texture,
       color: 0x080b10,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.31,
       depthWrite: false,
       toneMapped: false,
       polygonOffset: true,
@@ -52,7 +55,7 @@ function createContactShadow(assets: AssetLoader): THREE.Mesh {
       polygonOffsetUnits: -8,
     }),
   );
-  const geometry = new THREE.PlaneGeometry(1.9, 2.3);
+  const geometry = new THREE.PlaneGeometry(0.8, 1.28);
   geometry.rotateX(-Math.PI / 2);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'PlayerContactShadow';
@@ -81,7 +84,7 @@ function createFootContactShadow(assets: AssetLoader): THREE.Mesh {
     new THREE.MeshBasicMaterial({
       map: texture,
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.46,
       depthWrite: false,
       toneMapped: false,
       polygonOffset: true,
@@ -89,7 +92,7 @@ function createFootContactShadow(assets: AssetLoader): THREE.Mesh {
       polygonOffsetUnits: -9,
     }),
   );
-  const geometry = new THREE.PlaneGeometry(1.35, 1.5);
+  const geometry = new THREE.PlaneGeometry(0.78, 0.49);
   geometry.rotateX(-Math.PI / 2);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'PlayerFootContactShadow';
@@ -112,6 +115,21 @@ export class PlayerController {
   private readonly shadow: THREE.Mesh;
   private currentAnimation: AnimationState = 'Idle';
   private footstepTimer = 0;
+  readonly combat = new Combat();
+  private readonly pose: ActionPose;
+  private rise = 0;
+  private landing = 0;
+  grounded = true;
+
+  respawn(x: number, y: number, z: number, yaw: number) {
+    this.position.set(x,y,z);
+    this.velocity.setScalar(0);
+    this.yaw = yaw;
+    this.grounded = true;
+    this.rise = this.landing = 0;
+    this.combat.health.reset();
+  }
+
   private moving = false;
   private running = false;
 
@@ -119,11 +137,12 @@ export class PlayerController {
     root: THREE.Group,
     animations: THREE.AnimationClip[],
     shadow: THREE.Mesh,
-    contactShadow: THREE.Mesh,
+    private readonly contactShadow: THREE.Mesh,
     spawn: THREE.Vector3,
     yaw: number,
   ) {
     this.root = root;
+    this.pose = new ActionPose(root,true);
     this.shadow = shadow;
     this.yaw = yaw;
     this.position.copy(spawn);
@@ -158,9 +177,10 @@ export class PlayerController {
       assets.loadGltfById('player'),
     ]);
 
+    const avatar = clone(gltf.scene);
     const tintName = entry.tintableMaterial ?? 'Shirt';
-    gltf.scene.name = 'PlayerAvatar';
-    gltf.scene.traverse((object) => {
+    avatar.name = 'PlayerAvatar';
+    avatar.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       object.castShadow = true;
       object.receiveShadow = true;
@@ -179,7 +199,7 @@ export class PlayerController {
 
     const root = new THREE.Group();
     root.name = 'Player';
-    root.add(gltf.scene);
+    root.add(avatar);
 
     const ground = collision.getGroundHeight(spawnX, spawnZ);
     const spawn = new THREE.Vector3(spawnX, ground - entry.bounds.minY, spawnZ);
@@ -225,7 +245,11 @@ export class PlayerController {
     const targetVelocityX = desiredX * targetSpeed;
     const targetVelocityZ = desiredZ * targetSpeed;
     const rate = this.moving ? ACCELERATION : DECELERATION;
-    const change = rate * dt;
+    if (this.grounded && input.consumePressed('Space')) {
+      this.rise = 5.7;
+      this.grounded = false;
+    }
+    const change = this.grounded ? rate * dt : this.moving ? 4 * dt : 0;
     this.velocity.x = THREE.MathUtils.clamp(
       this.velocity.x + THREE.MathUtils.clamp(targetVelocityX - this.velocity.x, -change, change),
       -RUN_SPEED,
@@ -259,21 +283,22 @@ export class PlayerController {
     }
 
     const groundHeight = collision.getGroundHeight(this.position.x, this.position.z);
-    const heightDifference = groundHeight - this.position.y;
-    if (heightDifference > 0.35) {
-      this.position.y = groundHeight;
-    } else {
-      this.position.y = THREE.MathUtils.lerp(
-        this.position.y,
-        groundHeight,
-        1 - Math.exp(-24 * dt),
-      );
+    this.landing = Math.max(0, this.landing - dt * 5);
+    if (!this.grounded) {
+      this.rise -= 16 * dt;
+      this.position.y += this.rise * dt;
+      if (this.rise <= 0 && this.position.y <= groundHeight) {
+        this.grounded = true;
+        this.landing = 1;
+      }
     }
-
-    this.position.y = Math.max(this.position.y, collision.terrainFloorAt(this.position.x, this.position.z));
+    if (this.grounded) this.position.y = groundHeight;
+    this.shadow.position.y = groundHeight - this.position.y + .038;
+    this.contactShadow.visible = this.grounded;
+    if (this.combat.swing) this.yaw = cameraYaw;
     this.root.position.set(this.position.x, this.position.y, this.position.z);
     this.root.rotation.y = this.yaw;
-    const shadowOffset = 0.35;
+    const shadowOffset = 0.22;
     const cosYaw = Math.cos(this.yaw);
     const sinYaw = Math.sin(this.yaw);
     const worldShadowX = SUN_SHADOW_DIR_X * shadowOffset;
@@ -286,9 +311,12 @@ export class PlayerController {
     if (desiredAnimation !== this.currentAnimation) {
       this.crossfadeTo(desiredAnimation);
     }
+    this.pose.restore();
     this.mixer.update(dt);
+    this.pose.apply(this.combat.health.reaction, 0, this.grounded ? 0 : Math.min(1,(this.position.y-groundHeight)*4),
+      this.landing, this.combat.swing, this.combat.equipment);
 
-    if (this.moving) {
+    if (this.moving && this.grounded) {
       this.footstepTimer -= dt;
       if (this.footstepTimer <= 0) {
         this.footstepTimer = this.running ? STEP_RUN : STEP_WALK;

@@ -1,3 +1,4 @@
+import { Health } from '../gameplay/Combat';
 import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { type AssetLoader } from '../core/AssetLoader';
@@ -11,7 +12,7 @@ import { VehicleCatalog, type VehicleTypeId } from './VehicleCatalog';
 import { type SurfaceType, VehiclePhysics } from './VehiclePhysics';
 import { VehicleVisuals } from './VehicleVisuals';
 
-export type VehicleDriverMode = 'parked' | 'traffic' | 'police' | 'player' | 'pool';
+export type VehicleDriverMode = 'parked' | 'traffic' | 'police' | 'player' | 'pool' | 'wreck' | 'removed';
 
 export interface VehicleSpawnSpec {
   typeId: VehicleTypeId;
@@ -24,6 +25,8 @@ export interface VehicleSpawnSpec {
 }
 
 export interface VehicleEntity {
+  readonly durability: Health;
+  readonly originMode: VehicleDriverMode;
   id: string;
   typeId: VehicleTypeId;
   label: string;
@@ -44,6 +47,7 @@ export interface VehicleMapBlip {
 }
 
 export interface VehicleHudSnapshot {
+  durability: number;
   isDriving: boolean;
   label: string | null;
   typeId: VehicleTypeId | null;
@@ -157,6 +161,8 @@ export class InteractionController {
           const visuals = await VehicleVisuals.create(assets, definition, spawn.paintHex);
           visuals.sync(physics, 0.016, 0);
           return {
+            durability: new Health(),
+            originMode: spawn.driverMode ?? 'parked',
             id: `${spawn.typeId}_${index}`,
             typeId: spawn.typeId,
             label: definition.handling.label,
@@ -184,6 +190,7 @@ export class InteractionController {
     let best: VehicleEntity | null = null;
     let bestDistance = maxDistance;
     for (const vehicle of this.vehicles) {
+      if (!vehicle.durability.points || vehicle.driverMode === 'pool') continue;
       const distance = distanceToVehicleBody(px, pz, vehicle);
       if (distance <= bestDistance) {
         bestDistance = distance;
@@ -199,7 +206,7 @@ export class InteractionController {
     onFootCamera: ThirdPersonCamera,
     twilightFactor: number,
   ): void {
-    if (this.activeVehicle) return;
+    if (this.activeVehicle || !vehicle.durability.points || vehicle.driverMode === 'pool') return;
 
     const wasNpcDriven = vehicle.driverMode === 'traffic' || vehicle.driverMode === 'police';
     if (wasNpcDriven) {
@@ -265,6 +272,22 @@ export class InteractionController {
       }
     }
 
+    // A pileup can seal all four door and bumper positions.
+    if (!vehicle.durability.points && chosen && collision.resolveHorizontalCircle(chosen.x, chosen.z, .45).collided) {
+      search: for (const radius of [3.5, 5, 7]) {
+        for (let i = 0; i < 16; i++) {
+          const angle = i * Math.PI / 8;
+          const point = collision.resolveHorizontalCircle(
+            vehicle.physics.position.x + radius * Math.sin(angle),
+            vehicle.physics.position.z + radius * Math.cos(angle), .45,
+          );
+          if (!point.collided) {
+            chosen = point;
+            break search;
+          }
+        }
+      }
+    }
     const exit = chosen ?? {
       x: vehicle.physics.position.x,
       z: vehicle.physics.position.z,
@@ -283,7 +306,8 @@ export class InteractionController {
 
     vehicle.visuals.lightsOn = false;
     vehicle.visuals.lightbarActive = false;
-    this.toastCallback?.('已下车', 1.8);
+    this.updateHeadlightSpotLights(this.lastTwilightFactor);
+    if (vehicle.durability.points) this.toastCallback?.('已下车', 1.8);
   }
 
   public acquirePoliceUnit(
@@ -294,6 +318,7 @@ export class InteractionController {
   ): VehicleEntity | null {
     const unit = this.vehicles.find((vehicle) => vehicle.driverMode === 'pool');
     if (!unit) return null;
+    unit.durability.reset();
     unit.driverMode = 'police';
     unit.visuals.root.visible = true;
     unit.visuals.shadow.visible = true;
@@ -321,7 +346,7 @@ export class InteractionController {
     this.dynamicBoxes.length = 0;
     for (const vehicle of this.vehicles) {
       if (vehicle === this.activeVehicle && !includeActive) continue;
-      if (vehicle.driverMode === 'pool') continue;
+      if (vehicle.driverMode === 'pool' || vehicle.driverMode === 'removed') continue;
       const bounds = vehicle.physics.definition.entry.bounds;
       this.dynamicBoxes.push({
         x: vehicle.physics.position.x,
@@ -365,6 +390,7 @@ export class InteractionController {
     this.refreshCollisionBoxes(collision);
 
     for (const vehicle of this.vehicles) {
+      if (!vehicle.durability.points) continue;
       if (vehicle === active) {
         let throttle = 0;
         let steer = 0;
@@ -410,6 +436,7 @@ export class InteractionController {
     }
 
     for (const vehicle of this.vehicles) {
+      if (!vehicle.durability.points || vehicle.driverMode === 'pool') continue;
       vehicle.visuals.sync(vehicle.physics, dt, twilightFactor);
       this.skidAndSmoke.recordVehicle(vehicle.physics, dt);
     }
@@ -432,10 +459,10 @@ export class InteractionController {
     const count = this.vehicles.length;
     for (let i = 0; i < count; i++) {
       const a = this.vehicles[i]!;
-      if (a.driverMode === 'pool') continue;
+      if (!a.durability.points || a.driverMode === 'pool') continue;
       for (let j = i + 1; j < count; j++) {
         const b = this.vehicles[j]!;
-        if (b.driverMode === 'pool') continue;
+        if (!b.durability.points || b.driverMode === 'pool') continue;
         const dx = b.physics.position.x - a.physics.position.x;
         const dz = b.physics.position.z - a.physics.position.z;
         const distSq = dx * dx + dz * dz;
@@ -463,6 +490,7 @@ export class InteractionController {
         b.physics.velZ += nz * dvB;
 
         const impactSpeed = -approach;
+        if (impactSpeed > 5) a.physics.onHardImpact?.(impactSpeed, b.id);
         if (impactSpeed > 4.5) {
           this.skidAndSmoke.emitImpactDust(
             (a.physics.position.x + b.physics.position.x) * 0.5,
@@ -479,7 +507,7 @@ export class InteractionController {
   }
 
   public getHudSnapshot(player: PlayerController): VehicleHudSnapshot {
-    const vehicleBlips: VehicleMapBlip[] = this.vehicles.map((vehicle) => ({
+    const vehicleBlips: VehicleMapBlip[] = this.vehicles.filter(v => v.durability.points && v.driverMode !== 'pool').map((vehicle) => ({
       id: vehicle.id,
       typeId: vehicle.typeId,
       driverMode: vehicle.driverMode,
@@ -499,6 +527,7 @@ export class InteractionController {
         gear = `D${Math.min(5, Math.max(1, Math.ceil(ratio * 5)))}`;
       }
       return {
+        durability: Math.ceil(this.activeVehicle.durability.points),
         isDriving: true,
         label: this.activeVehicle.label,
         typeId: this.activeVehicle.typeId,
@@ -515,6 +544,7 @@ export class InteractionController {
 
     const nearest = this.findNearestVehicle(player.position.x, player.position.z);
     return {
+      durability: 0,
       isDriving: false,
       label: null,
       typeId: null,

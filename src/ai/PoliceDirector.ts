@@ -70,6 +70,11 @@ export class PoliceDirector {
     this.approachingCallback = callback;
   }
 
+  public removeUnit(entity: VehicleEntity) {
+    const index = this.units.findIndex(unit => unit.entity === entity);
+    if (index >= 0) this.units.splice(index, 1);
+  }
+
   public getUnits(): readonly VehicleEntity[] {
     return this.units.map((unit) => unit.entity);
   }
@@ -96,10 +101,10 @@ export class PoliceDirector {
     playerOnFoot: boolean,
     camera?: THREE.PerspectiveCamera,
     twilightFactor = 0,
-  ): { minPoliceDistance: number; hasVisualContact: boolean } {
+  ): void {
     const step = Math.min(dt, 0.05);
     for (let i = this.units.length - 1; i >= 0; i--) {
-      if (this.units[i]!.entity.driverMode !== 'police') this.units.splice(i, 1);
+      if (!this.units[i]!.entity.durability.points || this.units[i]!.entity.driverMode !== 'police') this.units.splice(i, 1);
     }
     const desiredCount = wanted.stars === 0 ? 0 : wanted.stars === 1 ? 2 : wanted.stars === 2 ? 3 : 4;
     this.spawnCooldown = Math.max(0, this.spawnCooldown - step);
@@ -143,7 +148,7 @@ export class PoliceDirector {
         this.host.releasePoliceUnit(unit.entity);
       }
       this.units.length = 0;
-      return { minPoliceDistance: Infinity, hasVisualContact: false };
+      return;
     }
 
     const allVehicles = this.host.getAllVehicles();
@@ -153,11 +158,9 @@ export class PoliceDirector {
     const playerRightX = -playerForwardZ;
     const playerRightZ = playerForwardX;
 
-    let minDistance = Infinity;
-    let visualContact = false;
-
     for (let i = this.units.length - 1; i >= 0; i--) {
       const unit = this.units[i]!;
+      if (!unit.entity.durability.points) continue;
       const physics = unit.entity.physics;
       unit.entity.visuals.lightsOn = true;
       unit.entity.visuals.lightbarActive = true;
@@ -165,29 +168,12 @@ export class PoliceDirector {
       const dx = playerPosition.x - physics.position.x;
       const dz = playerPosition.z - physics.position.z;
       const distance = Math.hypot(dx, dz);
-      minDistance = Math.min(minDistance, distance);
 
       if (wanted.state === 'chased' && distance > RECYCLE_DISTANCE) {
         this.host.releasePoliceUnit(unit.entity);
         this.units.splice(i, 1);
         continue;
       }
-      if (distance <= SIGHT_RADIUS) {
-        if (
-          distance <= CLOSE_SIGHT ||
-          this.hasLineOfSight(
-            physics.position.x,
-            physics.position.z,
-            playerPosition.x,
-            playerPosition.z,
-            collision,
-            unit.entity.id,
-          )
-        ) {
-          visualContact = true;
-        }
-      }
-
       const control = this.computeControl(
         unit,
         step,
@@ -204,10 +190,24 @@ export class PoliceDirector {
         collision,
       );
       physics.step(step, control, collision, unit.entity.id);
-      unit.entity.visuals.sync(physics, step, twilightFactor);
+      if (unit.entity.durability.points) unit.entity.visuals.sync(physics, step, twilightFactor);
     }
+  }
 
-    return { minPoliceDistance: minDistance, hasVisualContact: visualContact };
+  // Sample after impact resolution so destroyed units cannot finish an arrest.
+  public contact(position: THREE.Vector3, collision: CollisionWorld) {
+    let minPoliceDistance = Infinity;
+    let hasVisualContact = false;
+    for (const { entity } of this.units) {
+      const { x, z } = entity.physics.position;
+      const distance = Math.hypot(position.x - x, position.z - z);
+      minPoliceDistance = Math.min(minPoliceDistance, distance);
+      if (distance <= SIGHT_RADIUS && (distance <= CLOSE_SIGHT ||
+          this.hasLineOfSight(x, z, position.x, position.z, collision, entity.id))) {
+        hasVisualContact = true;
+      }
+    }
+    return { minPoliceDistance, hasVisualContact };
   }
 
   private spawnUnit(

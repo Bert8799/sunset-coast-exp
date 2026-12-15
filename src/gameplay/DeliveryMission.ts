@@ -80,6 +80,7 @@ function createBeacon(color: number, height: number, radius: number): Beacon {
 export class DeliveryMission {
   public readonly group = new THREE.Group();
 
+  onOutcome?: (event: 'accepted' | 'completed' | 'failed') => void;
   private active = false;
   private dropoff: DeliverySpot | null = null;
   private timeRemaining = 0;
@@ -111,6 +112,7 @@ export class DeliveryMission {
 
   public cancelOnBusted(): void {
     if (!this.active) return;
+    this.onOutcome?.('failed');
     this.active = false;
     this.dropoff = null;
     this.dropoffBeacon.group.visible = false;
@@ -162,6 +164,7 @@ export class DeliveryMission {
     const distance = Math.hypot(target.x - from.x, target.z - from.z);
     const normalized = THREE.MathUtils.clamp((distance - 95) / 160, 0, 1);
     this.active = true;
+    this.onOutcome?.('accepted');
     this.dropoff = target;
     this.timeTotal = Math.round(THREE.MathUtils.lerp(45, 75, normalized));
     this.timeRemaining = this.timeTotal;
@@ -206,6 +209,7 @@ export class DeliveryMission {
       const distance = Math.hypot(playerPosition.x - this.dropoff.x, playerPosition.z - this.dropoff.z);
       if (distance <= DROPOFF_RADIUS) {
         wanted.addCash(this.reward);
+        this.onOutcome?.('completed');
         this.toastCallback?.(`成功送达「${this.dropoff.label}」！获得 $${this.reward}`, 3.8);
         this.bannerText = `送达完成！+$${this.reward}`;
         this.bannerTimer = 3.2;
@@ -214,6 +218,7 @@ export class DeliveryMission {
         this.dropoffBeacon.group.visible = false;
         this.refreshPickups();
       } else if (this.timeRemaining <= 0) {
+        this.onOutcome?.('failed');
         this.toastCallback?.('未能在规定时间内送达，任务失败', 3.2);
         this.bannerText = '送达超时，任务失败';
         this.bannerTimer = 2.8;

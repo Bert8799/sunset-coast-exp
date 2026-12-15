@@ -55,58 +55,65 @@ function createPalmTrunk(): THREE.BufferGeometry {
   return nonIndexed(geometry);
 }
 
+type LeafRow = [side: number, height: number, reach: number, width: number, slope?: number];
+
+// Folded ribbons share a single instanced geometry per plant species.
+class Foliage {
+  private positions: number[] = [];
+  private colors: number[] = [];
+  private indices: number[] = [];
+
+  strip(angle: number, x: number, z: number, rows: LeafRow[], base: string, tip: string) {
+    const sin = Math.sin(angle);
+    const cos = Math.cos(angle);
+    const start = new THREE.Color(base);
+    const end = new THREE.Color(tip);
+    rows.forEach(([side, height, reach, width, fold = .32], i) => {
+      const index = this.positions.length / 3;
+      const color = start.clone().lerp(end, i / (rows.length - 1));
+      for (const offset of [-width, width]) {
+        this.positions.push(x + (side + offset) * cos + reach * sin,
+          height + offset * fold, z + reach * cos - (side + offset) * sin);
+        this.colors.push(color.r, color.g, color.b);
+      }
+      if (i) this.indices.push(index - 2, index, index - 1, index, index + 1, index - 1);
+    });
+  }
+
+  geometry() {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
+    geometry.setIndex(this.indices);
+    geometry.computeVertexNormals();
+    return geometry;
+  }
+}
+
 function createPalmCrown(): THREE.BufferGeometry {
-  const fronds: THREE.BufferGeometry[] = [];
-  const frondCount = 13;
-  for (let i = 0; i < frondCount; i++) {
-    const angle = (i / frondCount) * Math.PI * 2 + (i % 2) * 0.14;
-    const tilt = i % 2 === 0 ? 0.16 : 0.48;
-    const length = i % 2 === 0 ? 3.15 : 2.6;
-    const segments = 8;
-    const positions: number[] = [];
-    const indices: number[] = [];
-
-    for (let s = 0; s <= segments; s++) {
-      const t = s / segments;
-      const distance = t * length;
-      const droop =
-        Math.sin(t * Math.PI * 0.72) * 0.9 - t * t * (1.55 + tilt * 1.25);
-      // Tapered, gently serrated leaflet silhouette
-      const envelope = Math.sin(Math.pow(t, 0.72) * Math.PI);
-      const serration = s > 0 && s < segments && s % 2 === 1 ? 0.78 : 1.0;
-      const halfWidth = envelope * 0.52 * serration + 0.04 * (1 - t);
-      positions.push(-halfWidth, droop, distance, halfWidth, droop, distance);
+  const crown = new Foliage();
+  for (let i = 0; i < 21; i++) {
+    const angle = i * 2.4;
+    const tier = i / 20;
+    const length = 3.35 - tier * 1.58 + .2 * Math.sin(i * 13);
+    const height = (t: number) => 10 + (2.4 + tier) * t - (4.6 - tier * 3.1) * t * t;
+    const tip = tier > .65 ? '#94b650' : i % 2 ? '#579645' : '#70a953';
+    // Two curved vanes meet on the midrib. Shared edges keep the silhouette
+    // continuous even when individual leaflets would be smaller than a pixel.
+    for (const side of [-1, 1]) {
+      const rows: LeafRow[] = [];
+      for (let j = 0; j <= 24; j++) {
+        const t = j / 24;
+        const taper = Math.sin(Math.PI * t ** .86);
+        const ripple = 1 + .055 * Math.sin(j * 2.5 + i + side);
+        const width = (.022 + .49 * taper * ripple) * (1 - .29 * tier);
+        const slope = .53 + .13 * Math.sin(i + t * 4);
+        rows.push([side * width / 2, height(t) - slope * width / 2, length * t, width / 2, -side * slope]);
+      }
+      crown.strip(angle, .35, 0, rows, '#215739', tip);
     }
-    for (let s = 0; s < segments; s++) {
-      const a = s * 2;
-      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-    }
-
-    const frond = new THREE.BufferGeometry();
-    frond.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    frond.setIndex(indices);
-    frond.computeVertexNormals();
-    const nonIndexedFrond = nonIndexed(frond);
-    nonIndexedFrond.rotateX(-0.2 + tilt * 0.18);
-    nonIndexedFrond.rotateY(angle);
-    nonIndexedFrond.translate(0.35, 10.0, 0);
-    fronds.push(nonIndexedFrond);
   }
-
-  const crown = mergeAll(fronds);
-  const positions = crown.getAttribute('position');
-  const colors: number[] = [];
-  const dark = new THREE.Color('#274f38');
-  const light = new THREE.Color('#4a8357');
-  const color = new THREE.Color();
-  for (let i = 0; i < positions.count; i++) {
-    const distance = Math.hypot(positions.getX(i) - 0.35, positions.getZ(i));
-    const t = Math.min(1, distance / 3.1);
-    color.copy(dark).lerp(light, t * 0.88);
-    colors.push(color.r, color.g, color.b);
-  }
-  crown.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  return crown;
+  return crown.geometry();
 }
 
 function createStreetlightGeometry(): {
@@ -170,20 +177,22 @@ function createBenchGeometry(): THREE.BufferGeometry {
 }
 
 function createBushGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const offsets: ReadonlyArray<readonly [number, number, number, number]> = [
-    [0, 0, 0, 1.0],
-    [0.6, -0.1, 0.15, 0.72],
-    [-0.55, -0.15, -0.1, 0.66],
-    [0.08, 0.2, -0.55, 0.62],
-  ];
-  for (const [x, y, z, scale] of offsets) {
-    const lump = new THREE.IcosahedronGeometry(0.52, 1);
-    lump.scale(scale, scale * 0.78, scale);
-    lump.translate(x, 0.4 + y, z);
-    parts.push(nonIndexed(lump));
+  const bush = new Foliage();
+  for (const [x, z, size] of [[0, 0, 1], [.48, .13, .69], [-.46, -.11, .78], [.1, -.4, .61]] as const) {
+    for (let i = 0; i < 38; i++) {
+      const tier = i / 38;
+      const reach = size * (.68 - .55 * tier + .08 * Math.sin(i * 13));
+      const height = size * (.38 + tier * .64 + .08 * Math.cos(i * 7));
+      const width = size * (.123 - tier * .05);
+      bush.strip(i * 2.4 + x, x, z, [
+        [0, 0, 0, .026],
+        [0, height * .65, reach * .32, width * .78],
+        [.035, height * .87, reach * .72, width],
+        [.07, height * (.4 + tier * .6), reach, .003],
+      ], '#123c31', i % 4 === 0 ? '#abc552' : tier > .55 ? '#78ab47' : '#448557');
+    }
   }
-  return mergeAll(parts);
+  return bush.geometry();
 }
 
 export function buildVegetation(assets: AssetLoader): VegetationResult {
@@ -363,7 +372,7 @@ export function buildVegetation(assets: AssetLoader): VegetationResult {
   }
   const bushGeometry = createBushGeometry();
   const bushMaterial = assets.trackMaterial(
-    new THREE.MeshStandardMaterial({ color: 0x355f3d, roughness: 0.94, metalness: 0 }),
+    new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.84 }),
   );
   const bushes = new THREE.InstancedMesh(bushGeometry, bushMaterial, bushPlacements.length);
   bushes.castShadow = true;

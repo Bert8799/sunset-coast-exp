@@ -1,3 +1,6 @@
+import { FootPatrol, type PatrolFrame } from '../ai/FootPatrol';
+import { Health } from '../gameplay/Combat';
+import { ActionPose } from './ActionPose';
 import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { type AssetLoader } from '../core/AssetLoader';
@@ -81,7 +84,19 @@ const ROUTES: readonly RouteSpec[] = [
   { waypoints: [{ x: 100, z: 60 }, { x: 106, z: 30 }] },
 ];
 
+const PATROL_ROUTES: RouteSpec[] = [
+  { waypoints: [{ x: 55.5, z: 87 }, { x: 55.5, z: 43 }] },
+  { waypoints: [{ x: 24, z: -32 }, { x: 24, z: -94 }] },
+  { waypoints: [{ x: -82, z: 62 }, { x: -82, z: 22 }] },
+  { waypoints: [{ x: -142, z: -54 }, { x: -142, z: -94 }] },
+];
+
 interface PedestrianAgent {
+  officer: FootPatrol | null;
+  downTime: number;
+  health: Health;
+  pose: ActionPose;
+  fall: number;
   root: THREE.Object3D;
   mixer: THREE.AnimationMixer;
   actions: Map<PedestrianAnimation, THREE.AnimationAction>;
@@ -163,12 +178,13 @@ export class PedestrianManager {
     const runClip = gltf.animations.find((clip) => clip.name === 'Run');
     const agents: PedestrianAgent[] = [];
 
-    ROUTES.forEach((route, index) => {
+    [...ROUTES, ...PATROL_ROUTES].forEach((route, index) => {
+      const patrol = index >= ROUTES.length;
       const start = route.waypoints[0]!;
       const next = route.waypoints[1] ?? start;
       const yaw = route.yaw ?? Math.atan2(next.x - start.x, next.z - start.z);
       const root = cloneSkeleton(gltf.scene);
-      root.name = `Pedestrian_${index}`;
+      root.name = patrol ? `Patrol_${index}` : `Pedestrian_${index}`;
       root.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
         object.castShadow = true;
@@ -177,7 +193,7 @@ export class PedestrianManager {
         const tinted = materials.map((material) => {
           if (material instanceof THREE.MeshStandardMaterial && material.name.startsWith('Shirt')) {
             const clone = material.clone();
-            clone.color.set(SHIRTS[index % SHIRTS.length]!);
+            clone.color.set(patrol ? 0x173354 : SHIRTS[index % SHIRTS.length]!);
             clone.roughness = 0.74;
             return assets.trackMaterial(clone);
           }
@@ -208,6 +224,11 @@ export class PedestrianManager {
       }
 
       agents.push({
+        health: new Health(),
+        officer: patrol ? new FootPatrol(root) : null,
+        downTime: 0,
+        pose: new ActionPose(root, patrol),
+        fall: 0,
         root,
         mixer,
         actions,
@@ -235,11 +256,12 @@ export class PedestrianManager {
       });
     });
 
-    const shadowGeometry = new THREE.PlaneGeometry(1.95, 1.2);
+    const shadowGeometry = new THREE.PlaneGeometry(.72, 1.08);
     shadowGeometry.rotateX(-Math.PI / 2);
     const shadowMaterial = assets.trackMaterial(
       new THREE.MeshBasicMaterial({
         map: createShadowTexture(),
+        opacity: .48,
         transparent: true,
         depthWrite: false,
         toneMapped: false,
@@ -256,8 +278,31 @@ export class PedestrianManager {
       shadowMesh,
       entry.bounds.minY,
     );
-    manager.update(0, [], undefined, 0, 0, undefined, false);
+    manager.update(0, [], undefined, 0, 0, manager.trafficSource, false);
     return manager;
+  }
+
+  private readonly trafficSource = new Health();
+
+  *liveTargets() {
+    for (const agent of this.agents) if (agent.health.points) yield agent;
+  }
+
+  get officers() {
+    return this.agents.filter(a => a.officer && a.health.points);
+  }
+
+  bindDamage(player: Health, focus: () => THREE.Vector3,
+    report: (officer: boolean) => void, drop: (x: number, z: number) => void) {
+    for (const agent of this.agents) {
+      agent.health.onDamage = (event, fresh) => {
+        if (event.source === player) {
+          agent.officer?.alert(focus());
+          if (fresh) report(!!agent.officer);
+        }
+        if (!event.target.points) drop(agent.x, agent.z);
+      };
+    }
   }
 
   public getCount(): number {
@@ -266,7 +311,7 @@ export class PedestrianManager {
 
   public getStuckCount(): number {
     let stuck = 0;
-    for (const agent of this.agents) {
+    for (const agent of this.liveTargets()) {
       if (agent.state === 'stroll' && agent.stuckTimer > 0.5) stuck++;
     }
     return stuck;
@@ -278,7 +323,7 @@ export class PedestrianManager {
 
   public getClosestDistanceTo(x: number, z: number): number {
     let best = Infinity;
-    for (const agent of this.agents) {
+    for (const agent of this.liveTargets()) {
       best = Math.min(best, Math.hypot(agent.x - x, agent.z - z));
     }
     return best;
@@ -296,7 +341,7 @@ export class PedestrianManager {
     const minimumSq = minimumDistance * minimumDistance;
 
     for (let pass = 0; pass < 2; pass++) {
-      for (const agent of this.agents) {
+      for (const agent of this.liveTargets()) {
         let dx = resolvedX - agent.x;
         let dz = resolvedZ - agent.z;
         let distanceSq = dx * dx + dz * dz;
@@ -342,18 +387,61 @@ export class PedestrianManager {
     return { x: resolvedX, z: resolvedZ };
   }
 
+  private replenish(agent: PedestrianAgent, frame: PatrolFrame) {
+    // Both the old body and the new spawn must be outside the view.
+    frame.camera.updateMatrixWorld();
+    const unseen = (x: number, z: number) => {
+      const distance = Math.hypot(x - frame.focus.x, z - frame.focus.z);
+      if (distance < 16) return false;
+      if (distance > 115) return true;
+      const p = new THREE.Vector3(x, getGroundHeight(x, z) + .9, z).project(frame.camera);
+      return p.z > 1 || Math.abs(p.x) > 1.2 || Math.abs(p.y) > 1.2;
+    };
+    if (!unseen(agent.x, agent.z)) return false;
+    const index = agent.waypoints.findIndex(p => unseen(p.x, p.z));
+    if (index < 0) return false;
+    const start = agent.waypoints[index]!;
+    agent.x = start.x;
+    agent.z = start.z;
+    agent.y = getGroundHeight(agent.x, agent.z);
+    agent.wayDirection = index === 0 ? 1 : -1;
+    agent.waypointIndex = agent.waypoints.length > 1 ? index + agent.wayDirection : 0;
+    agent.state = agent.waypoints.length > 1 ? 'stroll' : 'idle';
+    agent.fall = agent.downTime = agent.detourTimer = agent.stuckTimer = agent.hitCooldown = 0;
+    agent.health.reset();
+    agent.officer?.reset();
+    agent.pose.restore();
+    agent.root.rotation.set(0, agent.yaw, 0);
+    agent.root.position.set(agent.x, agent.y - this.minYOffset, agent.z);
+    agent.root.visible = false;
+    return true;
+  }
+
   public update(
     dt: number,
     threats: readonly PedestrianThreat[],
     collision: CollisionWorld | undefined,
     playerX: number,
     playerZ: number,
-    onHit: ((byPlayer: boolean) => void) | undefined,
+    playerHealth: Health,
     playerOnFoot: boolean,
+    frame?: PatrolFrame,
   ): void {
     const step = Math.min(dt, 0.05);
 
     for (const agent of this.agents) {
+      agent.health.tick(step);
+      if (!agent.health.points) {
+        agent.downTime += step;
+        if (frame && agent.downTime >= 12 && this.replenish(agent, frame)) continue;
+        agent.fall = Math.min(1, agent.fall + step * 2);
+        agent.pose.restore();
+        agent.pose.apply(0, agent.fall);
+        agent.root.rotation.set(-1.54 * agent.fall, agent.yaw, 0, 'YXZ');
+        agent.root.position.y = agent.y - this.minYOffset + .2 * agent.fall;
+        agent.root.visible = Math.hypot(agent.x-playerX, agent.z-playerZ) < 115;
+        continue;
+      }
       if (agent.hitCooldown > 0) agent.hitCooldown -= step;
 
       for (const threat of threats) {
@@ -372,10 +460,15 @@ export class PedestrianManager {
             agent.x = result.x;
             agent.z = result.z;
           }
-          this.triggerFlee(agent, physics, 5.8);
-          onHit?.(threat.isPlayerControlled);
+          if (!agent.officer) this.triggerFlee(agent, physics, 5.8);
+          agent.health.receive({
+            source: threat.isPlayerControlled ? playerHealth : this.trafficSource,
+            target: agent.health,
+            amount: physics.totalSpeed * 10,
+          });
           break;
         }
+        if (agent.officer) continue;
         const panicRadius = threat.isSirenActive ? 16.5 : 12;
         if (distance < panicRadius && (physics.totalSpeed > 5 || threat.isSirenActive)) {
           const speed = Math.max(1, physics.totalSpeed);
@@ -389,12 +482,32 @@ export class PedestrianManager {
         }
       }
 
+      if (!agent.health.points) {
+        agent.root.position.set(agent.x, agent.y - this.minYOffset, agent.z);
+        continue;
+      }
+
       let moveX = 0;
       let moveZ = 0;
       let speed = 0;
       let desiredAnimation: PedestrianAnimation = 'Idle';
 
-      if (agent.state === 'flee') {
+      const pursuit = frame && collision
+        ? agent.officer?.update(step, agent.root.position, frame, collision, agent.health, playerHealth)
+        : undefined;
+      if (pursuit && agent.detourTimer <= 0) {
+        const dx = pursuit.x - agent.x;
+        const dz = pursuit.z - agent.z;
+        const distance = Math.hypot(dx, dz);
+        if (distance > (agent.officer?.aiming ? 5 : 1.1)) {
+          moveX = dx / distance;
+          moveZ = dz / distance;
+          speed = agent.runSpeed;
+          desiredAnimation = 'Run';
+        } else {
+          agent.yaw = Math.atan2(dx, dz);
+        }
+      } else if (agent.state === 'flee') {
         agent.fleeTimer -= step;
         moveX = agent.fleeX;
         moveZ = agent.fleeZ;
@@ -517,7 +630,11 @@ export class PedestrianManager {
       const visible = distSq < 115 * 115;
       agent.root.visible = visible;
       if (visible) {
+        agent.pose.restore();
         agent.mixer.update(step);
+        if (agent.officer || agent.health.reaction) {
+          agent.pose.apply(agent.health.reaction, 0, 0, 0, agent.officer?.recoil, agent.officer?.aiming ? 'pistol' : 'fists');
+        }
       }
     }
 
@@ -538,8 +655,10 @@ export class PedestrianManager {
     // Soft pedestrian-pedestrian separation.
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i]!;
+      if (!a.health.points) continue;
       for (let j = i + 1; j < this.agents.length; j++) {
         const b = this.agents[j]!;
+        if (!b.health.points) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const minimum = PED_RADIUS * 2;

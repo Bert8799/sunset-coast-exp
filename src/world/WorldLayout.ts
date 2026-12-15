@@ -150,7 +150,15 @@ export function getGroundHeight(x: number, z: number): number {
   const rampHeight = getRampHeightAt(z, x);
   if (!Number.isNaN(rampHeight)) return rampHeight;
 
-  if (x >= 48) return PARK_Y;
+  if (x >= 48) {
+    // Match the raised stone walkways and kiosk pads in Terrain.
+    if (x < 48.14 || x > 71.8 || isOnRampSpan(z, .02)) return PARK_Y;
+    const path = (x >= 54 && x <= 57) || (x >= 63 && x <= 66);
+    const connector = (z >= -82 && z <= -79) || (z >= 82 && z <= 85);
+    const kiosk = x >= 57 && x <= 69 && Math.abs(Math.abs(z) - 55) <= 6;
+    const overlook = x <= 54 && z >= 85 && z <= 101.96;
+    return PARK_Y + (path || connector || kiosk || overlook ? .04 : .008);
+  }
 
   const edges = getOceanDriveEdges(z);
   const onRampLane = isOnRampSpan(z) && x >= edges.east && x < RAMP_START_X;

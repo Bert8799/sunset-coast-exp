@@ -231,6 +231,31 @@ export class SkidAndSmoke {
     }
   }
 
+  public emitEngineSmoke(vehicle: VehiclePhysics) {
+    const { position, yaw, definition } = vehicle;
+    const { height, length } = definition.entry.bounds;
+    this.spawn({
+      x: position.x + Math.sin(yaw) * length * .32,
+      y: position.y + height * .68,
+      z: position.z + Math.cos(yaw) * length * .32,
+      vx: -.45 + Math.random() * .35, vy: 1.9, vz: Math.random() * .45,
+      lifetime: 1.65, startScale: .48, endScale: 1.9, color: 0x39373c,
+    });
+  }
+
+  public explode(position: THREE.Vector3) {
+    const { x, y, z } = position;
+    this.spawn({ x, y: y + 1, z, vx: 0, vy: 1, vz: 0, lifetime: .32,
+      startScale: 6, endScale: 3, color: 0xfff8b0 });
+    for (let i = 0; i < 22; i++) {
+      const angle = i * 2.4;
+      const speed = 3 + Math.random() * 6;
+      this.spawn({ x, y: y + .8, z, vx: Math.sin(angle) * speed, vy: 2 + Math.random() * 6,
+        vz: Math.cos(angle) * speed, lifetime: .55 + Math.random() * .55,
+        startScale: 1.7, endScale: .48, color: i % 3 ? 0xff641c : 0xffcb4b });
+    }
+  }
+
   public emitWaterBurst(x: number, y: number, z: number): void {
     for (let i = 0; i < 20; i++) {
       const angle = (i / 20) * Math.PI * 2 + Math.random() * 0.3;
