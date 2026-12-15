@@ -4,12 +4,19 @@ import type { CollisionWorld } from '../world/CollisionWorld';
 
 export interface PatrolFrame {
   vehicle?: Health;
+  vehicleId?: string;
   stars: number;
   focus: T.Vector3;
   camera: T.Camera;
   nearest: number;
   contact: boolean;
+  /** True while the player is on foot and can actually be arrested. */
+  onFoot: boolean;
+  /** Closest visible officer distance inside arrest range, or Infinity. */
+  arrestDistance: number;
 }
+
+const ARREST_RADIUS = 4.4;
 
 function uniform(root: T.Object3D) {
   const navy = new T.MeshStandardMaterial({ color: 0x112640 });
@@ -50,14 +57,17 @@ export class FootPatrol {
   private alerted = false;
   private delay = 0;
   private memory = 0;
+  private sightMemory = 0;
   private readonly lastSeen = new T.Vector3();
   private readonly eye = new T.Vector3();
   private readonly direction = new T.Vector3();
   aiming = false;
+  /** Officer is close enough to attempt a foot arrest this frame. */
+  holding = false;
 
   get recoil() { return Math.max(0, (this.delay - 1.17) / .18); }
 
-  constructor(root: T.Object3D) { uniform(root); }
+  constructor(private readonly root: T.Object3D) { uniform(root); }
 
   alert(position: T.Vector3) {
     if (!this.alerted) this.delay = .65;
@@ -67,19 +77,21 @@ export class FootPatrol {
   }
 
   reset() {
-    this.alerted = this.aiming = false;
-    this.memory = this.delay = 0;
+    this.alerted = this.aiming = this.holding = false;
+    this.memory = this.sightMemory = this.delay = 0;
   }
 
   update(dt: number, position: T.Vector3, frame: PatrolFrame, world: CollisionWorld,
     self: Health, player: Health) {
     this.aiming = false;
+    this.holding = false;
     if (!frame.stars || !player.points) {
       this.reset();
       return;
     }
     this.delay = Math.max(0, this.delay - dt);
     this.memory = Math.max(0, this.memory - dt);
+    this.sightMemory = Math.max(0, this.sightMemory - dt);
     const distance = position.distanceTo(frame.focus);
     frame.nearest = Math.min(frame.nearest, distance);
     this.eye.copy(position);
@@ -87,17 +99,35 @@ export class FootPatrol {
     this.direction.subVectors(frame.focus, this.eye);
     this.direction.y += 1.1;
     const range = this.direction.length();
-    const sees = distance < 38 + 10 * frame.stars &&
-      world.raycastCamera(this.eye, this.direction.normalize(), range) === null;
+    const toX = frame.focus.x - position.x;
+    const toZ = frame.focus.z - position.z;
+    const dot = distance > 0.001
+      ? (toX * Math.sin(this.root.rotation.y) + toZ * Math.cos(this.root.rotation.y)) / distance
+      : 1;
+    const inCone = distance <= 5.5 || dot > 0.28;
+    const sightRange = 22 + 5 * frame.stars;
+    const sees = inCone && distance < sightRange &&
+      world.raycastCamera(this.eye, this.direction.normalize(), range, frame.vehicleId) === null;
+    // Wanted officers get a short-range audio/radio bearing when nearby;
+    // breaking line of sight behind buildings lets the player escape cleanly.
+    if (!sees && frame.stars > 0 && distance < 10 && this.memory <= 0) {
+      this.memory = 1.4;
+      this.lastSeen.copy(frame.focus);
+    }
+    if (frame.onFoot && distance <= ARREST_RADIUS && (sees || this.sightMemory > 0)) {
+      this.holding = true;
+      frame.arrestDistance = Math.min(frame.arrestDistance, distance);
+    }
     if (sees) {
       frame.contact = true;
-      this.memory = 4;
+      this.memory = 4.5;
+      this.sightMemory = 2.4;
       this.lastSeen.copy(frame.focus);
-      this.aiming = this.alerted && distance < 24;
+      this.aiming = this.alerted && distance < 26 && !this.holding;
       if (this.aiming && !this.delay) {
         const target = frame.vehicle ?? player;
         target.receive({ source: self, target, amount: 10 });
-        this.delay = 1.35;
+        this.delay = 1.15;
       }
     }
     if (!this.memory) return;

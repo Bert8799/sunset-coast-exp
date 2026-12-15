@@ -190,6 +190,7 @@ export class CollisionWorld {
     maxDistance: number,
     ignoreOwnerId?: string,
     hitInfo?: { ownerId?: string },
+    ignoreOwnerId2?: string,
   ): number | null {
     if (hitInfo) hitInfo.ownerId = undefined;
     const dirX = direction.x;
@@ -206,6 +207,7 @@ export class CollisionWorld {
     for (const orientedSet of [this.orientedBoxes, this.dynamicOrientedBoxes]) {
       for (const box of orientedSet) {
         if (ignoreOwnerId && box.ownerId === ignoreOwnerId) continue;
+        if (ignoreOwnerId2 && box.ownerId === ignoreOwnerId2) continue;
         const hit = this.rayOrientedBox(origin, dirX, dirY, dirZ, box, maxDistance);
         if (hit === null) continue;
         if (nearest === null || hit < nearest) {
@@ -234,7 +236,7 @@ export class CollisionWorld {
     radius: number,
     preferredSign: 1 | -1,
   ): { x: number; z: number; blocked: boolean } {
-    const lookAhead = 2.4;
+    const lookAhead = 3.0;
     const rightX = -dirZ;
     const rightZ = dirX;
     let nearestForward = lookAhead;
@@ -248,7 +250,7 @@ export class CollisionWorld {
       const forward = dx * dirX + dz * dirZ;
       if (forward <= -0.2 || forward >= nearestForward) return;
       const lateral = dx * rightX + dz * rightZ;
-      const clearance = obsRadius + radius + 0.36;
+      const clearance = obsRadius + radius + 0.5;
       if (Math.abs(lateral) < clearance) {
         nearestForward = forward;
         nearestLateral = lateral;

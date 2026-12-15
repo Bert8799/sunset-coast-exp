@@ -18,6 +18,15 @@ export interface PedestrianThreat {
   isPlayerControlled: boolean;
 }
 
+/** Player gun state shared with the pedestrian flee state machine. */
+export interface PlayerAlert {
+  x: number;
+  z: number;
+  armed: boolean;
+  aiming: boolean;
+  firing: boolean;
+}
+
 interface RouteSpec {
   waypoints: readonly { x: number; z: number }[];
   idle?: boolean;
@@ -26,6 +35,9 @@ interface RouteSpec {
 
 const PED_RADIUS = 0.36;
 const CROSSFADE = 0.18;
+const DOWNED_HOLD_SECONDS = 2.1;
+const DOWNED_FLICKER_SECONDS = 0.75;
+const DOWNED_FLICKER_HZ = 16;
 const SHIRTS = [
   '#ffd166',
   '#35e6d0',
@@ -118,6 +130,7 @@ interface PedestrianAgent {
   hitCooldown: number;
   avoidSign: 1 | -1;
   stuckTimer: number;
+  stuckCount: number;
   detourTimer: number;
   detourX: number;
   detourZ: number;
@@ -250,6 +263,7 @@ export class PedestrianManager {
         hitCooldown: 0,
         avoidSign: index % 2 === 0 ? 1 : -1,
         stuckTimer: 0,
+        stuckCount: 0,
         detourTimer: 0,
         detourX: Math.sin(yaw),
         detourZ: Math.cos(yaw),
@@ -300,6 +314,11 @@ export class PedestrianManager {
           agent.officer?.alert(focus());
           if (fresh) report(!!agent.officer);
         }
+        // Injured civilians panic and run, through the normal flee state.
+        if (!agent.officer && event.target.points) {
+          const threat = focus();
+          this.triggerFleeFromPoint(agent, threat.x, threat.z, 5.0);
+        }
         if (!event.target.points) drop(agent.x, agent.z);
       };
     }
@@ -316,6 +335,16 @@ export class PedestrianManager {
     }
     return stuck;
   }
+
+  public getFleeCount(): number {
+    let fleeing = 0;
+    for (const agent of this.liveTargets()) {
+      if (agent.state === 'flee') fleeing++;
+    }
+    return fleeing;
+  }
+
+
 
   public getAgentPositions(): Array<{ x: number; z: number; state: PedestrianState; stuckTimer: number }> {
     return this.agents.map((a) => ({ x: a.x, z: a.z, state: a.state, stuckTimer: a.stuckTimer }));
@@ -407,7 +436,7 @@ export class PedestrianManager {
     agent.wayDirection = index === 0 ? 1 : -1;
     agent.waypointIndex = agent.waypoints.length > 1 ? index + agent.wayDirection : 0;
     agent.state = agent.waypoints.length > 1 ? 'stroll' : 'idle';
-    agent.fall = agent.downTime = agent.detourTimer = agent.stuckTimer = agent.hitCooldown = 0;
+    agent.fall = agent.downTime = agent.detourTimer = agent.stuckTimer = agent.stuckCount = agent.hitCooldown = 0;
     agent.health.reset();
     agent.officer?.reset();
     agent.pose.restore();
@@ -426,6 +455,7 @@ export class PedestrianManager {
     playerHealth: Health,
     playerOnFoot: boolean,
     frame?: PatrolFrame,
+    playerAlert?: PlayerAlert,
   ): void {
     const step = Math.min(dt, 0.05);
 
@@ -434,12 +464,18 @@ export class PedestrianManager {
       if (!agent.health.points) {
         agent.downTime += step;
         if (frame && agent.downTime >= 12 && this.replenish(agent, frame)) continue;
+        if (agent.downTime >= DOWNED_HOLD_SECONDS + DOWNED_FLICKER_SECONDS) {
+          agent.root.visible = false;
+          continue;
+        }
         agent.fall = Math.min(1, agent.fall + step * 2);
         agent.pose.restore();
         agent.pose.apply(0, agent.fall);
         agent.root.rotation.set(-1.54 * agent.fall, agent.yaw, 0, 'YXZ');
         agent.root.position.y = agent.y - this.minYOffset + .2 * agent.fall;
-        agent.root.visible = Math.hypot(agent.x-playerX, agent.z-playerZ) < 115;
+        const blinking = agent.downTime < DOWNED_HOLD_SECONDS ||
+          Math.floor((agent.downTime - DOWNED_HOLD_SECONDS) * DOWNED_FLICKER_HZ) % 2 === 0;
+        agent.root.visible = blinking && Math.hypot(agent.x - playerX, agent.z - playerZ) < 115;
         continue;
       }
       if (agent.hitCooldown > 0) agent.hitCooldown -= step;
@@ -482,6 +518,20 @@ export class PedestrianManager {
         }
       }
 
+      // Guns: equipping, aiming or firing clears the street. The flee timer keeps
+      // the reaction alive for several seconds instead of one visual frame.
+      if (playerAlert && !agent.officer) {
+        const radius = playerAlert.firing ? 28 : playerAlert.aiming ? 18 : playerAlert.armed ? 11 : 0;
+        if (radius > 0) {
+          const dx = agent.x - playerAlert.x;
+          const dz = agent.z - playerAlert.z;
+          if (dx * dx + dz * dz < radius * radius) {
+            this.triggerFleeFromPoint(agent, playerAlert.x, playerAlert.z,
+              playerAlert.firing ? 6.5 : 4.6);
+          }
+        }
+      }
+
       if (!agent.health.points) {
         agent.root.position.set(agent.x, agent.y - this.minYOffset, agent.z);
         continue;
@@ -499,7 +549,7 @@ export class PedestrianManager {
         const dx = pursuit.x - agent.x;
         const dz = pursuit.z - agent.z;
         const distance = Math.hypot(dx, dz);
-        if (distance > (agent.officer?.aiming ? 5 : 1.1)) {
+        if (distance > (agent.officer?.holding ? 2.3 : agent.officer?.aiming ? 5 : 1.1)) {
           moveX = dx / distance;
           moveZ = dz / distance;
           speed = agent.runSpeed;
@@ -547,6 +597,9 @@ export class PedestrianManager {
       }
 
       if (speed > 0) {
+        const social = this.steerAroundAgents(agent, moveX, moveZ);
+        moveX = social.x;
+        moveZ = social.z;
         if (collision) {
           const steered = collision.steerAroundObstacles(
             agent.x,
@@ -591,17 +644,20 @@ export class PedestrianManager {
         const moved = Math.hypot(agent.x - prevX, agent.z - prevZ);
         if (moved < speed * step * 0.3 || hitObstacle) {
           agent.stuckTimer += step;
-          if (agent.stuckTimer > 0.75) {
+          if (agent.stuckTimer > 0.85) {
             agent.stuckTimer = 0;
+            agent.stuckCount = Math.min(6, agent.stuckCount + 1);
             agent.avoidSign = agent.avoidSign === 1 ? -1 : 1;
-            const sideAngle = Math.atan2(moveX, moveZ) + agent.avoidSign * 1.15;
+            const sideAngle = agent.stuckCount >= 4
+              ? Math.atan2(-moveX, -moveZ) + (Math.random() - 0.5) * 0.5
+              : Math.atan2(moveX, moveZ) + agent.avoidSign * (agent.stuckCount >= 2 ? 1.65 : 1.15);
             if (agent.state === 'flee') {
               agent.fleeX = Math.sin(sideAngle);
               agent.fleeZ = Math.cos(sideAngle);
             } else {
               agent.detourX = Math.sin(sideAngle);
               agent.detourZ = Math.cos(sideAngle);
-              agent.detourTimer = 1.1;
+              agent.detourTimer = agent.stuckCount >= 2 ? 1.9 : 1.1;
               if (agent.waypoints.length > 1) {
                 agent.waypointIndex += agent.wayDirection;
                 if (agent.waypointIndex >= agent.waypoints.length) {
@@ -616,7 +672,31 @@ export class PedestrianManager {
           }
         } else {
           agent.stuckTimer = Math.max(0, agent.stuckTimer - step * 1.5);
+          agent.stuckCount = Math.max(0, agent.stuckCount - step * 0.9);
         }
+      } else {
+        // Stationary idle/aiming agents still resolve dynamic cars and player pushout.
+        let nextX = Math.min(117, agent.x);
+        let nextZ = agent.z;
+        if (collision) {
+          const result = collision.resolveHorizontalCircle(nextX, nextZ, PED_RADIUS);
+          nextX = result.x;
+          nextZ = result.z;
+        }
+        if (playerOnFoot) {
+          const dx = nextX - playerX;
+          const dz = nextZ - playerZ;
+          const minimum = PED_RADIUS + 0.42;
+          const distanceSq = dx * dx + dz * dz;
+          if (distanceSq < minimum * minimum) {
+            const distance = Math.max(1e-4, Math.sqrt(distanceSq));
+            const push = minimum - distance;
+            nextX += (dx / distance) * push;
+            nextZ += (dz / distance) * push;
+          }
+        }
+        agent.x = nextX;
+        agent.z = nextZ;
       }
 
       agent.y = getGroundHeight(agent.x, agent.z);
@@ -652,32 +732,101 @@ export class PedestrianManager {
     });
     this.shadowMesh.instanceMatrix.needsUpdate = true;
 
-    // Soft pedestrian-pedestrian separation.
-    for (let i = 0; i < this.agents.length; i++) {
-      const a = this.agents[i]!;
-      if (!a.health.points) continue;
-      for (let j = i + 1; j < this.agents.length; j++) {
-        const b = this.agents[j]!;
-        if (!b.health.points) continue;
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        const minimum = PED_RADIUS * 2;
-        const distanceSq = dx * dx + dz * dz;
-        if (distanceSq >= minimum * minimum || distanceSq < 1e-6) continue;
-        const distance = Math.sqrt(distanceSq);
-        const push = (minimum - distance) * 0.5;
-        const nx = dx / distance;
-        const nz = dz / distance;
-        a.x -= nx * push;
-        a.z -= nz * push;
-        b.x += nx * push;
-        b.z += nz * push;
-        a.y = getGroundHeight(a.x, a.z);
-        b.y = getGroundHeight(b.x, b.z);
-        a.root.position.set(a.x, a.y - this.minYOffset, a.z);
-        b.root.position.set(b.x, b.y - this.minYOffset, b.z);
+    // Four-pass NPC separation with generous personal space so officers and
+    // civilians never stack or pass through each other.
+    for (let pass = 0; pass < 4; pass++) {
+      for (let i = 0; i < this.agents.length; i++) {
+        const a = this.agents[i]!;
+        if (!a.health.points) continue;
+        for (let j = i + 1; j < this.agents.length; j++) {
+          const b = this.agents[j]!;
+          if (!b.health.points) continue;
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const minimum = a.officer || b.officer ? 0.94 : 0.84;
+          const distanceSq = dx * dx + dz * dz;
+          if (distanceSq >= minimum * minimum) continue;
+          let nx = a.avoidSign;
+          let nz = 0;
+          let distance = 0;
+          if (distanceSq > 1e-6) {
+            distance = Math.sqrt(distanceSq);
+            nx = dx / distance;
+            nz = dz / distance;
+          }
+          const push = minimum - distance;
+          const aShare = a.officer && !b.officer ? 0.25 : b.officer && !a.officer ? 0.75 : 0.5;
+          const bShare = 1 - aShare;
+          a.x = Math.min(117, a.x - nx * push * aShare);
+          a.z -= nz * push * aShare;
+          b.x = Math.min(117, b.x + nx * push * bShare);
+          b.z += nz * push * bShare;
+          if (collision) {
+            const ra = collision.resolveHorizontalCircle(a.x, a.z, PED_RADIUS);
+            a.x = ra.x;
+            a.z = ra.z;
+            const rb = collision.resolveHorizontalCircle(b.x, b.z, PED_RADIUS);
+            b.x = rb.x;
+            b.z = rb.z;
+          }
+        }
       }
     }
+    for (const agent of this.agents) {
+      if (!agent.health.points) continue;
+      agent.y = getGroundHeight(agent.x, agent.z);
+      agent.root.position.set(agent.x, agent.y - this.minYOffset, agent.z);
+    }
+  }
+
+  private steerAroundAgents(
+    agent: PedestrianAgent,
+    moveX: number,
+    moveZ: number,
+  ): { x: number; z: number } {
+    const length = Math.hypot(moveX, moveZ);
+    if (length < 1e-4) return { x: moveX, z: moveZ };
+    const forwardX = moveX / length;
+    const forwardZ = moveZ / length;
+    const officer = Boolean(agent.officer);
+    const lookAhead = officer ? 3.2 : 2.6;
+    const clearance = officer ? 1.05 : 0.9;
+    let steerX = 0;
+    let steerZ = 0;
+    for (const other of this.agents) {
+      if (other === agent || !other.health.points) continue;
+      const dx = other.x - agent.x;
+      const dz = other.z - agent.z;
+      const forward = dx * forwardX + dz * forwardZ;
+      if (forward <= -0.1 || forward >= lookAhead) continue;
+      const lateral = dx * -forwardZ + dz * forwardX;
+      if (Math.abs(lateral) >= clearance) continue;
+      const side = Math.abs(lateral) > 0.08 ? (lateral >= 0 ? -1 : 1) : agent.avoidSign;
+      const urgency = (lookAhead - Math.max(0, forward)) / lookAhead;
+      const boost = forward < 1.4 ? 1.65 : 1.0;
+      steerX += -forwardZ * side * urgency * boost;
+      steerZ += forwardX * side * urgency * boost;
+    }
+    if (Math.abs(steerX) + Math.abs(steerZ) < 1e-4) {
+      return { x: moveX, z: moveZ };
+    }
+    const x = moveX + steerX * 1.45;
+    const z = moveZ + steerZ * 1.45;
+    const resultLength = Math.max(1e-4, Math.hypot(x, z));
+    return { x: x / resultLength, z: z / resultLength };
+  }
+
+  private triggerFleeFromPoint(agent: PedestrianAgent, x: number, z: number, duration: number): void {
+    const dx = agent.x - x;
+    const dz = agent.z - z;
+    const away = Math.atan2(dx, dz);
+    const sideAngle = away + agent.avoidSign * 0.42;
+    if (agent.state !== 'flee' || agent.fleeTimer < duration * 0.7) {
+      agent.fleeX = Math.sin(sideAngle);
+      agent.fleeZ = Math.cos(sideAngle);
+    }
+    agent.state = 'flee';
+    agent.fleeTimer = Math.max(agent.fleeTimer, duration);
   }
 
   private triggerFlee(agent: PedestrianAgent, physics: VehiclePhysics, duration: number): void {

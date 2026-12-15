@@ -51,6 +51,13 @@ export interface BeachVehicleCandidate {
   isPlayerControlled: boolean;
 }
 
+export type BeachPropKind = 'umbrella' | 'lounger';
+
+export interface BeachPropHit {
+  kind: BeachPropKind;
+  byPlayer: boolean;
+}
+
 type BeachBodyKind = 'pole' | 'canopy' | 'lounger';
 
 interface BeachBody {
@@ -392,6 +399,7 @@ export class BeachDressing {
     vehicles: readonly BeachVehicleCandidate[],
     collision: CollisionWorld,
     skidAndSmoke?: SkidAndSmoke,
+    onHit?: (hit: BeachPropHit) => void,
   ): void {
     const step = Math.min(dt, 0.05);
     let changed = false;
@@ -402,8 +410,10 @@ export class BeachDressing {
         const physics = candidate.physics;
         if (physics.totalSpeed < 1.8) continue;
         if (!this.vehicleTouchesCircle(physics, umbrella.x, umbrella.z, 0.55)) continue;
-        this.knockUmbrella(umbrella, physics);
+        this.knockUmbrella(umbrella, physics.velX, physics.velZ,
+          physics.position.x, physics.position.z, physics.totalSpeed);
         skidAndSmoke?.emitImpactDust(umbrella.x, getGroundHeight(umbrella.x, umbrella.z) + 0.4, umbrella.z, 0.8);
+        onHit?.({ kind: 'umbrella', byPlayer: candidate.isPlayerControlled && physics.totalSpeed >= 2.0 });
         changed = true;
         break;
       }
@@ -415,8 +425,10 @@ export class BeachDressing {
         const physics = candidate.physics;
         if (physics.totalSpeed < 1.8) continue;
         if (!this.vehicleTouchesBox(physics, lounger.box, 0.45)) continue;
-        this.knockLounger(lounger, physics);
+        this.knockLounger(lounger, physics.velX, physics.velZ,
+          physics.position.x, physics.position.z, physics.totalSpeed);
         skidAndSmoke?.emitImpactDust(lounger.x, getGroundHeight(lounger.x, lounger.z) + 0.3, lounger.z, 0.7);
+        onHit?.({ kind: 'lounger', byPlayer: candidate.isPlayerControlled && physics.totalSpeed >= 2.0 });
         changed = true;
         break;
       }
@@ -429,6 +441,73 @@ export class BeachDressing {
     }
 
     if (changed) this.syncInstances();
+  }
+
+  /**
+   * Melee or gunshot destruction on foot. Returns the destroyed prop kind so
+   * the caller can route heat through the shared WantedSystem prop report.
+   */
+  public strike(
+    x: number,
+    z: number,
+    directionX: number,
+    directionZ: number,
+    reach: number,
+    skidAndSmoke?: SkidAndSmoke,
+  ): BeachPropKind | null {
+    const length = Math.hypot(directionX, directionZ);
+    if (length < 1e-4 || reach <= 0) return null;
+    const dirX = directionX / length;
+    const dirZ = directionZ / length;
+    let best = Infinity;
+    const hit: {
+      target:
+        | { kind: 'umbrella'; prop: UmbrellaProp }
+        | { kind: 'lounger'; prop: LoungerProp }
+        | null;
+    } = { target: null };
+
+    const consider = (
+      kind: BeachPropKind,
+      px: number,
+      pz: number,
+      halfWidth: number,
+      prop: UmbrellaProp | LoungerProp,
+    ): void => {
+      const dx = px - x;
+      const dz = pz - z;
+      const forward = dx * dirX + dz * dirZ;
+      if (forward < 0.15 || forward > reach) return;
+      const lateral = Math.abs(dx * -dirZ + dz * dirX);
+      if (lateral > halfWidth + 0.9) return;
+      const score = forward + lateral * 0.4;
+      if (score < best) {
+        best = score;
+        hit.target = kind === 'umbrella'
+          ? { kind, prop: prop as UmbrellaProp }
+          : { kind, prop: prop as LoungerProp };
+      }
+    };
+
+    for (const umbrella of this.umbrellas) {
+      if (umbrella.pole.intact) consider('umbrella', umbrella.x, umbrella.z, 1.2, umbrella);
+    }
+    for (const lounger of this.loungers) {
+      if (lounger.body.intact) consider('lounger', lounger.x, lounger.z, 0.9, lounger);
+    }
+    if (!hit.target) return null;
+    const chosen = hit.target;
+
+    const speed = 5.2;
+    if (chosen.kind === 'umbrella') {
+      this.knockUmbrella(chosen.prop, dirX * speed, dirZ * speed, x, z, speed);
+      skidAndSmoke?.emitImpactDust(chosen.prop.x, getGroundHeight(chosen.prop.x, chosen.prop.z) + 0.4, chosen.prop.z, 0.7);
+    } else {
+      this.knockLounger(chosen.prop, dirX * speed, dirZ * speed, x, z, speed);
+      skidAndSmoke?.emitImpactDust(chosen.prop.x, getGroundHeight(chosen.prop.x, chosen.prop.z) + 0.3, chosen.prop.z, 0.6);
+    }
+    this.syncInstances();
+    return chosen.kind;
   }
 
   private vehicleTouchesCircle(
@@ -470,7 +549,14 @@ export class BeachDressing {
     return false;
   }
 
-  private knockUmbrella(umbrella: UmbrellaProp, physics: VehiclePhysics): void {
+  private knockUmbrella(
+    umbrella: UmbrellaProp,
+    velocityX: number,
+    velocityZ: number,
+    originX: number,
+    originZ: number,
+    speed: number,
+  ): void {
     umbrella.pole.intact = false;
     umbrella.canopy.intact = false;
     umbrella.pole.settled = false;
@@ -479,31 +565,37 @@ export class BeachDressing {
     umbrella.circle.x = 99999;
     umbrella.circle.z = 99999;
 
-    const speed = physics.totalSpeed;
-    const outX = umbrella.x - physics.position.x;
-    const outZ = umbrella.z - physics.position.z;
+    const outX = umbrella.x - originX;
+    const outZ = umbrella.z - originZ;
     const length = Math.max(0.1, Math.hypot(outX, outZ));
     const directionX = outX / length;
     const directionZ = outZ / length;
 
     const pole = umbrella.pole;
-    pole.vx = physics.velX * 0.85 + directionX * (2.4 + speed * 0.16);
-    pole.vz = physics.velZ * 0.85 + directionZ * (2.4 + speed * 0.16);
+    pole.vx = velocityX * 0.85 + directionX * (2.4 + speed * 0.16);
+    pole.vz = velocityZ * 0.85 + directionZ * (2.4 + speed * 0.16);
     pole.vy = 2.6 + Math.min(4.2, speed * 0.18);
     pole.angPitch = (Math.random() - 0.5) * 8;
     pole.angYaw = (Math.random() - 0.5) * 6;
     pole.angRoll = (Math.random() - 0.5) * 8;
 
     const canopy = umbrella.canopy;
-    canopy.vx = physics.velX * 1.05 + directionX * (3.2 + speed * 0.22);
-    canopy.vz = physics.velZ * 1.05 + directionZ * (3.2 + speed * 0.22);
+    canopy.vx = velocityX * 1.05 + directionX * (3.2 + speed * 0.22);
+    canopy.vz = velocityZ * 1.05 + directionZ * (3.2 + speed * 0.22);
     canopy.vy = 3.4 + Math.min(4.8, speed * 0.2);
     canopy.angPitch = (Math.random() - 0.5) * 10;
     canopy.angYaw = (Math.random() - 0.5) * 7;
     canopy.angRoll = (Math.random() - 0.5) * 10;
   }
 
-  private knockLounger(lounger: LoungerProp, physics: VehiclePhysics): void {
+  private knockLounger(
+    lounger: LoungerProp,
+    velocityX: number,
+    velocityZ: number,
+    originX: number,
+    originZ: number,
+    speed: number,
+  ): void {
     const body = lounger.body;
     body.intact = false;
     body.settled = false;
@@ -512,12 +604,11 @@ export class BeachDressing {
     lounger.box.minZ = 99999;
     lounger.box.maxZ = 99999;
 
-    const speed = physics.totalSpeed;
-    const outX = lounger.x - physics.position.x;
-    const outZ = lounger.z - physics.position.z;
+    const outX = lounger.x - originX;
+    const outZ = lounger.z - originZ;
     const length = Math.max(0.1, Math.hypot(outX, outZ));
-    body.vx = physics.velX * 0.95 + (outX / length) * (2.3 + speed * 0.18);
-    body.vz = physics.velZ * 0.95 + (outZ / length) * (2.3 + speed * 0.18);
+    body.vx = velocityX * 0.95 + (outX / length) * (2.3 + speed * 0.18);
+    body.vz = velocityZ * 0.95 + (outZ / length) * (2.3 + speed * 0.18);
     body.vy = 2.8 + Math.min(4.2, speed * 0.18);
     body.angPitch = (Math.random() - 0.5) * 7;
     body.angYaw = (Math.random() - 0.5) * 5;

@@ -377,7 +377,7 @@ export class VehiclePhysics {
     this.grounded = true;
   }
 
-  public recover(collision: CollisionWorld): void {
+  public recover(collision: CollisionWorld, ignoreOwnerId?: string): void {
     this.stop();
     this.position.y = getGroundHeight(this.position.x, this.position.z);
     if (!isOnRoadSurface(this.position.x, this.position.z)) {
@@ -390,6 +390,7 @@ export class VehiclePhysics {
       this.position.x,
       this.position.z,
       this.getAxleRadius(),
+      ignoreOwnerId,
     );
     this.position.x = resolved.x;
     this.position.z = resolved.z;

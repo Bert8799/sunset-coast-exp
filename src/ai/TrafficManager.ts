@@ -25,6 +25,7 @@ interface TrafficDriver {
   cruiseScale: number;
   yieldTimer: number;
   stuckTimer: number;
+  stuckCount: number;
   reverseTimer: number;
   reverseSteer: number;
 }
@@ -117,6 +118,7 @@ export class TrafficManager {
       cruiseScale: 0.82 + Math.random() * 0.2,
       yieldTimer: 0,
       stuckTimer: 0,
+      stuckCount: 0,
       reverseTimer: 0,
       reverseSteer: 0.8,
     };
@@ -143,7 +145,6 @@ export class TrafficManager {
     entity.physics.position.set(spawn.x, 0, spawn.z);
     entity.physics.yaw = spawn.yaw;
     entity.durability.reset();
-    entity.visuals.setWrecked(false);
     this.register(entity, spawn);
     return true;
   }
@@ -168,6 +169,7 @@ export class TrafficManager {
     playerOnFoot: boolean,
     collision: CollisionWorld,
     twilightFactor: number,
+    refreshBoxes?: () => void,
   ): void {
     const step = Math.min(dt, 0.05);
     for (const driver of this.drivers) {
@@ -182,6 +184,7 @@ export class TrafficManager {
         collision,
       );
       driver.entity.physics.step(step, control, collision, driver.entity.id, true);
+      refreshBoxes?.();
       const distSq =
         (driver.entity.physics.position.x - playerPosition.x) ** 2 +
         (driver.entity.physics.position.z - playerPosition.z) ** 2;
@@ -258,8 +261,8 @@ export class TrafficManager {
       const dz = other.physics.position.z - physics.position.z;
       const localForward = dx * forwardX + dz * forwardZ;
       const localRight = dx * rightX + dz * rightZ;
-      if (localForward < -0.5 || localForward > 17) continue;
-      if (localForward > 0.3 && Math.abs(localRight) < 2.3) {
+      if (localForward < -0.5 || localForward > 19) continue;
+      if (localForward > 0.3 && Math.abs(localRight) < 2.55) {
         const headingDot =
           Math.sin(other.physics.yaw) * forwardX + Math.cos(other.physics.yaw) * forwardZ;
         if (other.physics.totalSpeed < 2.3 || headingDot < -0.45) {
@@ -270,6 +273,16 @@ export class TrafficManager {
         } else {
           followDistance = Math.min(followDistance, localForward);
         }
+      }
+      if (
+        other.driverMode === 'police' &&
+        other.visuals.lightbarActive &&
+        localForward > 0 &&
+        localForward < 14 &&
+        Math.abs(localRight) < 5.5
+      ) {
+        avoidDistance = Math.min(avoidDistance, localForward);
+        blockerRight = localRight;
       }
     }
 
@@ -323,24 +336,40 @@ export class TrafficManager {
       driver.stuckTimer += dt;
       if (driver.stuckTimer > 1.4) {
         driver.stuckTimer = 0;
-        driver.reverseTimer = 0.95;
+        driver.stuckCount = Math.min(5, driver.stuckCount + 1);
+        driver.reverseTimer = driver.stuckCount >= 3 ? 1.75 : 1.1;
         driver.reverseSteer = staticLeft >= staticRight ? -0.85 : 0.85;
+        if (driver.stuckCount >= 3) {
+          const choices = this.graph.getNextLaneChoices(driver.lane);
+          if (choices.length > 0) {
+            driver.lane = choices[Math.floor(Math.random() * choices.length)]!;
+            driver.waypointIndex = Math.min(1, driver.lane.points.length - 1);
+          }
+        }
         return { throttle: -0.72, steer: driver.reverseSteer, handbrake: false };
       }
     } else if (!shouldYield) {
       driver.stuckTimer = Math.max(0, driver.stuckTimer - dt * 2);
+      if (physics.totalSpeed > 2.5) driver.stuckCount = Math.max(0, driver.stuckCount - dt * 1.5);
     }
 
-    const hardStop = avoidDistance < 5.8 || followDistance < 6.2 || minPedestrianDistance < 6 || staticForward < 3.4 || shouldYield;
+    const hardStop = avoidDistance < 6.6 || followDistance < 6.8 ||
+      minPedestrianDistance < 6.5 || staticForward < 3.4 || shouldYield;
     const steer = THREE.MathUtils.clamp(yawError / 0.5, -1, 1);
     if (hardStop) {
-      if (physics.forwardSpeed > 1.4) return { throttle: -0.78, steer, handbrake: false };
+      if (physics.forwardSpeed > 1.2) return { throttle: -0.82, steer, handbrake: false };
       return { throttle: 0, steer, handbrake: true };
     }
 
     let targetSpeed = driver.lane.speedLimit * driver.cruiseScale;
     if (Math.abs(yawError) > 0.4) targetSpeed *= 0.62;
-    if (avoidDistance < 15) targetSpeed = Math.min(targetSpeed, Math.max(3.2, (avoidDistance - 5.8) * 1.1));
+    if (avoidDistance < 16) targetSpeed = Math.min(targetSpeed, Math.max(2.4, (avoidDistance - 6.6) * 0.95));
+    if (followDistance < 18) {
+      targetSpeed = Math.min(targetSpeed, Math.max(2.2, (followDistance - 6.8) * 0.85));
+    }
+    if (minPedestrianDistance < 11) {
+      targetSpeed = Math.min(targetSpeed, Math.max(1.8, (minPedestrianDistance - 5.8) * 0.9));
+    }
     const difference = targetSpeed - physics.forwardSpeed;
     const throttle = difference > 0.5 ? Math.min(0.8, difference * 0.3) : difference < -1.4 ? -0.42 : 0.15;
     return { throttle, steer, handbrake: false };

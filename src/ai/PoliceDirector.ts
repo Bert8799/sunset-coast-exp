@@ -17,10 +17,13 @@ interface PoliceUnit {
   entity: VehicleEntity;
   role: number;
   stuckTimer: number;
+  stuckCount: number;
   reverseTimer: number;
   reverseSteer: number;
   impactRecovery: number;
   idleTimer: number;
+  bestDistance: number;
+  progressTimer: number;
 }
 
 export interface PoliceHost {
@@ -32,15 +35,17 @@ export interface PoliceHost {
   ) => VehicleEntity | null;
   releasePoliceUnit: (entity: VehicleEntity) => void;
   getAllVehicles: () => readonly VehicleEntity[];
+  refreshCollisionBoxes?: () => void;
 }
 
-const SIGHT_RADIUS = 110;
-const CLOSE_SIGHT = 28;
+const SIGHT_RADIUS = 64;
+const CLOSE_SIGHT = 7.5;
+const ARREST_CONTACT_RADIUS = 7.5;
 const RECYCLE_DISTANCE = 165;
 const POST_IMPACT_RECOVERY = 0.75;
 const SPAWN_MIN_DISTANCE = 92;
 const SPAWN_MAX_DISTANCE = 138;
-const FIRST_SPAWN_DELAY = 1.6;
+const FIRST_SPAWN_DELAY = 0.85;
 
 function shortestAngleDifference(from: number, to: number): number {
   let difference = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -60,6 +65,10 @@ export class PoliceDirector {
   private readonly origin = new THREE.Vector3();
   private readonly direction = new THREE.Vector3();
   private readonly viewDirection = new THREE.Vector3();
+  private readonly knownPlayer = new THREE.Vector3();
+  private hasKnownPlayer = false;
+  private lostContactTimer = 0;
+  private lastContact = false;
 
   constructor(graph: RoadGraph, host: PoliceHost) {
     this.graph = graph;
@@ -101,27 +110,36 @@ export class PoliceDirector {
     playerOnFoot: boolean,
     camera?: THREE.PerspectiveCamera,
     twilightFactor = 0,
+    footArrest = false,
   ): void {
     const step = Math.min(dt, 0.05);
     for (let i = this.units.length - 1; i >= 0; i--) {
       if (!this.units[i]!.entity.durability.points || this.units[i]!.entity.driverMode !== 'police') this.units.splice(i, 1);
     }
-    const desiredCount = wanted.stars === 0 ? 0 : wanted.stars === 1 ? 2 : wanted.stars === 2 ? 3 : 4;
+    const desiredCount = Math.min(3, wanted.stars);
     this.spawnCooldown = Math.max(0, this.spawnCooldown - step);
 
     if (wanted.stars > 0 && !this.wasWanted) {
       this.wasWanted = true;
       this.firstSpawnDelay = FIRST_SPAWN_DELAY;
       this.spawnCooldown = 0;
+      this.knownPlayer.set(playerPosition.x, 0, playerPosition.z);
+      this.hasKnownPlayer = true;
+      this.lostContactTimer = 0;
+      this.lastContact = false;
       this.approachingCallback?.();
     } else if (wanted.stars === 0) {
       this.wasWanted = false;
       this.firstSpawnDelay = 0;
+      this.hasKnownPlayer = false;
+      this.lostContactTimer = 0;
+      this.lastContact = false;
     }
     this.firstSpawnDelay = Math.max(0, this.firstSpawnDelay - step);
 
     if (
       wanted.stars > 0 &&
+      (wanted.state !== 'evading' || this.units.length === 0) &&
       this.units.length < desiredCount &&
       this.spawnCooldown <= 0 &&
       this.firstSpawnDelay <= 0
@@ -137,7 +155,7 @@ export class PoliceDirector {
         };
       }
       this.spawnUnit(playerPosition, playerVelocity, collision, spawnView);
-      this.spawnCooldown = this.units.length < 2 ? 0.5 : 1.6;
+      this.spawnCooldown = this.units.length < 2 ? 0.45 : 1.3;
     }
 
     if (wanted.stars === 0) {
@@ -152,9 +170,25 @@ export class PoliceDirector {
     }
 
     const allVehicles = this.host.getAllVehicles();
-    const playerSpeed = Math.hypot(playerVelocity.vx, playerVelocity.vz);
-    const playerForwardX = playerSpeed > 1.2 ? playerVelocity.vx / playerSpeed : 0;
-    const playerForwardZ = playerSpeed > 1.2 ? playerVelocity.vz / playerSpeed : 1;
+    if (this.lastContact) {
+      this.knownPlayer.set(playerPosition.x, 0, playerPosition.z);
+      this.hasKnownPlayer = true;
+      this.lostContactTimer = 0;
+    } else if (this.hasKnownPlayer) {
+      this.lostContactTimer += step;
+    } else {
+      this.knownPlayer.set(playerPosition.x, 0, playerPosition.z);
+      this.hasKnownPlayer = true;
+      this.lostContactTimer = 0;
+    }
+    const tracking = this.lastContact || this.lostContactTimer < 2.0 || !this.hasKnownPlayer;
+    const targetX = tracking ? playerPosition.x : this.knownPlayer.x;
+    const targetZ = tracking ? playerPosition.z : this.knownPlayer.z;
+    const targetVelocityX = tracking ? playerVelocity.vx : 0;
+    const targetVelocityZ = tracking ? playerVelocity.vz : 0;
+    const targetSpeed = Math.hypot(targetVelocityX, targetVelocityZ);
+    const playerForwardX = targetSpeed > 1.2 ? targetVelocityX / targetSpeed : 0;
+    const playerForwardZ = targetSpeed > 1.2 ? targetVelocityZ / targetSpeed : 1;
     const playerRightX = -playerForwardZ;
     const playerRightZ = playerForwardX;
 
@@ -169,45 +203,87 @@ export class PoliceDirector {
       const dz = playerPosition.z - physics.position.z;
       const distance = Math.hypot(dx, dz);
 
+      if (distance + 12 < unit.bestDistance) {
+        unit.bestDistance = distance;
+        unit.progressTimer = 0;
+      } else {
+        unit.progressTimer += step;
+      }
+      if (tracking && unit.progressTimer > 12 && distance > 65) {
+        // A car circling a far roundabout or wedged far off-route is recycled
+        // rather than allowed to trail an active pursuit indefinitely.
+        this.host.releasePoliceUnit(unit.entity);
+        this.units.splice(i, 1);
+        continue;
+      }
+
       if (wanted.state === 'chased' && distance > RECYCLE_DISTANCE) {
         this.host.releasePoliceUnit(unit.entity);
         this.units.splice(i, 1);
         continue;
       }
+      const targetDistance = Math.hypot(
+        targetX - physics.position.x,
+        targetZ - physics.position.z,
+      );
       const control = this.computeControl(
         unit,
         step,
         allVehicles,
-        playerPosition,
-        playerVelocity,
-        playerSpeed,
+        { x: targetX, z: targetZ },
+        { vx: targetVelocityX, vz: targetVelocityZ },
+        targetSpeed,
         playerForwardX,
         playerForwardZ,
         playerRightX,
         playerRightZ,
-        distance,
-        playerOnFoot,
+        targetDistance,
+        playerOnFoot && tracking,
         collision,
+        footArrest,
       );
       physics.step(step, control, collision, unit.entity.id);
       if (unit.entity.durability.points) unit.entity.visuals.sync(physics, step, twilightFactor);
+      this.host.refreshCollisionBoxes?.();
     }
   }
 
   // Sample after impact resolution so destroyed units cannot finish an arrest.
-  public contact(position: THREE.Vector3, collision: CollisionWorld) {
+  public contact(position: THREE.Vector3, collision: CollisionWorld, playerOnFoot = true) {
     let minPoliceDistance = Infinity;
     let hasVisualContact = false;
+    let arrestDistance = Infinity;
     for (const { entity } of this.units) {
       const { x, z } = entity.physics.position;
-      const distance = Math.hypot(position.x - x, position.z - z);
+      const dx = position.x - x;
+      const dz = position.z - z;
+      const distance = Math.hypot(dx, dz);
       minPoliceDistance = Math.min(minPoliceDistance, distance);
-      if (distance <= SIGHT_RADIUS && (distance <= CLOSE_SIGHT ||
-          this.hasLineOfSight(x, z, position.x, position.z, collision, entity.id))) {
+      const forwardX = Math.sin(entity.physics.yaw);
+      const forwardZ = Math.cos(entity.physics.yaw);
+      const dot = distance > 0.001 ? (dx * forwardX + dz * forwardZ) / distance : 1;
+      const inCone = distance <= 7.0 || dot > 0.28;
+      const lineOfSight = distance <= CLOSE_SIGHT ||
+        this.hasLineOfSight(x, z, position.x, position.z, collision, entity.id);
+      const vehicleSight = !playerOnFoot && (distance <= CLOSE_SIGHT ||
+        this.hasArrestSight(x, z, position.x, position.z, collision, entity.id));
+      if (distance <= SIGHT_RADIUS && inCone && (lineOfSight || vehicleSight)) {
         hasVisualContact = true;
       }
+      const arrestSight = distance <= CLOSE_SIGHT || (playerOnFoot
+        ? lineOfSight
+        : this.hasArrestSight(x, z, position.x, position.z, collision, entity.id));
+      if (distance <= ARREST_CONTACT_RADIUS && (distance <= 4 || dot > -0.35) && arrestSight) {
+        arrestDistance = Math.min(arrestDistance, distance);
+      }
     }
-    return { minPoliceDistance, hasVisualContact };
+    this.lastContact = hasVisualContact;
+    if (hasVisualContact) {
+      this.knownPlayer.set(position.x, 0, position.z);
+      this.hasKnownPlayer = true;
+      this.lostContactTimer = 0;
+    }
+    return { minPoliceDistance, hasVisualContact, arrestDistance };
   }
 
   private spawnUnit(
@@ -259,14 +335,43 @@ export class PoliceDirector {
       entity,
       role,
       stuckTimer: 0,
+      stuckCount: 0,
       reverseTimer: 0,
       reverseSteer: 1,
       impactRecovery: 0,
       idleTimer: 0,
+      bestDistance: Infinity,
+      progressTimer: 0,
     });
   }
 
   private hasLineOfSight(
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    collision: CollisionWorld,
+    ownerId?: string,
+    ignoreExtraId?: string,
+  ): boolean {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const distance = Math.hypot(dx, dz);
+    if (distance < 1) return true;
+    this.origin.set(ax, 1.5, az);
+    this.direction.set(dx / distance, 0, dz / distance);
+    return collision.raycastCamera(
+      this.origin,
+      this.direction,
+      distance - 1.2,
+      ownerId,
+      undefined,
+      ignoreExtraId,
+    ) === null;
+  }
+
+  /** Roof-height check used for the arrest ring so a driven car does not block itself. */
+  private hasArrestSight(
     ax: number,
     az: number,
     bx: number,
@@ -278,7 +383,7 @@ export class PoliceDirector {
     const dz = bz - az;
     const distance = Math.hypot(dx, dz);
     if (distance < 1) return true;
-    this.origin.set(ax, 1.5, az);
+    this.origin.set(ax, 2.25, az);
     this.direction.set(dx / distance, 0, dz / distance);
     return collision.raycastCamera(this.origin, this.direction, distance - 1.2, ownerId) === null;
   }
@@ -310,8 +415,10 @@ export class PoliceDirector {
     distance: number,
     playerOnFoot: boolean,
     collision: CollisionWorld,
+    footArrest: boolean,
   ): VehicleControlInput {
     const physics = unit.entity.physics;
+    const playerVehicleId = allVehicles.find((vehicle) => vehicle.driverMode === 'player')?.id;
     if (unit.impactRecovery > 0) {
       unit.impactRecovery = Math.max(0, unit.impactRecovery - dt);
       return {
@@ -329,9 +436,18 @@ export class PoliceDirector {
     const closeBoxIn = distance < 8.5 && (playerSpeed < 3.5 || playerOnFoot);
     if (!closeBoxIn && distance > 5.5 && physics.totalSpeed < 1.15) {
       unit.stuckTimer += dt;
-      if (unit.stuckTimer > 0.8) {
+      if (unit.stuckTimer > 0.9) {
         unit.stuckTimer = 0;
-        unit.reverseTimer = 0.85;
+        unit.stuckCount = Math.min(5, unit.stuckCount + 1);
+        if (unit.stuckCount >= 3 && distance > 40) {
+          // After repeated curb/ramp failures far from the player, snap back to
+          // the nearest road so one wedged unit cannot freeze a whole pursuit.
+          physics.recover(collision, unit.entity.id);
+          unit.stuckCount = 0;
+          unit.reverseTimer = 0;
+          return { throttle: 0.55, steer: 0, handbrake: false };
+        }
+        unit.reverseTimer = unit.stuckCount >= 2 ? 1.35 : 0.9;
         const left = this.castWhisker(physics.position.x, physics.position.z, physics.yaw + 0.5, 8, collision, unit.entity.id);
         const right = this.castWhisker(physics.position.x, physics.position.z, physics.yaw - 0.5, 8, collision, unit.entity.id);
         unit.reverseSteer = left >= right ? -0.9 : 0.9;
@@ -339,6 +455,9 @@ export class PoliceDirector {
       }
     } else {
       unit.stuckTimer = Math.max(0, unit.stuckTimer - dt * 2.5);
+      if (physics.totalSpeed > 3) {
+        unit.stuckCount = Math.max(0, unit.stuckCount - dt * 2);
+      }
     }
 
     const role = unit.role % 4;
@@ -410,7 +529,15 @@ export class PoliceDirector {
         targetZ = nearestRampZ;
       }
     } else if (
-      !this.hasLineOfSight(physics.position.x, physics.position.z, targetX, targetZ, collision, unit.entity.id) &&
+      !this.hasLineOfSight(
+        physics.position.x,
+        physics.position.z,
+        targetX,
+        targetZ,
+        collision,
+        unit.entity.id,
+        playerVehicleId,
+      ) &&
       distance > 16
     ) {
       const waypoint = this.graph.findNextWaypointToward(
@@ -421,6 +548,19 @@ export class PoliceDirector {
       );
       targetX = waypoint.x;
       targetZ = waypoint.z;
+    }
+
+    // A car entering the roundabout while the player is far east must leave on
+    // the east exit; graph/routing targets can otherwise trap it in a loop.
+    const fromCenter = Math.hypot(physics.position.x, physics.position.z);
+    if (fromCenter > 6 && fromCenter < 32 && distance > 35 &&
+        playerPosition.x > 50 && physics.position.x < 24) {
+      const angle = Math.atan2(physics.position.z, physics.position.x);
+      if (!(Math.abs(angle) < 0.45 && physics.position.x > 0)) {
+        const nextAngle = Math.abs(angle) < 0.45 ? 0 : angle - Math.sign(angle) * 0.45;
+        targetX = Math.cos(nextAngle) * 18;
+        targetZ = Math.sin(nextAngle) * 18;
+      }
     }
 
     const desiredYaw = Math.atan2(targetX - physics.position.x, targetZ - physics.position.z);
@@ -439,22 +579,77 @@ export class PoliceDirector {
 
     let vehicleBlockDistance = Infinity;
     let blockerRight = 0;
+    let blockerSpeed = 0;
+    let blockerIsDirect = false;
+    let friendlyDistance = Infinity;
+    let friendlyRight = 0;
     for (const other of allVehicles) {
       if (other === unit.entity || other.driverMode === 'player') continue;
       const dx = other.physics.position.x - physics.position.x;
       const dz = other.physics.position.z - physics.position.z;
       const localForward = dx * forwardX + dz * forwardZ;
       const localRight = dx * rightX + dz * rightZ;
-      if (localForward > 0.4 && localForward < 12.5 && Math.abs(localRight) < 2.25) {
-        vehicleBlockDistance = Math.min(vehicleBlockDistance, localForward);
-        blockerRight = localRight;
+      const lateralLimit = 2.55;
+      if (localForward > 0.4 && localForward < 17 && Math.abs(localRight) < lateralLimit) {
+        if (localForward < vehicleBlockDistance) {
+          vehicleBlockDistance = localForward;
+          blockerRight = localRight;
+          const otherDot = Math.sin(other.physics.yaw) * forwardX + Math.cos(other.physics.yaw) * forwardZ;
+          blockerSpeed = Math.max(0, other.physics.forwardSpeed * otherDot);
+          blockerIsDirect = Math.abs(localRight) < 2.15;
+        }
+      }
+      if (other.driverMode === 'police' && localForward > 0.2 && localForward < 11 &&
+          Math.abs(localRight) < 3.0) {
+        if (localForward < friendlyDistance) {
+          friendlyDistance = localForward;
+          friendlyRight = localRight;
+        }
       }
     }
-    if (vehicleBlockDistance < 12.5) {
-      yawError += (blockerRight >= -0.2 ? 1 : -1) * ((12.5 - vehicleBlockDistance) / 9.5) * 0.9;
+    if (vehicleBlockDistance < 16) {
+      const avoidDir = Math.abs(blockerRight) > 0.35
+        ? (blockerRight > 0 ? 1 : -1)
+        : (staticLeft >= staticRight ? 1 : -1);
+      yawError += avoidDir * ((16 - vehicleBlockDistance) / 11) * 1.15;
+    }
+    if (friendlyDistance < 10) {
+      yawError += (friendlyRight >= 0 ? 1 : -1) * ((10 - friendlyDistance) / 10) * 1.15;
     }
 
     const steer = THREE.MathUtils.clamp(yawError / 0.48, -1, 1);
+    if (footArrest && playerOnFoot && distance < 12) {
+      // Foot officers own the arrest now; cars hold a perimeter and stop
+      // nose-to-tail ramming while the countdown runs.
+      const holdSpeed = Math.max(0, Math.min(2.6, (distance - 7) * 0.8));
+      if (physics.forwardSpeed > holdSpeed + 0.7) {
+        return { throttle: -0.55, steer, handbrake: false };
+      }
+      return {
+        throttle: physics.forwardSpeed < holdSpeed ? 0.22 : 0,
+        steer,
+        handbrake: false,
+      };
+    }
+    if (friendlyDistance < 7.2 && physics.forwardSpeed > 3.5) {
+      return { throttle: -0.55, steer, handbrake: false };
+    }
+    if (blockerIsDirect && vehicleBlockDistance < 11.5) {
+      if (vehicleBlockDistance < 6.4) {
+        return {
+          throttle: physics.forwardSpeed > 1.2 ? -0.75 : 0,
+          steer,
+          handbrake: physics.forwardSpeed <= 1.2,
+        };
+      }
+      const capSpeed = Math.max(2.5, blockerSpeed * 0.9);
+      if (physics.forwardSpeed > capSpeed + 0.8) {
+        return { throttle: -0.5, steer, handbrake: false };
+      }
+      if (physics.forwardSpeed > capSpeed) {
+        return { throttle: 0.1, steer, handbrake: false };
+      }
+    }
     if (closeBoxIn) {
       if (distance < 3.6) {
         return {

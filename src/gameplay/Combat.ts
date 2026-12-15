@@ -9,10 +9,16 @@ export interface Damage {
   amount: number;
 }
 
+export const MAX_HEALTH = 100;
+
 export class Health {
-  points = 100;
+  points: number;
   reaction = 0;
   private incident = 0;
+
+  constructor(public readonly maxPoints: number = MAX_HEALTH) {
+    this.points = maxPoints;
+  }
 
   tick(dt: number) {
     this.reaction = Math.max(0, this.reaction - dt * 4);
@@ -20,8 +26,15 @@ export class Health {
   }
 
   reset() {
-    this.points = 100;
+    this.points = this.maxPoints;
     this.reaction = this.incident = 0;
+  }
+
+  /** Restore health up to the cap and return the amount actually healed. */
+  heal(amount: number) {
+    const before = this.points;
+    this.points = Math.min(this.maxPoints, this.points + Math.max(0, amount));
+    return this.points - before;
   }
 
   onDamage?: (event: Damage, fresh: boolean) => void;
@@ -58,6 +71,10 @@ export class Combat {
   private readonly direction = new Vector3();
 
   get swing() { return this.cooldown / this.duration; }
+
+  public cancelAction() {
+    this.cooldown = 0;
+  }
 
   update(dt: number, input: Input, onFoot: boolean) {
     this.health.tick(dt);

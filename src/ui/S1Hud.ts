@@ -55,6 +55,9 @@ export class S1Hud {
   private readonly starsEl: HTMLElement;
   private readonly cashEl: HTMLElement;
   private readonly wantedStatusEl: HTMLElement;
+  private readonly wantedLabelEl: HTMLElement;
+  private readonly wantedTimerEl: HTMLElement;
+  private readonly wantedFillEl: HTMLElement;
   private readonly bannerEl: HTMLElement;
   private readonly bustedWrapEl: HTMLElement;
   private readonly bustedTextEl: HTMLElement;
@@ -69,6 +72,7 @@ export class S1Hud {
   private readonly promptEl: HTMLElement;
   private readonly lockHintEl: HTMLElement;
   private readonly controlHintEl: HTMLElement;
+  private readonly damageVignetteEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private readonly speedoEl: HTMLElement;
   private readonly speedNumEl: HTMLElement;
@@ -88,6 +92,7 @@ export class S1Hud {
   private bannerTone: 'wanted' | 'busted' | 'escaped' | null = null;
   private minimapRotating = false;
   private elapsed = 0;
+  private renderedStars = -1;
 
   private combatKey = '';
 
@@ -99,6 +104,9 @@ export class S1Hud {
     this.root.querySelector<HTMLElement>('#aim')!.hidden = !foot || !locked;
     this.root.querySelector<HTMLMeterElement>('#health')!.value = points;
     this.root.querySelector('#points')!.textContent = String(points);
+    const low = points > 0 && points <= 20;
+    const intensity = low ? 0.16 + (1 - points / 20) * 0.34 : 0;
+    this.damageVignetteEl.style.setProperty('--damage-opacity', intensity.toFixed(3));
     const index = ['rifle','pistol','fists'].indexOf(combat.equipment);
     this.root.querySelectorAll<SVGPathElement>('#equipment path').forEach((path,i) => {
       path.style.display = foot && i === index ? '' : 'none';
@@ -109,6 +117,7 @@ export class S1Hud {
     this.root = document.createElement('div');
     this.root.id = 'sunset-hud';
     this.root.innerHTML = `
+      <div class="hud-damage-vignette" id="hud-damage-vignette" aria-hidden="true"></div>
       <div id="aim" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:5px;height:5px;background:white;border:1px solid #172437;border-radius:50%;box-shadow:0 0 0 5px #14253444"></div>
       <div class="hud-top-right">
         <div class="hud-stats-row">
@@ -129,7 +138,13 @@ export class S1Hud {
           <span class="hud-mode" id="hud-mode">☀ 黄金落日</span>
           <span class="hud-audio" id="hud-audio">♪ 点击开启音效</span>
         </div>
-        <div class="hud-wanted-status hidden" id="hud-wanted-status"></div>
+        <div class="hud-wanted-status hidden" id="hud-wanted-status">
+          <div class="hud-wanted-head">
+            <span id="hud-wanted-label">警方追捕</span>
+            <span class="hud-wanted-timer" id="hud-wanted-timer"></span>
+          </div>
+          <div class="hud-wanted-track"><div class="hud-wanted-fill" id="hud-wanted-fill"></div></div>
+        </div>
         <div class="hud-mission hidden" id="hud-mission">
           <span class="hud-mission-title" id="hud-mission-title">送达任务</span>
           <span class="hud-mission-meta" id="hud-mission-meta"></span>
@@ -158,7 +173,7 @@ export class S1Hud {
         </div>
         <div class="hud-toast hidden" id="hud-toast"></div>
         <div class="hud-prompt hidden" id="hud-prompt"></div>
-        <div class="hud-control-hint" id="hud-control-hint">[WASD] 移动 · [Shift] 奔跑 · [空格] 跳跃 · [1/2/3] 切换装备 · [左键] 攻击 · [F] 互动 · [H] 喇叭 · [T] 氛围 · [N] 雷达 · [M] 音效 · [P] 摄影 · [Esc] 释放鼠标</div>
+        <div class="hud-control-hint" id="hud-control-hint">[WASD] 移动 · [Shift] 奔跑 · [空格] 跳跃 · [1/2/3] 切换装备 · [左键] 攻击 · [F] 互动 · [H] 医疗包 $30/喇叭 · [T] 氛围 · [N] 雷达 · [M] 音效 · [P] 摄影 · [Esc] 释放鼠标</div>
         <div class="hud-lock-hint hidden" id="hud-lock-hint">点击画面锁定视角</div>
       </div>
 
@@ -180,6 +195,9 @@ export class S1Hud {
     this.starsEl = this.root.querySelector('#hud-stars') as HTMLElement;
     this.cashEl = this.root.querySelector('#hud-cash') as HTMLElement;
     this.wantedStatusEl = this.root.querySelector('#hud-wanted-status') as HTMLElement;
+    this.wantedLabelEl = this.root.querySelector('#hud-wanted-label') as HTMLElement;
+    this.wantedTimerEl = this.root.querySelector('#hud-wanted-timer') as HTMLElement;
+    this.wantedFillEl = this.root.querySelector('#hud-wanted-fill') as HTMLElement;
     this.bannerEl = this.root.querySelector('#hud-banner') as HTMLElement;
     this.bustedWrapEl = this.root.querySelector('#hud-busted-wrap') as HTMLElement;
     this.bustedTextEl = this.root.querySelector('#hud-busted-text') as HTMLElement;
@@ -197,6 +215,7 @@ export class S1Hud {
     this.promptEl = this.root.querySelector('#hud-prompt') as HTMLElement;
     this.lockHintEl = this.root.querySelector('#hud-lock-hint') as HTMLElement;
     this.controlHintEl = this.root.querySelector('#hud-control-hint') as HTMLElement;
+    this.damageVignetteEl = this.root.querySelector('#hud-damage-vignette') as HTMLElement;
     this.toastEl = this.root.querySelector('#hud-toast') as HTMLElement;
     this.speedoEl = this.root.querySelector('#hud-speedo') as HTMLElement;
     this.speedNumEl = this.root.querySelector('#hud-speed-num') as HTMLElement;
@@ -294,7 +313,13 @@ export class S1Hud {
 
     const d = state.driving;
     const wantedLevel = Math.max(0, Math.min(3, state.wanted.stars));
-    this.starsEl.textContent = '★'.repeat(wantedLevel) + '☆'.repeat(3 - wantedLevel);
+    if (wantedLevel !== this.renderedStars) {
+      this.renderedStars = wantedLevel;
+      this.starsEl.innerHTML =
+        '<span class="star-on">★</span>'.repeat(wantedLevel) +
+        '<span class="star-off">☆</span>'.repeat(3 - wantedLevel);
+      this.starsEl.setAttribute('aria-label', `通缉等级 ${wantedLevel}`);
+    }
     this.starsEl.classList.toggle('wanted', wantedLevel > 0);
     this.starsEl.classList.toggle(
       'chased',
@@ -304,21 +329,43 @@ export class S1Hud {
       'evading',
       wantedLevel > 0 && state.wanted.state === 'evading',
     );
-    this.starsEl.setAttribute('aria-label', `通缉等级 ${wantedLevel}`);
     this.cashEl.textContent = `$ ${state.wanted.cash}`;
 
+    const bustedActive = wantedLevel > 0 && state.wanted.bustedProgress > 0.02;
     if (wantedLevel > 0) {
-      const evading = state.wanted.state === 'evading';
-      this.wantedStatusEl.classList.remove('hidden');
+      const evading = !bustedActive && state.wanted.state === 'evading';
+      const heatPct = Math.round(state.wanted.nextStarProgress * 100);
+      this.wantedStatusEl.classList.remove('hidden', 'heat');
       this.wantedStatusEl.classList.toggle('evading', evading);
-      this.wantedStatusEl.textContent = evading
-        ? `已脱离视线 · 摆脱倒计时 ${state.wanted.cooldownRemaining.toFixed(1)}s`
-        : '警方追捕中 · 甩开并脱离视线即可逃脱';
+      this.wantedStatusEl.classList.toggle('busted', bustedActive);
+      if (bustedActive) {
+        this.wantedLabelEl.textContent = `合围逼停 · ${wantedLevel}★ 即将被捕`;
+        this.wantedTimerEl.textContent = `${state.wanted.bustedSecondsLeft.toFixed(1)}s`;
+        this.wantedFillEl.style.width = `${Math.round(state.wanted.bustedProgress * 100)}%`;
+      } else if (evading) {
+        const evadePct = state.wanted.cooldownTotal > 0
+          ? Math.max(0, Math.min(100, (state.wanted.cooldownRemaining / state.wanted.cooldownTotal) * 100))
+          : 0;
+        this.wantedLabelEl.textContent = `已脱离视线 · ${wantedLevel}★ 摆脱中`;
+        this.wantedTimerEl.textContent = `${state.wanted.cooldownRemaining.toFixed(1)}s`;
+        this.wantedFillEl.style.width = `${evadePct.toFixed(1)}%`;
+      } else {
+        this.wantedLabelEl.textContent = wantedLevel < 3 ? `警方追捕 · 下星 ${heatPct}%` : '警方全力追捕 · 最高通缉';
+        this.wantedTimerEl.textContent = `${wantedLevel}★`;
+        this.wantedFillEl.style.width = `${wantedLevel < 3 ? heatPct : 100}%`;
+      }
+    } else if (state.wanted.heat > 0.05) {
+      const heatPct = Math.round(state.wanted.nextStarProgress * 100);
+      this.wantedStatusEl.classList.remove('hidden', 'evading', 'busted');
+      this.wantedStatusEl.classList.add('heat');
+      this.wantedLabelEl.textContent = '警戒热度 · 接近 1★';
+      this.wantedTimerEl.textContent = `${heatPct}%`;
+      this.wantedFillEl.style.width = `${heatPct}%`;
     } else {
       this.wantedStatusEl.classList.add('hidden');
+      this.wantedStatusEl.classList.remove('evading', 'busted', 'heat');
     }
 
-    const bustedActive = wantedLevel > 0 && state.wanted.bustedProgress > 0.02;
     this.bustedWrapEl.classList.toggle('hidden', !bustedActive);
     if (bustedActive) {
       this.bustedTextEl.textContent = `已被警方合围逼停！加速突围 (${state.wanted.bustedSecondsLeft.toFixed(1)}s)`;

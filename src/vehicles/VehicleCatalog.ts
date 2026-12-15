@@ -26,6 +26,7 @@ export interface VehicleHandling {
   suspensionFreq: number;
   suspensionDamp: number;
   hasLightbar: boolean;
+  durability: number;
 }
 
 export interface WheelOffset {
@@ -73,6 +74,7 @@ export const VEHICLE_HANDLING: Record<VehicleTypeId, VehicleHandling> = {
     suspensionFreq: 11.5,
     suspensionDamp: 0.62,
     hasLightbar: false,
+    durability: 300,
   },
   car_sedan: {
     id: 'car_sedan',
@@ -98,6 +100,7 @@ export const VEHICLE_HANDLING: Record<VehicleTypeId, VehicleHandling> = {
     suspensionFreq: 9.0,
     suspensionDamp: 0.56,
     hasLightbar: false,
+    durability: 300,
   },
   car_suv: {
     id: 'car_suv',
@@ -123,6 +126,7 @@ export const VEHICLE_HANDLING: Record<VehicleTypeId, VehicleHandling> = {
     suspensionFreq: 7.6,
     suspensionDamp: 0.5,
     hasLightbar: false,
+    durability: 300,
   },
   car_police: {
     id: 'car_police',
@@ -148,6 +152,7 @@ export const VEHICLE_HANDLING: Record<VehicleTypeId, VehicleHandling> = {
     suspensionFreq: 10.2,
     suspensionDamp: 0.6,
     hasLightbar: true,
+    durability: 300,
   },
 };
 

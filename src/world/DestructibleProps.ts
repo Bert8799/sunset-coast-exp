@@ -260,7 +260,7 @@ export class DestructibleProps {
           } else {
             skidAndSmoke.emitImpactDust(prop.x, prop.y, prop.z, 1.0);
           }
-          onHit?.({ prop, byPlayer: candidate.isPlayerControlled });
+          onHit?.({ prop, byPlayer: candidate.isPlayerControlled && speed >= 2.0 });
           break;
         }
         continue;

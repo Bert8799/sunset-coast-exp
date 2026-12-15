@@ -376,20 +376,20 @@ function detectLightAnchors(root: THREE.Object3D, definition: VehicleDefinition)
   };
 }
 
-const burntFinish = new THREE.MeshStandardMaterial({ color: 0x2c2527, roughness: .96 });
-
 export class VehicleVisuals {
-  private readonly finishes = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
-
-  setWrecked(wrecked: boolean) {
-    if (wrecked) {
-      this.lightbarActive = this.lightsOn = false;
-      this.headlightRig.visible = false;
-      for (const halo of [...this.brakeHalos, ...this.reverseHalos]) halo.visible = false;
-    }
-    this.finishes.forEach((material, mesh) => {
-      mesh.material = wrecked ? burntFinish : material;
-    });
+  /** Extinguish every light without changing the car's paint into a burnt shell. */
+  setDestroyed() {
+    this.lightbarActive = this.lightsOn = false;
+    this.headlightRig.visible = false;
+    this.beamOpacity.value = 0;
+    this.flareMaterial.opacity = 0;
+    this.brakeHaloMaterial.opacity = 0;
+    this.reverseHaloMaterial.opacity = 0;
+    for (const halo of [...this.brakeHalos, ...this.reverseHalos]) halo.visible = false;
+    for (const material of this.headlightMaterials) material.emissiveIntensity = 0;
+    for (const material of this.brakeMaterials) material.emissiveIntensity = 0;
+    for (const material of this.lightbarRedMaterials) material.emissiveIntensity = 0;
+    for (const material of this.lightbarBlueMaterials) material.emissiveIntensity = 0;
   }
 
   public readonly root: THREE.Object3D;
@@ -492,7 +492,6 @@ export class VehicleVisuals {
       } else if (object.material) {
         object.material = tinted(object.material);
       }
-      this.finishes.set(object, object.material);
     });
 
     this.anchors = detectLightAnchors(root, definition);

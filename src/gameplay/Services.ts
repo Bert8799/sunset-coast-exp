@@ -21,11 +21,11 @@ export function serviceAction(
   if (condition) return `${condition} · ${action} ${price}`;
   const meter = vehicle?.durability ?? health;
   if (pressed) {
-    if (meter.points >= 100) toast(cafe ? '生命值已满' : '车辆无需维修');
+    if (meter.points >= meter.maxPoints) toast(cafe ? '生命值已满' : '车辆无需维修');
     else if (wallet.cash < site.price) toast(`现金不足 · 需要 ${price}`);
     else {
       wallet.addCash(-site.price);
-      meter.points = 100;
+      meter.points = meter.maxPoints;
       toast(`${cafe ? '生命已恢复' : '车辆已修复'} · −${price}`);
     }
   }

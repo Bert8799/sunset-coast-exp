@@ -75,8 +75,8 @@ const DRIVING_FOV = 70;
 const DRIVING_MIN_DISTANCE = 7.6;
 const DRIVING_MAX_DISTANCE = 9.0;
 const DRIVING_BASE_DISTANCE = 8.2;
-const BODY_WIDTH_FACTOR = 0.85;
-const BODY_LENGTH_FACTOR = 0.96;
+const BODY_WIDTH_FACTOR = 0.92;
+const BODY_LENGTH_FACTOR = 0.98;
 
 function shortestAngleDifference(from: number, to: number): number {
   let difference = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -106,6 +106,15 @@ export class InteractionController {
   public wantedLevel = 0;
   public onCarjack: ((vehicle: VehicleEntity) => void) | null = null;
   public onImpact: ((impactSpeed: number) => void) | null = null;
+  public onVehicleCollision:
+    | ((
+        a: VehicleEntity,
+        b: VehicleEntity,
+        impactSpeed: number,
+        aToward: number,
+        bToward: number,
+      ) => void)
+    | null = null;
 
   private readonly driverTemplate: THREE.Object3D | null;
   private readonly driverAnimations: THREE.AnimationClip[];
@@ -161,7 +170,7 @@ export class InteractionController {
           const visuals = await VehicleVisuals.create(assets, definition, spawn.paintHex);
           visuals.sync(physics, 0.016, 0);
           return {
-            durability: new Health(),
+            durability: new Health(definition.handling.durability),
             originMode: spawn.driverMode ?? 'parked',
             id: `${spawn.typeId}_${index}`,
             typeId: spawn.typeId,
@@ -324,7 +333,7 @@ export class InteractionController {
     unit.visuals.shadow.visible = true;
     unit.physics.position.set(x, collision.getGroundHeight(x, z), z);
     unit.physics.yaw = yaw;
-    unit.physics.recover(collision);
+    unit.physics.recover(collision, unit.id);
     unit.physics.position.set(x, collision.getGroundHeight(x, z), z);
     unit.physics.yaw = yaw;
     unit.visuals.lightsOn = true;
@@ -342,10 +351,11 @@ export class InteractionController {
     unit.visuals.lightbarActive = false;
   }
 
-  public refreshCollisionBoxes(collision: CollisionWorld, includeActive = false): void {
+  public refreshCollisionBoxes(collision: CollisionWorld): void {
     this.dynamicBoxes.length = 0;
     for (const vehicle of this.vehicles) {
-      if (vehicle === this.activeVehicle && !includeActive) continue;
+      // Every live vehicle — including the driven one — gets a volume. Owners
+      // ignore their own box through the physics step's owner id.
       if (vehicle.driverMode === 'pool' || vehicle.driverMode === 'removed') continue;
       const bounds = vehicle.physics.definition.entry.bounds;
       this.dynamicBoxes.push({
@@ -382,7 +392,7 @@ export class InteractionController {
         this.toastCallback?.(active.visuals.lightsOn ? '车灯已开启' : '车灯已关闭', 1.8);
       }
       if (input.consumePressed('KeyR')) {
-        active.physics.recover(collision);
+        active.physics.recover(collision, active.id);
         this.toastCallback?.('车辆已复位', 1.8);
       }
     }
@@ -455,55 +465,151 @@ export class InteractionController {
     this.lastTwilightFactor = twilightFactor;
   }
 
-  public resolveVehicleImpacts(): void {
+  public resolveVehicleImpacts(collision?: CollisionWorld): void {
     const count = this.vehicles.length;
-    for (let i = 0; i < count; i++) {
-      const a = this.vehicles[i]!;
-      if (!a.durability.points || a.driverMode === 'pool') continue;
-      for (let j = i + 1; j < count; j++) {
-        const b = this.vehicles[j]!;
-        if (!b.durability.points || b.driverMode === 'pool') continue;
-        const dx = b.physics.position.x - a.physics.position.x;
-        const dz = b.physics.position.z - a.physics.position.z;
-        const distSq = dx * dx + dz * dz;
-        if (distSq > 26 || distSq < 1e-4) continue;
-        const radSum = a.physics.getAxleRadius() + b.physics.getAxleRadius() + 0.55;
-        const dist = Math.sqrt(distSq);
-        if (dist >= radSum) continue;
+    const contactPairs = new Set<number>();
 
-        const nx = dx / dist;
-        const nz = dz / dist;
-        const relVx = b.physics.velX - a.physics.velX;
-        const relVz = b.physics.velZ - a.physics.velZ;
-        const approach = relVx * nx + relVz * nz;
-        if (approach >= -0.8) continue;
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < count; i++) {
+        const a = this.vehicles[i]!;
+        if (a.driverMode === 'pool' || a.driverMode === 'removed') continue;
+        for (let j = i + 1; j < count; j++) {
+          const b = this.vehicles[j]!;
+          if (b.driverMode === 'pool' || b.driverMode === 'removed') continue;
+          const dx = b.physics.position.x - a.physics.position.x;
+          const dz = b.physics.position.z - a.physics.position.z;
+          if (dx * dx + dz * dz > 36) continue;
 
-        const invMassA = 1 / a.physics.definition.handling.mass;
-        const invMassB = 1 / b.physics.definition.handling.mass;
-        const impulse = (-(1 + 0.32) * approach) / (invMassA + invMassB);
-        const dvA = impulse * invMassA;
-        const dvB = impulse * invMassB;
+          const overlap = this.vehicleOverlap(a, b, 0.025);
+          if (!overlap) continue;
 
-        a.physics.velX -= nx * dvA;
-        a.physics.velZ -= nz * dvA;
-        b.physics.velX += nx * dvB;
-        b.physics.velZ += nz * dvB;
+          const nx = overlap.nx;
+          const nz = overlap.nz;
+          const massA = a.driverMode === 'wreck' ? a.physics.definition.handling.mass * 2.5 : a.physics.definition.handling.mass;
+          const massB = b.driverMode === 'wreck' ? b.physics.definition.handling.mass * 2.5 : b.physics.definition.handling.mass;
+          const invMassA = 1 / massA;
+          const invMassB = 1 / massB;
+          const invMassSum = invMassA + invMassB;
+          const shareA = invMassA / invMassSum;
+          const shareB = invMassB / invMassSum;
 
-        const impactSpeed = -approach;
-        if (impactSpeed > 5) a.physics.onHardImpact?.(impactSpeed, b.id);
-        if (impactSpeed > 4.5) {
-          this.skidAndSmoke.emitImpactDust(
-            (a.physics.position.x + b.physics.position.x) * 0.5,
-            Math.max(a.physics.position.y, b.physics.position.y) + 0.3,
-            (a.physics.position.z + b.physics.position.z) * 0.5,
-            Math.min(1.4, impactSpeed / 12),
-          );
-          if (a === this.activeVehicle || b === this.activeVehicle) {
-            this.onImpact?.(impactSpeed);
+          const push = Math.max(0, overlap.depth - 0.005);
+          if (push > 0) {
+            a.physics.position.x -= nx * push * shareA;
+            a.physics.position.z -= nz * push * shareA;
+            b.physics.position.x += nx * push * shareB;
+            b.physics.position.z += nz * push * shareB;
+            if (collision) {
+              const ra = collision.resolveHorizontalCircle(
+                a.physics.position.x,
+                a.physics.position.z,
+                a.physics.getAxleRadius(),
+                a.id,
+              );
+              a.physics.position.x = ra.x;
+              a.physics.position.z = ra.z;
+              const rb = collision.resolveHorizontalCircle(
+                b.physics.position.x,
+                b.physics.position.z,
+                b.physics.getAxleRadius(),
+                b.id,
+              );
+              b.physics.position.x = rb.x;
+              b.physics.position.z = rb.z;
+            }
+          }
+
+          const aToward = a.physics.velX * nx + a.physics.velZ * nz;
+          const bToward = -(b.physics.velX * nx + b.physics.velZ * nz);
+          const approach = (b.physics.velX - a.physics.velX) * nx + (b.physics.velZ - a.physics.velZ) * nz;
+          if (approach < -0.15) {
+            const impactSpeed = -approach;
+            const pairKey = i * 1024 + j;
+            const firstHit = !contactPairs.has(pairKey);
+            if (firstHit) {
+              contactPairs.add(pairKey);
+              this.onVehicleCollision?.(a, b, impactSpeed, aToward, bToward);
+              if (impactSpeed > 5 && a.durability.points && b.durability.points) {
+                a.physics.onHardImpact?.(impactSpeed, b.id);
+              }
+              if (impactSpeed > 4.5) {
+                this.skidAndSmoke.emitImpactDust(
+                  (a.physics.position.x + b.physics.position.x) * 0.5,
+                  Math.max(a.physics.position.y, b.physics.position.y) + 0.3,
+                  (a.physics.position.z + b.physics.position.z) * 0.5,
+                  Math.min(1.4, impactSpeed / 12),
+                );
+                if (a === this.activeVehicle || b === this.activeVehicle) {
+                  this.onImpact?.(impactSpeed);
+                }
+              }
+            }
+
+            const restitution = impactSpeed > 7 ? 0.34 : 0.2;
+            const impulse = (-(1 + restitution) * approach) / invMassSum;
+            const dvA = impulse * invMassA;
+            const dvB = impulse * invMassB;
+
+            a.physics.velX -= nx * dvA;
+            a.physics.velZ -= nz * dvA;
+            b.physics.velX += nx * dvB;
+            b.physics.velZ += nz * dvB;
           }
         }
       }
     }
+
+    for (const vehicle of this.vehicles) {
+      if (vehicle.driverMode === 'pool' || vehicle.driverMode === 'removed') continue;
+      vehicle.visuals.sync(vehicle.physics, 0, this.lastTwilightFactor);
+    }
+  }
+
+  /** Minimum-penetration SAT for two oriented vehicle bodies. */
+  private vehicleOverlap(
+    a: VehicleEntity,
+    b: VehicleEntity,
+    margin = 0,
+  ): { nx: number; nz: number; depth: number } | null {
+    const aBounds = a.physics.definition.entry.bounds;
+    const bBounds = b.physics.definition.entry.bounds;
+    const aHalfW = aBounds.width * BODY_WIDTH_FACTOR * 0.5 + margin;
+    const aHalfL = aBounds.length * BODY_LENGTH_FACTOR * 0.5 + margin;
+    const bHalfW = bBounds.width * BODY_WIDTH_FACTOR * 0.5 + margin;
+    const bHalfL = bBounds.length * BODY_LENGTH_FACTOR * 0.5 + margin;
+    const ac = Math.cos(a.physics.yaw);
+    const as = Math.sin(a.physics.yaw);
+    const bc = Math.cos(b.physics.yaw);
+    const bs = Math.sin(b.physics.yaw);
+    const axes: ReadonlyArray<readonly [number, number]> = [
+      [ac, -as],
+      [as, ac],
+      [bc, -bs],
+      [bs, bc],
+    ];
+    const dx = b.physics.position.x - a.physics.position.x;
+    const dz = b.physics.position.z - a.physics.position.z;
+    let minimum = Infinity;
+    let nx = 0;
+    let nz = 0;
+    for (const [ux, uz] of axes) {
+      const aExtent = Math.abs(ac * ux - as * uz) * aHalfW +
+        Math.abs(as * ux + ac * uz) * aHalfL;
+      const bExtent = Math.abs(bc * ux - bs * uz) * bHalfW +
+        Math.abs(bs * ux + bc * uz) * bHalfL;
+      const distance = Math.abs(dx * ux + dz * uz);
+      const overlap = aExtent + bExtent - distance;
+      if (overlap <= 0) return null;
+      if (overlap < minimum) {
+        minimum = overlap;
+        const proj = dx * ux + dz * uz;
+        const sign = Math.abs(proj) > 1e-5 ? (proj >= 0 ? 1 : -1) : 1;
+        nx = ux * sign;
+        nz = uz * sign;
+      }
+    }
+    if (!Number.isFinite(minimum)) return null;
+    return { nx, nz, depth: minimum };
   }
 
   public getHudSnapshot(player: PlayerController): VehicleHudSnapshot {
@@ -527,7 +633,9 @@ export class InteractionController {
         gear = `D${Math.min(5, Math.max(1, Math.ceil(ratio * 5)))}`;
       }
       return {
-        durability: Math.ceil(this.activeVehicle.durability.points),
+        durability: Math.round(
+          (this.activeVehicle.durability.points / this.activeVehicle.durability.maxPoints) * 100,
+        ),
         isDriving: true,
         label: this.activeVehicle.label,
         typeId: this.activeVehicle.typeId,
@@ -655,7 +763,12 @@ export class InteractionController {
       -Math.cos(this.driveCamYaw) * cosPitch,
     ).normalize();
 
-    const hit = collision.raycastCamera(this.lookTarget, this.cameraDirection, desiredDistance);
+    const hit = collision.raycastCamera(
+      this.lookTarget,
+      this.cameraDirection,
+      desiredDistance,
+      vehicle.id,
+    );
     const distance = hit !== null ? Math.max(2.2, hit - 0.45) : desiredDistance;
     this.cameraPosition.copy(this.lookTarget).addScaledVector(this.cameraDirection, distance);
     const floor = collision.getGroundHeight(this.cameraPosition.x, this.cameraPosition.z) + 0.55;

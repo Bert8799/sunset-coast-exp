@@ -295,7 +295,12 @@ export class PlayerController {
     if (this.grounded) this.position.y = groundHeight;
     this.shadow.position.y = groundHeight - this.position.y + .038;
     this.contactShadow.visible = this.grounded;
-    if (this.combat.swing) this.yaw = cameraYaw;
+    if (
+      this.combat.swing ||
+      (this.combat.equipment !== 'fists' && input.isPointerLocked() && !this.moving)
+    ) {
+      this.yaw = cameraYaw;
+    }
     this.root.position.set(this.position.x, this.position.y, this.position.z);
     this.root.rotation.y = this.yaw;
     const shadowOffset = 0.22;
