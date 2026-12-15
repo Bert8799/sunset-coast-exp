@@ -7,7 +7,6 @@ import {
   BEACH_Y,
   PARK_Y,
   ROUNDABOUT_INNER_R,
-  SIDEWALK_Y,
   getGroundHeight,
 } from './WorldLayout';
 
@@ -1101,62 +1100,93 @@ function buildWayfindingPylon(
   materials: MaterialSet,
 ): { group: THREE.Group; circle: CircleCollider; interactable: Interactable } {
   const group = new THREE.Group();
-  group.position.set(47.5, SIDEWALK_Y, 99.5);
+  group.position.set(53.0, PARK_Y, 91.5);
+  group.rotation.y = -1.1;
   group.name = 'OceanDriveWayfinding';
 
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.22, 10), materials.trim);
-  base.position.y = 0.11;
-  base.castShadow = true;
-  group.add(base);
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 2.15, 8), materials.metal);
-  shaft.position.y = 1.2;
-  shaft.castShadow = true;
-  group.add(shaft);
-
+  const stoneMaterial = assets.trackMaterial(
+    new THREE.MeshStandardMaterial({ color: 0x6d6256, roughness: 0.88, metalness: 0.04 }),
+  );
+  const brassMaterial = assets.trackMaterial(
+    new THREE.MeshStandardMaterial({ color: 0xb98b4a, roughness: 0.34, metalness: 0.7 }),
+  );
   const panelTexture = createNeonPanelTexture('OCEAN DRIVE', '#35e6d0', ['海洋大道 · 落日海岸']);
   const panelMaterial = assets.trackMaterial(
     new THREE.MeshStandardMaterial({
       map: panelTexture,
       emissiveMap: panelTexture,
       emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.75,
-      roughness: 0.36,
+      emissiveIntensity: 0.72,
+      roughness: 0.4,
       metalness: 0.08,
     }),
   );
-  const backing = new THREE.Mesh(
-    new THREE.BoxGeometry(0.17, 0.82, 1.62),
-    assets.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x142033, roughness: 0.5, metalness: 0.2 }),
-    ),
+
+  const plinth = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.5, 0.64, 0.2, 12),
+    stoneMaterial,
   );
-  backing.position.y = 2.1;
+  plinth.position.y = 0.1;
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+  group.add(plinth);
+
+  const bevel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.42, 0.5, 0.14, 12),
+    stoneMaterial,
+  );
+  bevel.position.y = 0.27;
+  bevel.castShadow = true;
+  bevel.receiveShadow = true;
+  group.add(bevel);
+
+  const collar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.2, 0.24, 0.16, 12),
+    brassMaterial,
+  );
+  collar.position.y = 0.42;
+  collar.castShadow = true;
+  group.add(collar);
+
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.12, 1.75, 10),
+    materials.metal,
+  );
+  shaft.position.y = 1.33;
+  shaft.castShadow = true;
+  group.add(shaft);
+
+  const backing = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.96, 1.9), brassMaterial);
+  backing.position.y = 2.68;
   backing.castShadow = true;
   group.add(backing);
 
   for (const side of [-1, 1] as const) {
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.54, 0.74), panelMaterial);
-    panel.position.set(side * 0.092, 2.1, 0);
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.68, 0.82), panelMaterial);
+    panel.position.set(side * 0.053, 2.68, 0);
     panel.rotation.y = side < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
     group.add(panel);
   }
 
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 1.82), materials.trim);
-  cap.position.y = 2.56;
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 0.12, 8), brassMaterial);
+  cap.position.y = 3.22;
   cap.castShadow = true;
   group.add(cap);
-  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, 0.52), materials.trim);
-  fin.position.y = 2.83;
-  fin.castShadow = true;
-  group.add(fin);
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), brassMaterial);
+  finial.position.y = 3.36;
+  finial.castShadow = true;
+  group.add(finial);
+
+  const contactShadow = createGroundShadow(assets, 2.0, 2.0, 0.45);
+  group.add(contactShadow);
 
   return {
     group,
-    circle: { x: 47.5, z: 99.5, radius: 0.34 },
+    circle: { x: 53.0, z: 91.5, radius: 0.62 },
     interactable: {
-      x: 47.5,
-      z: 99.5,
-      radius: 7.2,
+      x: 53.0,
+      z: 91.5,
+      radius: 8.0,
       label: '海洋大道',
       prompt: '查看路牌',
       detail: '海洋大道 · 黄金时刻 18:42，西侧酒店群，东侧白沙滩',
@@ -1164,19 +1194,21 @@ function buildWayfindingPylon(
   };
 }
 
-function buildDistantSkyline(assets: AssetLoader): THREE.Mesh {
+function buildDistantSkyline(
+  assets: AssetLoader,
+): { mesh: THREE.Mesh; material: THREE.MeshStandardMaterial } {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 512;
   const context = canvas.getContext('2d');
   if (context) {
-    context.fillStyle = '#4a4660';
+    context.fillStyle = '#5a5670';
     context.fillRect(0, 0, 256, 512);
-    for (let y = 18; y < 500; y += 20) {
-      for (let x = 10; x < 248; x += 24) {
-        const lit = (x * 13 + y * 7) % 11 < 4;
-        context.fillStyle = lit ? 'rgba(255, 210, 140, 0.58)' : 'rgba(35, 32, 50, 0.72)';
-        context.fillRect(x, y, 14, 9);
+    for (let y = 20; y < 500; y += 22) {
+      for (let x = 12; x < 246; x += 26) {
+        const lit = (x * 13 + y * 7) % 13 < 3;
+        context.fillStyle = lit ? 'rgba(255, 214, 148, 0.45)' : 'rgba(42, 40, 58, 0.55)';
+        context.fillRect(x, y, 12, 7);
       }
     }
   }
@@ -1186,16 +1218,16 @@ function buildDistantSkyline(assets: AssetLoader): THREE.Mesh {
   texture.wrapT = THREE.RepeatWrapping;
 
   const towerPositions: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [-250, -160, 26, 46, 24],
-    [-264, -86, 22, 62, 22],
-    [-258, 22, 28, 52, 24],
-    [-270, 124, 24, 68, 22],
-    [-246, 196, 22, 40, 20],
-    [-100, -258, 24, 50, 22],
-    [0, -268, 22, 58, 22],
-    [-54, 266, 26, 54, 22],
-    [26, 260, 22, 44, 20],
-    [-160, -248, 24, 62, 22],
+    [-254, -175, 26, 48, 24],
+    [-268, -96, 22, 64, 22],
+    [-260, -18, 28, 56, 24],
+    [-274, 62, 24, 70, 22],
+    [-256, 144, 24, 52, 22],
+    [-248, 206, 22, 42, 20],
+    [-190, -264, 24, 50, 22],
+    [-112, -268, 22, 56, 22],
+    [-142, 266, 26, 54, 22],
+    [-72, 262, 22, 44, 20],
   ];
 
   const geometries: THREE.BufferGeometry[] = [];
@@ -1216,14 +1248,14 @@ function buildDistantSkyline(assets: AssetLoader): THREE.Mesh {
       map: texture,
       emissiveMap: texture,
       emissive: new THREE.Color(0xffc988),
-      emissiveIntensity: 0.18,
+      emissiveIntensity: 0.05,
       roughness: 0.86,
       metalness: 0.05,
     }),
   );
   const mesh = new THREE.Mesh(mergeAll(geometries), material);
   mesh.name = 'DistantSkyline';
-  return mesh;
+  return { mesh, material };
 }
 
 export async function buildLandmarks(assets: AssetLoader): Promise<LandmarksResult> {
@@ -1366,9 +1398,11 @@ export async function buildLandmarks(assets: AssetLoader): Promise<LandmarksResu
   circles.push(pylon.circle);
   interactables.push(pylon.interactable);
 
-  group.add(buildDistantSkyline(assets));
+  const skyline = buildDistantSkyline(assets);
+  group.add(skyline.mesh);
 
   neonPanels.push(monument.neonMaterial);
+  let landmarkTwilight = 0;
 
   const twilightMaterials = new Set<THREE.MeshStandardMaterial>();
   group.traverse((object) => {
@@ -1405,13 +1439,16 @@ export async function buildLandmarks(assets: AssetLoader): Promise<LandmarksResu
         flag.geometry.computeVertexNormals();
       }
       for (const material of neonPanels) {
-        material.emissiveIntensity = 0.7 + Math.sin(elapsed * 1.4) * 0.04;
+        material.emissiveIntensity =
+          THREE.MathUtils.lerp(0.25, 2.4, landmarkTwilight) + Math.sin(elapsed * 1.4) * 0.04;
       }
     },
     setTwilightFactor: (factor: number) => {
       const t = THREE.MathUtils.clamp(factor, 0, 1);
+      landmarkTwilight = t;
+      skyline.material.emissiveIntensity = THREE.MathUtils.lerp(0.05, 1.1, t);
       for (const material of twilightMaterials) {
-        material.emissiveIntensity = THREE.MathUtils.lerp(0.75, 2.4, t);
+        material.emissiveIntensity = THREE.MathUtils.lerp(0.25, 2.4, t);
       }
     },
   };

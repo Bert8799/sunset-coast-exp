@@ -4,6 +4,14 @@ import { type WantedSystem } from '../gameplay/WantedSystem';
 import { type VehicleEntity } from '../vehicles/InteractionController';
 import { type VehicleControlInput } from '../vehicles/VehiclePhysics';
 import { type PoliceSpawnView, type RoadGraph } from './RoadGraph';
+import {
+  PLAY_MAX_X,
+  RAMP_HALF_WIDTH,
+  RAMP_START_X,
+  RAMP_ZS,
+  SEAWALL_X,
+  getOceanDriveCenterX,
+} from '../world/WorldLayout';
 
 interface PoliceUnit {
   entity: VehicleEntity;
@@ -87,6 +95,7 @@ export class PoliceDirector {
     collision: CollisionWorld,
     playerOnFoot: boolean,
     camera?: THREE.PerspectiveCamera,
+    twilightFactor = 0,
   ): { minPoliceDistance: number; hasVisualContact: boolean } {
     const step = Math.min(dt, 0.05);
     for (let i = this.units.length - 1; i >= 0; i--) {
@@ -195,7 +204,7 @@ export class PoliceDirector {
         collision,
       );
       physics.step(step, control, collision, unit.entity.id);
-      unit.entity.visuals.sync(physics, step, 0.8);
+      unit.entity.visuals.sync(physics, step, twilightFactor);
     }
 
     return { minPoliceDistance: minDistance, hasVisualContact: visualContact };
@@ -363,9 +372,44 @@ export class PoliceDirector {
         targetZ += playerForwardZ * 7.5;
       }
     }
-    targetX = Math.min(targetX, 150);
+    targetX = Math.min(targetX, PLAY_MAX_X - 3);
 
-    if (
+    // Route across the nearest seawall ramp if player and police are on opposite sides.
+    const policeOnBeach = physics.position.x >= SEAWALL_X - 0.5;
+    const playerOnBeach = playerPosition.x >= SEAWALL_X - 0.5;
+    if (policeOnBeach !== playerOnBeach) {
+      let nearestRampZ: number = RAMP_ZS[1];
+      let bestScore = Infinity;
+      for (const rz of RAMP_ZS) {
+        const score = Math.abs(physics.position.z - rz) * 0.7 + Math.abs(playerPosition.z - rz) * 0.3;
+        if (score < bestScore) {
+          bestScore = score;
+          nearestRampZ = rz;
+        }
+      }
+      const alignedWithRamp = Math.abs(physics.position.z - nearestRampZ) <= RAMP_HALF_WIDTH - 2.0;
+      if (!alignedWithRamp) {
+        if (!policeOnBeach && physics.position.x < 24) {
+          const wp = this.graph.findNextWaypointToward(
+            physics.position.x,
+            physics.position.z,
+            getOceanDriveCenterX(nearestRampZ) + 2,
+            nearestRampZ,
+          );
+          targetX = wp.x;
+          targetZ = wp.z;
+        } else if (!policeOnBeach) {
+          targetX = getOceanDriveCenterX(nearestRampZ) + 2;
+          targetZ = nearestRampZ;
+        } else {
+          targetX = SEAWALL_X + 6.0;
+          targetZ = nearestRampZ;
+        }
+      } else {
+        targetX = playerOnBeach ? SEAWALL_X + 4 : RAMP_START_X - 5;
+        targetZ = nearestRampZ;
+      }
+    } else if (
       !this.hasLineOfSight(physics.position.x, physics.position.z, targetX, targetZ, collision, unit.entity.id) &&
       distance > 16
     ) {

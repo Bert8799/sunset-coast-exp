@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { type AssetLoader } from '../core/AssetLoader';
 import { type BoxCollider, type CircleCollider, type CollisionWorld } from './CollisionWorld';
 import { getGroundHeight } from './WorldLayout';
+import { SUN_SHADOW_DIR_X, SUN_SHADOW_DIR_Z, SUN_SHADOW_YAW } from './SunShadow';
 import { type VehiclePhysics } from '../vehicles/VehiclePhysics';
 import { type SkidAndSmoke } from '../vehicles/SkidAndSmoke';
 
@@ -99,7 +100,7 @@ interface LoungerProp {
 const FLOOR_EPSILON = 0.002;
 const GRAVITY = 15.5;
 const RESTITUTION = 0.28;
-const MAX_BEACH_X = 146;
+const MAX_BEACH_X = 123;
 
 function createShadowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -632,9 +633,14 @@ export class BeachDressing {
     for (const umbrella of this.umbrellas) {
       const pole = umbrella.pole;
       const ground = getGroundHeight(pole.x, pole.z);
-      this.dummy.position.set(pole.x, ground + 0.028, pole.z);
-      this.dummy.rotation.set(0, pole.yaw, 0);
-      this.dummy.scale.setScalar(pole.intact ? 1 : 0.72);
+      const scale = pole.intact ? 1 : 0.72;
+      this.dummy.position.set(
+        pole.x + SUN_SHADOW_DIR_X * 1.7 * scale,
+        ground + 0.028,
+        pole.z + SUN_SHADOW_DIR_Z * 1.7 * scale,
+      );
+      this.dummy.rotation.set(0, SUN_SHADOW_YAW, 0);
+      this.dummy.scale.set(1.2 * scale, 1, 2.25 * scale);
       this.dummy.updateMatrix();
       this.shadow.setMatrixAt(umbrella.pole.spotIndex, this.dummy.matrix);
     }

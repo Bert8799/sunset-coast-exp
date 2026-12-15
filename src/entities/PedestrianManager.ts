@@ -3,6 +3,7 @@ import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.j
 import { type AssetLoader } from '../core/AssetLoader';
 import { type CollisionWorld } from '../world/CollisionWorld';
 import { getGroundHeight } from '../world/WorldLayout';
+import { SUN_SHADOW_YAW } from '../world/SunShadow';
 import { type VehiclePhysics } from '../vehicles/VehiclePhysics';
 
 type PedestrianAnimation = 'Idle' | 'Walk' | 'Run';
@@ -52,22 +53,22 @@ const SHIRTS = [
 ] as const;
 
 const ROUTES: readonly RouteSpec[] = [
-  { waypoints: [{ x: 54, z: 92 }, { x: 54, z: 64 }] },
-  { waypoints: [{ x: 58, z: 76 }, { x: 58, z: 104 }] },
-  { waypoints: [{ x: 50, z: 84 }, { x: 66, z: 84 }] },
-  { waypoints: [{ x: 52, z: 40 }, { x: 52, z: 10 }] },
-  { waypoints: [{ x: 64, z: 20 }, { x: 64, z: -15 }] },
-  { waypoints: [{ x: 60, z: -30 }, { x: 60, z: -5 }] },
-  { waypoints: [{ x: 62, z: -40 }, { x: 62, z: -90 }] },
-  { waypoints: [{ x: 58, z: -120 }, { x: 68, z: -170 }] },
+  { waypoints: [{ x: 55.5, z: 92 }, { x: 55.5, z: 62 }] },
+  { waypoints: [{ x: 55.5, z: 74 }, { x: 55.5, z: 100 }] },
+  { waypoints: [{ x: 46.2, z: 83.5 }, { x: 67.5, z: 83.5 }] },
+  { waypoints: [{ x: 46.0, z: 46 }, { x: 46.0, z: 12 }] },
+  { waypoints: [{ x: 64.5, z: 42 }, { x: 64.5, z: 14 }] },
+  { waypoints: [{ x: 64.5, z: -14 }, { x: 64.5, z: -42 }] },
+  { waypoints: [{ x: 55.5, z: -40 }, { x: 55.5, z: -90 }] },
+  { waypoints: [{ x: 55.5, z: -124 }, { x: 55.5, z: -176 }] },
   { waypoints: [{ x: 86, z: 86 }, { x: 96, z: 70 }] },
   { waypoints: [{ x: 92, z: 100 }, { x: 84, z: 92 }] },
   { waypoints: [{ x: 104, z: 116 }, { x: 110, z: 104 }] },
-  { waypoints: [{ x: 80, z: 40 }, { x: 90, z: 50 }] },
+  { waypoints: [{ x: 80, z: 40 }, { x: 92, z: 48 }] },
   { waypoints: [{ x: 90, z: -20 }, { x: 100, z: -60 }] },
   { waypoints: [{ x: 80, z: -110 }, { x: 92, z: -140 }] },
-  { waypoints: [{ x: 87, z: 60 }, { x: 90, z: 52 }] },
-  { waypoints: [{ x: 63, z: 54 }, { x: 61, z: 61 }] },
+  { waypoints: [{ x: 92, z: 60 }, { x: 96, z: 48 }] },
+  { waypoints: [{ x: 64.5, z: 48 }, { x: 64.5, z: 66 }] },
   { waypoints: [{ x: -142, z: -80 }, { x: -142, z: -20 }] },
   { waypoints: [{ x: -82, z: 20 }, { x: -82, z: 80 }] },
   { waypoints: [{ x: 8, z: 32 }, { x: 32, z: 8 }] },
@@ -77,7 +78,7 @@ const ROUTES: readonly RouteSpec[] = [
   { waypoints: [{ x: -82, z: -120 }, { x: -82, z: -170 }] },
   { waypoints: [{ x: 24, z: 60 }], idle: true, yaw: -1.2 },
   { waypoints: [{ x: 24, z: 48 }], idle: true, yaw: -1.05 },
-  { waypoints: [{ x: 100, z: 60 }, { x: 110, z: 30 }] },
+  { waypoints: [{ x: 100, z: 60 }, { x: 106, z: 30 }] },
 ];
 
 interface PedestrianAgent {
@@ -100,6 +101,11 @@ interface PedestrianAgent {
   walkSpeed: number;
   runSpeed: number;
   hitCooldown: number;
+  avoidSign: 1 | -1;
+  stuckTimer: number;
+  detourTimer: number;
+  detourX: number;
+  detourZ: number;
 }
 
 function shortestAngleDifference(from: number, to: number): number {
@@ -221,10 +227,15 @@ export class PedestrianManager {
         walkSpeed: 1.35 + Math.random() * 0.5,
         runSpeed: 5.2 + Math.random() * 1.0,
         hitCooldown: 0,
+        avoidSign: index % 2 === 0 ? 1 : -1,
+        stuckTimer: 0,
+        detourTimer: 0,
+        detourX: Math.sin(yaw),
+        detourZ: Math.cos(yaw),
       });
     });
 
-    const shadowGeometry = new THREE.PlaneGeometry(1.35, 0.72);
+    const shadowGeometry = new THREE.PlaneGeometry(1.95, 1.2);
     shadowGeometry.rotateX(-Math.PI / 2);
     const shadowMaterial = assets.trackMaterial(
       new THREE.MeshBasicMaterial({
@@ -251,6 +262,18 @@ export class PedestrianManager {
 
   public getCount(): number {
     return this.agents.length;
+  }
+
+  public getStuckCount(): number {
+    let stuck = 0;
+    for (const agent of this.agents) {
+      if (agent.state === 'stroll' && agent.stuckTimer > 0.5) stuck++;
+    }
+    return stuck;
+  }
+
+  public getAgentPositions(): Array<{ x: number; z: number; state: PedestrianState; stuckTimer: number }> {
+    return this.agents.map((a) => ({ x: a.x, z: a.z, state: a.state, stuckTimer: a.stuckTimer }));
   }
 
   public getClosestDistanceTo(x: number, z: number): number {
@@ -288,7 +311,7 @@ export class PedestrianManager {
         const overlap = minimumDistance - distance;
         const pedestrianPush = Math.min(0.24, overlap * 0.32);
         if (pedestrianPush > 1e-4) {
-          let nextX = Math.min(144, agent.x - normalX * pedestrianPush);
+          let nextX = Math.min(117, agent.x - normalX * pedestrianPush);
           let nextZ = agent.z - normalZ * pedestrianPush;
           if (collision) {
             const result = collision.resolveHorizontalCircle(nextX, nextZ, PED_RADIUS);
@@ -379,7 +402,15 @@ export class PedestrianManager {
         desiredAnimation = 'Run';
         if (agent.fleeTimer <= 0) {
           agent.state = agent.waypoints.length > 1 ? 'stroll' : 'idle';
+          agent.stuckTimer = 0;
+          agent.detourTimer = 0;
         }
+      } else if (agent.detourTimer > 0) {
+        agent.detourTimer -= step;
+        moveX = agent.detourX;
+        moveZ = agent.detourZ;
+        speed = agent.walkSpeed;
+        desiredAnimation = 'Walk';
       } else if (agent.state === 'stroll' && agent.waypoints.length > 1) {
         const target = agent.waypoints[agent.waypointIndex]!;
         const dx = target.x - agent.x;
@@ -403,15 +434,31 @@ export class PedestrianManager {
       }
 
       if (speed > 0) {
+        if (collision) {
+          const steered = collision.steerAroundObstacles(
+            agent.x,
+            agent.z,
+            moveX,
+            moveZ,
+            PED_RADIUS,
+            agent.avoidSign,
+          );
+          moveX = steered.x;
+          moveZ = steered.z;
+        }
         const desiredYaw = Math.atan2(moveX, moveZ);
         agent.yaw += shortestAngleDifference(agent.yaw, desiredYaw) * (1 - Math.exp(-10 * step));
+        const prevX = agent.x;
+        const prevZ = agent.z;
         let nextX = agent.x + moveX * speed * step;
         let nextZ = agent.z + moveZ * speed * step;
-        nextX = Math.min(144, nextX);
+        nextX = Math.min(117, nextX);
+        let hitObstacle = false;
         if (collision) {
           const result = collision.resolveHorizontalCircle(nextX, nextZ, PED_RADIUS);
           nextX = result.x;
           nextZ = result.z;
+          hitObstacle = result.collided;
         }
         if (playerOnFoot) {
           const dx = nextX - playerX;
@@ -427,6 +474,36 @@ export class PedestrianManager {
         }
         agent.x = nextX;
         agent.z = nextZ;
+
+        const moved = Math.hypot(agent.x - prevX, agent.z - prevZ);
+        if (moved < speed * step * 0.3 || hitObstacle) {
+          agent.stuckTimer += step;
+          if (agent.stuckTimer > 0.75) {
+            agent.stuckTimer = 0;
+            agent.avoidSign = agent.avoidSign === 1 ? -1 : 1;
+            const sideAngle = Math.atan2(moveX, moveZ) + agent.avoidSign * 1.15;
+            if (agent.state === 'flee') {
+              agent.fleeX = Math.sin(sideAngle);
+              agent.fleeZ = Math.cos(sideAngle);
+            } else {
+              agent.detourX = Math.sin(sideAngle);
+              agent.detourZ = Math.cos(sideAngle);
+              agent.detourTimer = 1.1;
+              if (agent.waypoints.length > 1) {
+                agent.waypointIndex += agent.wayDirection;
+                if (agent.waypointIndex >= agent.waypoints.length) {
+                  agent.waypointIndex = agent.waypoints.length - 2;
+                  agent.wayDirection = -1;
+                } else if (agent.waypointIndex < 0) {
+                  agent.waypointIndex = 1;
+                  agent.wayDirection = 1;
+                }
+              }
+            }
+          }
+        } else {
+          agent.stuckTimer = Math.max(0, agent.stuckTimer - step * 1.5);
+        }
       }
 
       agent.y = getGroundHeight(agent.x, agent.z);
@@ -436,12 +513,23 @@ export class PedestrianManager {
       if (desiredAnimation !== agent.currentAnimation) {
         this.crossfade(agent, desiredAnimation);
       }
-      agent.mixer.update(step);
+      const distSq = (agent.x - playerX) ** 2 + (agent.z - playerZ) ** 2;
+      const visible = distSq < 115 * 115;
+      agent.root.visible = visible;
+      if (visible) {
+        agent.mixer.update(step);
+      }
     }
 
+    const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
     this.agents.forEach((agent, index) => {
+      if (!agent.root.visible) {
+        this.shadowMesh.setMatrixAt(index, hiddenMatrix);
+        return;
+      }
       this.shadowDummy.position.set(agent.x, agent.y + 0.024, agent.z);
-      this.shadowDummy.rotation.set(0, agent.yaw, 0);
+      this.shadowDummy.rotation.set(0, SUN_SHADOW_YAW, 0);
+      this.shadowDummy.scale.set(1.18, 1, 1.18);
       this.shadowDummy.updateMatrix();
       this.shadowMesh.setMatrixAt(index, this.shadowDummy.matrix);
     });

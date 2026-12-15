@@ -11,6 +11,7 @@ import {
 import {
   BEACH_Y,
   CITY_BLOCKS,
+  OCEAN_Y,
   PARK_Y,
   RAMP_HALF_WIDTH,
   RAMP_START_X,
@@ -24,6 +25,7 @@ import {
   getGroundHeight,
   getOceanDriveCenterX,
   getOceanDriveEdges,
+  getShoreX,
   isOnRampSpan,
 } from './WorldLayout';
 
@@ -41,10 +43,10 @@ const WEST_SIDEWALK_SEGMENTS: readonly (readonly [number, number])[] = [
 ];
 
 const PROMENADE_SEGMENTS: readonly (readonly [number, number])[] = [
-  [-211, -119],
-  [-101, -9],
-  [9, 101],
-  [119, 211],
+  [-211, -118.02],
+  [-101.98, -8.02],
+  [8.02, 101.98],
+  [118.02, 211],
 ];
 
 const FORECOURT_SEGMENTS: readonly (readonly [number, number])[] = [
@@ -159,6 +161,69 @@ function createBikeLaneTexture(): THREE.CanvasTexture {
   texture.wrapT = THREE.RepeatWrapping;
   texture.anisotropy = 8;
   return texture;
+}
+
+function makeCurvedBoxStrip(
+  zMin: number,
+  zMax: number,
+  segments: number,
+  getSpan: (z: number) => { left: number; right: number },
+  yBottom: number,
+  yTop: number,
+  tileSize = 4,
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  parts.push(
+    makeRibbon(zMin, zMax, segments, (z) => {
+      const span = getSpan(z);
+      return { left: span.left, right: span.right, y: yTop };
+    }, tileSize),
+  );
+  parts.push(
+    makeCurvedWall(
+      zMin,
+      zMax,
+      segments,
+      (z) => getSpan(z).left,
+      yBottom,
+      yTop,
+      tileSize,
+    ),
+  );
+  // Right-facing vertical wall (flipped winding from left-facing)
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i <= segments; i++) {
+    const z = zMin + ((zMax - zMin) * i) / segments;
+    const x = getSpan(z).right;
+    positions.push(x, yBottom, z, x, yTop, z);
+    uvs.push(z / tileSize, yBottom / tileSize, z / tileSize, yTop / tileSize);
+  }
+  for (let i = 0; i < segments; i++) {
+    const a = i * 2;
+    indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+  }
+  const rightWall = new THREE.BufferGeometry();
+  rightWall.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  rightWall.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  rightWall.setIndex(indices);
+  rightWall.computeVertexNormals();
+  parts.push(rightWall.toNonIndexed());
+
+  // End caps at zMin and zMax
+  for (const [zEnd, flip] of [
+    [zMin, false],
+    [zMax, true],
+  ] as const) {
+    const span = getSpan(zEnd);
+    const cap = new THREE.PlaneGeometry(span.right - span.left, yTop - yBottom);
+    if (flip) cap.rotateY(0);
+    else cap.rotateY(Math.PI);
+    cap.translate((span.left + span.right) * 0.5, (yBottom + yTop) * 0.5, zEnd);
+    parts.push(nonIndexed(cap));
+  }
+  return mergeAll(parts);
 }
 
 function makeCurvedWall(
@@ -293,27 +358,83 @@ function makeRampWall(
   return nonIndexed(geometry);
 }
 
-function makeSandStrip(
+function createSandTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.fillStyle = '#ebdec3';
+    context.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 64; i++) {
+      const x = (i * 157 + 29) % 512;
+      const y = (i * 223 + 61) % 512;
+      const radius = 32 + ((i * 37) % 56);
+      const gradient = context.createRadialGradient(x, y, 2, x, y, radius);
+      gradient.addColorStop(
+        0,
+        i % 2 === 0 ? 'rgba(255, 250, 236, 0.12)' : 'rgba(182, 152, 114, 0.09)',
+      );
+      gradient.addColorStop(1, 'rgba(235, 222, 195, 0)');
+      context.fillStyle = gradient;
+      context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+    for (let i = 0; i < 12000; i++) {
+      const x = (i * 79 + ((i >> 8) * 23)) % 512;
+      const y = (i * 149 + Math.floor(i / 512) * 31) % 512;
+      context.fillStyle =
+        i % 7 === 0
+          ? 'rgba(255, 252, 244, 0.28)'
+          : i % 3 === 0
+            ? 'rgba(178, 148, 112, 0.16)'
+            : 'rgba(222, 204, 174, 0.16)';
+      context.fillRect(x, y, 2, 2);
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+function makeBeachGeometry(
   minX: number,
   maxX: number,
   minZ: number,
   maxZ: number,
-  lift: number,
   tileSize: number,
 ): THREE.BufferGeometry {
-  const columns = 26;
-  const rows = 68;
+  const columns = 36;
+  const rows = 96;
   const geometry = new THREE.PlaneGeometry(maxX - minX, maxZ - minZ, columns, rows);
   geometry.rotateX(-Math.PI / 2);
   geometry.translate((minX + maxX) * 0.5, 0, (minZ + maxZ) * 0.5);
   const positions = geometry.getAttribute('position');
   const uvs = geometry.getAttribute('uv');
+  const colors = new Float32Array(positions.count * 3);
+  const dry = new THREE.Color('#f4e6ca');
+  const damp = new THREE.Color('#d2b48a');
+  const wet = new THREE.Color('#967c5c');
+  const tmp = new THREE.Color();
+
   for (let i = 0; i < positions.count; i++) {
     const x = positions.getX(i);
     const z = positions.getZ(i);
-    positions.setY(i, getGroundHeight(x, z) + lift);
+    positions.setY(i, getGroundHeight(x, z));
     uvs.setXY(i, x / tileSize, z / tileSize);
+
+    const shore = getShoreX(z);
+    const distFromShore = x - shore;
+    const dampT = THREE.MathUtils.smoothstep(distFromShore, -15, -3);
+    const wetT = THREE.MathUtils.smoothstep(distFromShore, -4, 3);
+    tmp.copy(dry).lerp(damp, dampT).lerp(wet, wetT);
+    colors[i * 3] = tmp.r;
+    colors[i * 3 + 1] = tmp.g;
+    colors[i * 3 + 2] = tmp.b;
   }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
   return nonIndexed(geometry);
 }
@@ -339,21 +460,12 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
     normalScale: 0.7,
   });
   cobble.side = THREE.DoubleSide;
-  const sand = assets.loadPbrMaterial({
-    folder: 'aerial_beach_03',
-    tintHex: '#dcc6a6',
-    roughness: 0.96,
-    metalness: 0,
-    normalScale: 0.55,
-  });
-  const wetSand = assets.trackMaterial(
+  const sand = assets.trackMaterial(
     new THREE.MeshStandardMaterial({
-      color: 0x496b66,
-      roughness: 0.32,
-      metalness: 0.12,
-      transparent: true,
-      opacity: 0.88,
-      depthWrite: false,
+      map: createSandTexture(),
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0,
     }),
   );
 
@@ -421,21 +533,19 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
     );
   }
 
-  // Ocean Drive west sidewalk and hotel forecourt.
+  // Ocean Drive west sidewalk and hotel forecourt (closed curb volumes).
   for (const [z0, z1] of WEST_SIDEWALK_SEGMENTS) {
+    const segs = Math.max(4, Math.ceil((z1 - z0) / 5));
     cobbleGeometries.push(
-      makeRibbon(z0, z1, Math.max(4, Math.ceil((z1 - z0) / 5)), (z) => {
-        const edges = getOceanDriveEdges(z);
-        return { left: edges.west - 4, right: edges.west, y: SIDEWALK_Y };
-      }, 4),
-    );
-    cobbleGeometries.push(
-      makeCurvedWall(
+      makeCurvedBoxStrip(
         z0,
         z1,
-        Math.max(4, Math.ceil((z1 - z0) / 5)),
-        (z) => getOceanDriveEdges(z).west,
-        0,
+        segs,
+        (z) => {
+          const edges = getOceanDriveEdges(z);
+          return { left: edges.west - 4, right: edges.west };
+        },
+        -0.02,
         SIDEWALK_Y,
         4,
       ),
@@ -443,36 +553,47 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   }
 
   for (const [z0, z1] of FORECOURT_SEGMENTS) {
+    const segs = Math.max(4, Math.ceil((z1 - z0) / 5));
     cobbleGeometries.push(
-      makeRibbon(z0, z1, Math.max(4, Math.ceil((z1 - z0) / 5)), (z) => ({
-        left: 18,
-        right: getOceanDriveEdges(z).west - 4,
-        y: SIDEWALK_Y,
-      }), 4),
-    );
-  }
-  cobbleGeometries.push(
-    makeBox(18, getOceanDriveCenterX(130) - 12, 0, SIDEWALK_Y, 122.5, 137.5, 4),
-  );
-
-  // Ocean Drive east promenade, split open at the three beach ramps.
-  for (const [z0, z1] of PROMENADE_SEGMENTS) {
-    cobbleGeometries.push(
-      makeRibbon(z0, z1, Math.max(6, Math.ceil((z1 - z0) / 4)), (z) => {
-        const edges = getOceanDriveEdges(z);
-        return { left: edges.east, right: 48, y: SIDEWALK_Y };
-      }, 4),
-    );
-    cobbleGeometries.push(
-      makeCurvedWall(
+      makeCurvedBoxStrip(
         z0,
         z1,
-        Math.max(6, Math.ceil((z1 - z0) / 4)),
-        (z) => getOceanDriveEdges(z).east,
-        0,
+        segs,
+        (z) => ({
+          left: 18,
+          right: getOceanDriveEdges(z).west - 4,
+        }),
+        -0.02,
         SIDEWALK_Y,
         4,
       ),
+    );
+  }
+  cobbleGeometries.push(
+    makeBox(18, getOceanDriveCenterX(130) - 12, -0.02, SIDEWALK_Y, 122.5, 137.5, 4),
+  );
+
+  // Ocean Drive east promenade, split open cleanly at the three beach ramps.
+  const promenadeCurbGeometries: THREE.BufferGeometry[] = [];
+  for (const [z0, z1] of PROMENADE_SEGMENTS) {
+    const segs = Math.max(6, Math.ceil((z1 - z0) / 4));
+    cobbleGeometries.push(
+      makeCurvedBoxStrip(
+        z0,
+        z1,
+        segs,
+        (z) => {
+          const edges = getOceanDriveEdges(z);
+          return { left: edges.east, right: 47.92 };
+        },
+        -0.02,
+        SIDEWALK_Y,
+        4,
+      ),
+    );
+    // Solid stone border curb along the east edge (X = 48) separating promenade from park.
+    promenadeCurbGeometries.push(
+      makeBox(47.92, 48.14, -0.02, SIDEWALK_Y + 0.01, z0, z1, 4),
     );
   }
 
@@ -492,20 +613,20 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   seawallWall.name = 'CobbleSidewalks';
   group.add(seawallWall);
 
-  // Park paths and the island lawn.
+  // Park paths and the island lawn (strictly outside ramp throats and without path overlaps).
   const grassGeometries: THREE.BufferGeometry[] = [];
   const parkSegments: readonly (readonly [number, number])[] = [
-    [-212, -119],
-    [-101, -9],
-    [9, 101],
-    [119, 212],
+    [-212, -118.02],
+    [-101.98, -8.02],
+    [8.02, 101.98],
+    [118.02, 212],
   ];
   for (const [z0, z1] of parkSegments) {
     grassGeometries.push(
       makeRibbon(z0, z1, Math.ceil((z1 - z0) / 5), () => ({
-        left: 48,
+        left: 48.14,
         right: 71.8,
-        y: PARK_Y + 0.015,
+        y: PARK_Y + 0.008,
       }), 10),
     );
   }
@@ -527,20 +648,25 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
     parkPathGeometries.push(makeBox(54, 57, PARK_Y, PARK_Y + 0.04, z0, z1, 4));
     parkPathGeometries.push(makeBox(63, 66, PARK_Y, PARK_Y + 0.04, z0, z1, 4));
   }
+  // E-W connector paths cut cleanly between the N-S paths (no coplanar Z-fighting).
   for (const pathZ of [-82, 82]) {
-    parkPathGeometries.push(makeBox(48, 71.8, PARK_Y, PARK_Y + 0.04, pathZ, pathZ + 3, 4));
+    parkPathGeometries.push(makeBox(48.14, 54, PARK_Y, PARK_Y + 0.04, pathZ, pathZ + 3, 4));
+    parkPathGeometries.push(makeBox(57, 63, PARK_Y, PARK_Y + 0.04, pathZ, pathZ + 3, 4));
+    parkPathGeometries.push(makeBox(66, 71.8, PARK_Y, PARK_Y + 0.04, pathZ, pathZ + 3, 4));
   }
+  // Kiosk plazas outside the N-S paths.
   for (const kioskZ of [-55, 55]) {
-    parkPathGeometries.push(makeBox(57, 69, PARK_Y, PARK_Y + 0.04, kioskZ - 6, kioskZ + 6, 4));
+    parkPathGeometries.push(makeBox(57, 63, PARK_Y, PARK_Y + 0.04, kioskZ - 6, kioskZ + 6, 4));
+    parkPathGeometries.push(makeBox(66, 69, PARK_Y, PARK_Y + 0.04, kioskZ - 6, kioskZ + 6, 4));
   }
-  // Promenade overlook pad at the opening spawn.
-  parkPathGeometries.push(makeBox(48, 55, PARK_Y, PARK_Y + 0.03, 88, 112, 4));
+  // Promenade overlook pad at the opening spawn, strictly clear of Z >= 102 ramp throat!
+  parkPathGeometries.push(makeBox(48.14, 54, PARK_Y, PARK_Y + 0.04, 85, 101.96, 4));
   const parkPathMesh = new THREE.Mesh(mergeAll(parkPathGeometries), cobble);
   parkPathMesh.receiveShadow = true;
   parkPathMesh.name = 'ParkPaths';
   group.add(parkPathMesh);
 
-  const parkCurbGeometries: THREE.BufferGeometry[] = [];
+  const parkCurbGeometries: THREE.BufferGeometry[] = [...promenadeCurbGeometries];
   const parkFringeGeometries: THREE.BufferGeometry[] = [];
   for (const [z0, z1] of parkSegments) {
     for (const edgeX of [54, 57, 63, 66]) {
@@ -606,9 +732,9 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
     const edges = getOceanDriveEdges(rampZ);
     roadGeometries.push(
       makeQuad(
-        edges.east - 0.4,
-        RAMP_START_X + 0.2,
-        ROAD_Y + 0.012,
+        edges.east - 0.04,
+        RAMP_START_X + 0.04,
+        ROAD_Y + 0.008,
         rampZ - RAMP_HALF_WIDTH,
         rampZ + RAMP_HALF_WIDTH,
         8,
@@ -620,7 +746,7 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
         rampZ + RAMP_HALF_WIDTH,
         RAMP_START_X,
         SEAWALL_X,
-        PARK_Y,
+        PARK_Y + 0.008,
         BEACH_Y,
         8,
       ),
@@ -637,9 +763,9 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
       makeRibbon(z0, z1, Math.ceil((z1 - z0) / 4), (z) => {
         const edges = getOceanDriveEdges(z);
         return {
-          left: edges.east + 0.35,
-          right: edges.east + 2.85,
-          y: SIDEWALK_Y + 0.022,
+          left: edges.east + 0.3,
+          right: edges.east + 2.9,
+          y: SIDEWALK_Y + 0.014,
         };
       }, 4),
     );
@@ -654,23 +780,19 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
     const segments = Math.ceil((z1 - z0) / 4);
     for (const offset of [0.22, 2.98]) {
       bikeCurbGeometries.push(
-        makeRibbon(z0, z1, segments, (z) => {
-          const edges = getOceanDriveEdges(z);
-          return {
-            left: edges.east + offset - 0.08,
-            right: edges.east + offset + 0.08,
-            y: SIDEWALK_Y + 0.072,
-          };
-        }, 4),
-      );
-      bikeCurbGeometries.push(
-        makeCurvedWall(
+        makeCurvedBoxStrip(
           z0,
           z1,
           segments,
-          (z) => getOceanDriveEdges(z).east + offset - 0.08,
+          (z) => {
+            const edges = getOceanDriveEdges(z);
+            return {
+              left: edges.east + offset - 0.08,
+              right: edges.east + offset + 0.08,
+            };
+          },
           SIDEWALK_Y,
-          SIDEWALK_Y + 0.072,
+          SIDEWALK_Y + 0.065,
           4,
         ),
       );
@@ -711,7 +833,7 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
           return {
             left: edges.east + offset - 0.055,
             right: edges.east + offset + 0.055,
-            y: SIDEWALK_Y + 0.03,
+            y: SIDEWALK_Y + 0.018,
           };
         }, 4),
       );
@@ -722,7 +844,7 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
     const edges = getOceanDriveEdges(z);
     const dash = new THREE.PlaneGeometry(0.09, 2.4);
     dash.rotateX(-Math.PI / 2);
-    dash.translate(edges.east + 1.6, SIDEWALK_Y + 0.034, z);
+    dash.translate(edges.east + 1.6, SIDEWALK_Y + 0.019, z);
     whiteGeometries.push(nonIndexed(dash));
   }
 
@@ -740,21 +862,18 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
 
   for (const [z0, z1] of PROMENADE_SEGMENTS) {
     yellowGeometries.push(
-      makeCurvedWall(
+      makeCurvedBoxStrip(
         z0,
         z1,
         Math.ceil((z1 - z0) / 4),
-        (z) => getOceanDriveEdges(z).east - 0.02,
-        0,
-        0.19,
+        (z) => {
+          const edges = getOceanDriveEdges(z);
+          return { left: edges.east - 0.22, right: edges.east + 0.06 };
+        },
+        -0.01,
+        SIDEWALK_Y + 0.012,
         4,
       ),
-    );
-    yellowGeometries.push(
-      makeRibbon(z0, z1, Math.ceil((z1 - z0) / 4), (z) => {
-        const edges = getOceanDriveEdges(z);
-        return { left: edges.east - 0.28, right: edges.east, y: 0.191 };
-      }, 4),
     );
   }
 
@@ -825,10 +944,10 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   // Seawall retaining face, parapet and ramp side curbs.
   const concreteGeometries: THREE.BufferGeometry[] = [];
   const seawallSegments: readonly (readonly [number, number])[] = [
-    [-211, -119],
-    [-101, -9],
-    [9, 101],
-    [119, 211],
+    [-211, -118.02],
+    [-101.98, -8.02],
+    [8.02, 101.98],
+    [118.02, 211],
   ];
   for (const [z0, z1] of seawallSegments) {
     concreteGeometries.push(makeBox(SEAWALL_X - 0.35, SEAWALL_X + 0.3, BEACH_Y - 0.15, 0, z0, z1, 4));
@@ -1001,16 +1120,11 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
   concreteMesh.name = 'SeawallConcrete';
   group.add(concreteMesh);
 
-  // Sand beach and wet shoreline band.
-  const sandMesh = new THREE.Mesh(makeSandStrip(72, 150.5, -212, 212, 0, 14), sand);
+  // Seamless vertex-colored white sand beach sloping cleanly beneath the surf.
+  const sandMesh = new THREE.Mesh(makeBeachGeometry(72, 140, -212, 212, 8), sand);
   sandMesh.receiveShadow = true;
   sandMesh.name = 'WhiteSandBeach';
   group.add(sandMesh);
-
-  const wetMesh = new THREE.Mesh(makeSandStrip(143.5, 151.5, -212, 212, 0.012, 14), wetSand);
-  wetMesh.receiveShadow = true;
-  wetMesh.name = 'WetShoreline';
-  group.add(wetMesh);
 
   const foamMaterial = assets.trackMaterial(
     new THREE.MeshBasicMaterial({
@@ -1026,31 +1140,35 @@ export function buildTerrain(assets: AssetLoader): TerrainResult {
     }),
   );
   const foamGeometry = makeRibbon(212, -212, 150, (z) => {
-    const left = 147.1 + Math.sin(z * 0.045) * 1.1 + Math.sin(z * 0.13 + 1.2) * 0.35;
-    return { left, right: left + 4.4, y: -1.36 };
+    const left = getShoreX(z) - 2.6;
+    return { left, right: left + 7.2, y: OCEAN_Y + 0.03 };
   }, 8);
   const foamMesh = new THREE.Mesh(foamGeometry, foamMaterial);
   foamMesh.name = 'ShorelineFoam';
   foamMesh.renderOrder = 4;
   group.add(foamMesh);
 
-  const rampApronGeometries: THREE.BufferGeometry[] = [];
-  for (const rampZ of RAMP_ZS) {
-    rampApronGeometries.push(
-      makeQuad(
-        SEAWALL_X - 0.2,
-        SEAWALL_X + 2.5,
-        BEACH_Y + 0.008,
-        rampZ - RAMP_HALF_WIDTH - 0.15,
-        rampZ + RAMP_HALF_WIDTH + 0.15,
-        4,
-      ),
-    );
-  }
-  const rampApronMesh = new THREE.Mesh(mergeAll(rampApronGeometries), wetSand);
-  rampApronMesh.receiveShadow = true;
-  rampApronMesh.name = 'RampWetSandTransition';
-  group.add(rampApronMesh);
+  const foamTrailMaterial = assets.trackMaterial(
+    new THREE.MeshBasicMaterial({
+      map: createFoamTexture(),
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    }),
+  );
+  const foamTrailGeometry = makeRibbon(212, -212, 150, (z) => {
+    const left = getShoreX(z) - 5.2 + Math.sin(z * 0.16) * 0.45;
+    return { left, right: left + 4.8, y: OCEAN_Y + 0.01 };
+  }, 8);
+  const foamTrailMesh = new THREE.Mesh(foamTrailGeometry, foamTrailMaterial);
+  foamTrailMesh.name = 'ShorelineFoamTrail';
+  foamTrailMesh.renderOrder = 4;
+  group.add(foamTrailMesh);
 
   return { group, boxes, solids };
 }

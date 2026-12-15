@@ -5,6 +5,7 @@ import {
   PLAY_MAX_Z,
   PLAY_MIN_X,
   PLAY_MIN_Z,
+  RAMP_START_X,
   getGroundHeight,
 } from './WorldLayout';
 
@@ -77,17 +78,19 @@ export class CollisionWorld {
     z: number,
     radius: number,
     ignoreOwnerId?: string,
+    blockBeach = false,
   ): ResolvedPosition {
     let resolvedX = x;
     let resolvedZ = z;
     let collided = false;
 
+    const maxX = blockBeach ? Math.min(PLAY_MAX_X, RAMP_START_X - 1.5) : PLAY_MAX_X;
     if (resolvedX < PLAY_MIN_X + radius) {
       resolvedX = PLAY_MIN_X + radius;
       collided = true;
     }
-    if (resolvedX > PLAY_MAX_X - radius) {
-      resolvedX = PLAY_MAX_X - radius;
+    if (resolvedX > maxX - radius) {
+      resolvedX = maxX - radius;
       collided = true;
     }
     if (resolvedZ < PLAY_MIN_Z + radius) {
@@ -210,6 +213,71 @@ export class CollisionWorld {
 
   public terrainFloorAt(x: number, z: number): number {
     return Math.max(OCEAN_Y, getGroundHeight(x, z));
+  }
+
+  /**
+   * Returns a normalized horizontal direction deflected smoothly around nearby
+   * static/dynamic obstacles (tree trunks, benches, kiosks, vehicles).
+   */
+  public steerAroundObstacles(
+    x: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    radius: number,
+    preferredSign: 1 | -1,
+  ): { x: number; z: number; blocked: boolean } {
+    const lookAhead = 2.4;
+    const rightX = -dirZ;
+    const rightZ = dirX;
+    let nearestForward = lookAhead;
+    let nearestLateral = 0;
+    let nearestClear = 0;
+    let found = false;
+
+    const consider = (obsX: number, obsZ: number, obsRadius: number): void => {
+      const dx = obsX - x;
+      const dz = obsZ - z;
+      const forward = dx * dirX + dz * dirZ;
+      if (forward <= -0.2 || forward >= nearestForward) return;
+      const lateral = dx * rightX + dz * rightZ;
+      const clearance = obsRadius + radius + 0.36;
+      if (Math.abs(lateral) < clearance) {
+        nearestForward = forward;
+        nearestLateral = lateral;
+        nearestClear = clearance;
+        found = true;
+      }
+    };
+
+    for (const circle of this.circles) {
+      if (circle.radius <= 0.01) continue;
+      consider(circle.x, circle.z, circle.radius);
+    }
+    for (const box of this.boxes) {
+      const cx = (box.minX + box.maxX) * 0.5;
+      const cz = (box.minZ + box.maxZ) * 0.5;
+      if (Math.abs(cx - x) > 8 && Math.abs(cz - z) > 8) continue;
+      const closestX = Math.max(box.minX, Math.min(x + dirX * 1.1, box.maxX));
+      const closestZ = Math.max(box.minZ, Math.min(z + dirZ * 1.1, box.maxZ));
+      consider(closestX, closestZ, 0.25);
+    }
+    for (const ob of this.dynamicOrientedBoxes) {
+      consider(ob.x, ob.z, Math.max(ob.halfWidth, ob.halfLength));
+    }
+
+    if (!found) {
+      return { x: dirX, z: dirZ, blocked: false };
+    }
+
+    const avoidSign =
+      Math.abs(nearestLateral) > 0.12 ? (nearestLateral >= 0 ? -1 : 1) : preferredSign;
+    const urgency = 1 - Math.max(0, nearestForward) / lookAhead;
+    const sideWeight = (0.75 + urgency * 1.45) * (1 + Math.min(1, nearestClear * 0.25));
+    const sx = dirX * (1 - urgency * 0.55) + rightX * avoidSign * sideWeight;
+    const sz = dirZ * (1 - urgency * 0.55) + rightZ * avoidSign * sideWeight;
+    const len = Math.max(1e-4, Math.hypot(sx, sz));
+    return { x: sx / len, z: sz / len, blocked: true };
   }
 
   private rayOrientedBox(

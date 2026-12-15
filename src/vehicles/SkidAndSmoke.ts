@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getGroundHeight } from '../world/WorldLayout';
+import { SHORE_X, getGroundHeight } from '../world/WorldLayout';
 import { type SurfaceType, type VehiclePhysics } from './VehiclePhysics';
 
 interface TrackPoint {
@@ -138,10 +138,11 @@ export class SkidAndSmoke {
     }
 
     const onSand = vehicle.surface === 'sand';
+    const inSurf = onSand && vehicle.position.x >= SHORE_X - 1.5;
     const marking =
       vehicle.grounded &&
       vehicle.totalSpeed > 1.8 &&
-      (vehicle.isDrifting || (onSand && vehicle.totalSpeed > 3.2));
+      (vehicle.isDrifting || (onSand && !inSurf && vehicle.totalSpeed > 3.2));
 
     for (const key of ['rl', 'rr'] as const) {
       const point = track[key];
@@ -198,7 +199,7 @@ export class SkidAndSmoke {
           lifetime: 0.48 + Math.random() * 0.24,
           startScale: 0.45,
           endScale: 1.55 + speedFactor * 0.6,
-          color: 0xedd7b4,
+          color: inSurf ? 0xe4f7ff : 0xedd7b4,
         });
       } else if (smoke) {
         this.spawn({

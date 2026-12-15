@@ -28,6 +28,8 @@ export class WantedSystem {
   private bannerTimer = 0;
   private bannerText: string | null = null;
   private ramCooldown = 0;
+  private trafficCrashCooldown = 0;
+  private sidewalkCooldown = 0;
   private pursuitGrace = 0;
   private toastCallback: ((message: string, duration?: number) => void) | null = null;
 
@@ -56,7 +58,25 @@ export class WantedSystem {
   }
 
   public reportPedestrianHit(): void {
-    this.heat = Math.min(5, this.heat + 0.85);
+    this.heat = Math.min(5, this.heat + 1.10);
+    this.syncStars();
+    if (this.stars > 0) this.refreshPursuit();
+  }
+
+  public reportTrafficCrash(impactSpeed: number): void {
+    if (impactSpeed <= 5.0 || this.trafficCrashCooldown > 0) return;
+    this.trafficCrashCooldown = 1.5;
+    const t = Math.min(1, Math.max(0, (impactSpeed - 5.0) / 10.0));
+    this.heat = Math.min(5, this.heat + 0.65 + 0.4 * t);
+    this.syncStars();
+    if (this.stars > 0) this.refreshPursuit();
+  }
+
+  public reportSidewalkSpeeding(dt: number, speed: number): void {
+    if (speed <= 11.0 || dt <= 0 || this.sidewalkCooldown > 0) return;
+    this.sidewalkCooldown = 0.6;
+    const speedRatio = Math.min(1, (speed - 11.0) / 14.0);
+    this.heat = Math.min(5, this.heat + (0.55 + 0.35 * speedRatio) * 0.6);
     this.syncStars();
     if (this.stars > 0) this.refreshPursuit();
   }
@@ -92,6 +112,8 @@ export class WantedSystem {
   ): void {
     const step = Math.min(dt, 0.05);
     this.ramCooldown = Math.max(0, this.ramCooldown - step);
+    this.trafficCrashCooldown = Math.max(0, this.trafficCrashCooldown - step);
+    this.sidewalkCooldown = Math.max(0, this.sidewalkCooldown - step);
     this.pursuitGrace = Math.max(0, this.pursuitGrace - step);
 
     if (this.bannerTimer > 0) {

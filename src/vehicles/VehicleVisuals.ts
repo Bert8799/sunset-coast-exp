@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { type AssetLoader } from '../core/AssetLoader';
 import { type VehicleDefinition } from './VehicleCatalog';
 import { type VehiclePhysics } from './VehiclePhysics';
+import { SUN_SHADOW_DIR_X, SUN_SHADOW_DIR_Z, SUN_SHADOW_YAW } from '../world/SunShadow';
 
 const BEAM_LENGTH = 11.5;
 const BEAM_PITCH = 0.036;
@@ -133,9 +134,24 @@ function createBeamMaterial(originY: number): {
       varying vec3 vViewNormal;
       varying vec3 vViewDir;
 
+      vec3 safeNormalize(vec3 v, vec3 fallback) {
+        float lenSq = dot(v, v);
+        return lenSq > 1e-8 ? v * inversesqrt(lenSq) : fallback;
+      }
+
       void main() {
-        float rim = pow(abs(dot(normalize(vViewNormal), normalize(vViewDir))), 1.65);
-        float distanceFade = pow(1.0 - vProgress, 1.65) * smoothstep(0.0, 0.035, vProgress + 0.02);
+        float rim = pow(
+          max(
+            abs(dot(
+              safeNormalize(vViewNormal, vec3(0.0, 0.0, 1.0)),
+              safeNormalize(vViewDir, vec3(0.0, 0.0, 1.0))
+            )),
+            0.0001
+          ),
+          1.65
+        );
+        float distanceFade =
+          pow(max(1.0 - vProgress, 0.0001), 1.65) * smoothstep(0.0, 0.035, vProgress + 0.02);
         float groundFade = smoothstep(-0.04, 0.24, vRootY);
         float alpha = uOpacity * distanceFade * rim * groundFade;
         if (alpha <= 0.002) discard;
@@ -658,12 +674,15 @@ export class VehicleVisuals {
       }
     }
 
+    const shadowLength = this.definition.entry.bounds.length;
+    const shadowOffset = shadowLength * 0.12;
     this.shadow.position.set(
-      physics.position.x,
-      physics.position.y + 0.018,
-      physics.position.z,
+      physics.position.x + SUN_SHADOW_DIR_X * shadowOffset,
+      physics.position.y + 0.022,
+      physics.position.z + SUN_SHADOW_DIR_Z * shadowOffset,
     );
-    this.shadow.rotation.y = physics.yaw;
+    this.shadow.rotation.y = SUN_SHADOW_YAW;
+    this.shadow.scale.set(1.25, 1, 1.35);
   }
 
   private createShadow(assets: AssetLoader): THREE.Mesh {

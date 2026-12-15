@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { OCEAN_Y } from './WorldLayout';
+import { OCEAN_Y, SHORE_X } from './WorldLayout';
 
 export interface OceanSystem {
   mesh: THREE.Mesh;
@@ -13,25 +13,25 @@ export function createSunsetOcean(
   fogColor: THREE.Color,
   fogDensity: number,
 ): OceanSystem {
-  const width = 560;
-  const depth = 1120;
+  const width = 640;
+  const depth = 1280;
   const geometry = new THREE.PlaneGeometry(width, depth, 130, 160);
   geometry.rotateX(-Math.PI / 2);
-  geometry.translate(146 + width * 0.5, OCEAN_Y, 0);
+  geometry.translate(SHORE_X - 6 + width * 0.5, OCEAN_Y, 0);
 
   const uniforms = {
     uTime: { value: 0 },
     uSunDir: { value: sunDirection.clone().normalize() },
     uCameraPos: { value: new THREE.Vector3() },
-    uDeepColor: { value: new THREE.Color('#021c26') },
-    uMidColor: { value: new THREE.Color('#053845') },
-    uShallowColor: { value: new THREE.Color('#0a5a5d') },
-    uFoamColor: { value: new THREE.Color('#d8cbb2') },
-    uSkyColor: { value: new THREE.Color('#2c5260') },
-    uSunColor: { value: new THREE.Color('#d99a55') },
+    uDeepColor: { value: new THREE.Color('#093c4b') },
+    uMidColor: { value: new THREE.Color('#156c77') },
+    uShallowColor: { value: new THREE.Color('#32a89c') },
+    uFoamColor: { value: new THREE.Color('#f7efe0') },
+    uSkyColor: { value: new THREE.Color('#4c788e') },
+    uSunColor: { value: new THREE.Color('#ffc174') },
     uFogColor: { value: fogColor.clone() },
-    uFogDensity: { value: fogDensity * 0.22 },
-    uShoreX: { value: 148.0 },
+    uFogDensity: { value: fogDensity * 1.15 },
+    uShoreX: { value: SHORE_X },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -46,13 +46,16 @@ export function createSunsetOcean(
 
       void main() {
         vec4 world = modelMatrix * vec4(position, 1.0);
-        float shoreBlend = smoothstep(140.0, 174.0, world.x);
+        float shoreBlend = smoothstep(114.0, 148.0, world.x);
         float waveA = sin(world.x * 0.26 + uTime * 1.7 + sin(world.z * 0.09) * 0.65) * 0.26;
         float waveB = sin(world.z * 0.2 - uTime * 1.15 + world.x * 0.13) * 0.14;
         float waveC = cos((world.x - world.z) * 0.4 + uTime * 2.2) * 0.07;
         float waveD = sin(world.z * 0.58 - uTime * 2.8 + world.x * 0.21) * 0.055;
+        float horizonFade =
+          (1.0 - smoothstep(460.0, 760.0, world.x)) *
+          (1.0 - smoothstep(420.0, 700.0, abs(world.z)));
         float displacement = (waveA + waveB + waveC + waveD) * (0.35 + 0.65 * shoreBlend);
-        world.y += displacement;
+        world.y += displacement * (0.45 + 0.55 * horizonFade);
         vWorldPosition = world.xyz;
         vCrest = clamp((waveA + waveB + waveD) * 3.8 + 0.5, 0.0, 1.0);
         gl_Position = projectionMatrix * viewMatrix * world;
@@ -102,30 +105,32 @@ export function createSunsetOcean(
 
         vec3 normal = safeNormalize(
           vec3(
-            (n1 - 0.5) * 0.62 + sin(p.x * 0.36 + uTime * 1.6) * 0.16,
+            (n1 - 0.5) * 0.28 + sin(p.x * 0.32 + uTime * 1.6) * 0.075,
             1.0,
-            (n2 - 0.5) * 0.5 + cos(p.y * 0.31 - uTime * 1.3) * 0.12
+            (n2 - 0.5) * 0.24 + cos(p.y * 0.28 - uTime * 1.3) * 0.06
           ),
           vec3(0.0, 1.0, 0.0)
         );
 
         vec3 viewDirection = safeNormalize(uCameraPos - vWorldPosition, vec3(0.0, 1.0, 0.0));
-        float fresnel = pow(max(1.0 - max(dot(viewDirection, normal), 0.0), 0.0001), 3.0);
+        float nDotV = max(dot(viewDirection, normal), 0.08);
+        float fresnel = pow(max(1.0 - nDotV, 0.0001), 2.6);
+        float distanceToCamera = length(uCameraPos - vWorldPosition);
 
         float shoreX = uShoreX + sin(p.y * 0.045) * 1.6 + sin(p.y * 0.13 + 1.7) * 0.55;
         float shoreDistance = vWorldPosition.x - shoreX;
         float depthFactor = smoothstep(shoreX + 2.0, shoreX + 62.0, vWorldPosition.x);
         vec3 bodyColor = mix(uShallowColor, uMidColor, smoothstep(0.0, 0.5, depthFactor));
         bodyColor = mix(bodyColor, uDeepColor, smoothstep(0.4, 1.0, depthFactor));
-        vec3 color = mix(bodyColor, uSkyColor, clamp(fresnel * 0.25, 0.0, 0.25));
+        vec3 color = mix(bodyColor, uSkyColor, clamp(fresnel * 0.34, 0.0, 0.34));
 
         // Long golden specular path toward the low sun.
         vec3 sunDirection = safeNormalize(uSunDir, vec3(0.0, 1.0, 0.0));
         vec3 halfVector = safeNormalize(sunDirection + viewDirection, normal);
         float nDotH = max(dot(normal, halfVector), 0.0);
-        float tight = pow(max(nDotH, 0.0001), 210.0) * 1.25;
-        float broad = pow(max(nDotH, 0.0001), 24.0) * 0.16;
-        float glitter = pow(max(nDotH, 0.0001), 50.0) * smoothstep(0.48, 0.92, n1) * 0.55;
+        float tight = pow(max(nDotH, 0.0001), 190.0) * 1.7;
+        float broad = pow(max(nDotH, 0.0001), 22.0) * 0.24;
+        float glitter = pow(max(nDotH, 0.0001), 46.0) * smoothstep(0.44, 0.9, n1) * 0.75;
         float sunLine = pow(
           max(
             dot(
@@ -136,7 +141,8 @@ export function createSunsetOcean(
           ),
           5.0
         );
-        color += uSunColor * (tight + broad + glitter + sunLine * 0.1 * (0.4 + depthFactor));
+        float horizonGlow = smoothstep(120.0, 360.0, distanceToCamera);
+        color += uSunColor * (tight + broad + glitter + sunLine * 0.14 * (0.4 + depthFactor));
         float sunPath = pow(
           max(
             dot(
@@ -147,12 +153,12 @@ export function createSunsetOcean(
           ),
           11.0
         );
-        color += uSunColor * sunPath * (0.03 + 0.06 * depthFactor);
+        color += uSunColor * sunPath * (0.05 + 0.09 * depthFactor) * (1.0 + horizonGlow * 1.6);
 
-        // A darker nearshore band separates the water from the wet sand.
+        // A subtle darker nearshore band separates the water from the wet sand.
         float nearshore =
           (1.0 - smoothstep(0.0, 11.0, shoreDistance)) * smoothstep(-2.0, 1.5, shoreDistance);
-        color = mix(color, uMidColor * 0.72, nearshore * 0.45);
+        color = mix(color, uMidColor * 0.86, nearshore * 0.32);
 
         // Rolling shore foam, breaking surf bands and open-water whitecaps.
         float waveLine = sin(shoreDistance * 0.9 + uTime * 2.3 + sin(p.y * 0.15) * 1.8);
@@ -162,23 +168,22 @@ export function createSunsetOcean(
           (1.0 - smoothstep(-1.0, 10.0, shoreDistance)) *
           smoothstep(0.1, 0.7, waveLine + n1 * 0.55);
         float secondFoam =
-          (1.0 - smoothstep(5.0, 20.0, shoreDistance)) *
-          smoothstep(0.55, 0.86, secondBand + n2 * 0.3) * 0.42;
+          (1.0 - smoothstep(5.0, 22.0, shoreDistance)) *
+          smoothstep(0.52, 0.84, secondBand + n2 * 0.3) * 0.5;
         float breakerFoam =
-          (1.0 - smoothstep(-0.5, 6.0, shoreDistance)) *
-          smoothstep(0.68, 0.92, breaker + n2 * 0.28) * 0.35;
+          (1.0 - smoothstep(-0.5, 7.5, shoreDistance)) *
+          smoothstep(0.64, 0.9, breaker + n2 * 0.28) * 0.42;
         float edgeFoam =
-          (1.0 - smoothstep(-1.0, 5.5, shoreDistance)) * (0.4 + 0.2 * n2);
-        float crestFoam = smoothstep(0.68, 0.96, vCrest + n2 * 0.25) * 0.3;
-        float whitecap = smoothstep(20.0, 70.0, shoreDistance) * smoothstep(0.78, 0.98, n1 + vCrest * 0.35) * 0.13;
+          (1.0 - smoothstep(-1.0, 6.5, shoreDistance)) * (0.46 + 0.22 * n2);
+        float crestFoam = smoothstep(0.66, 0.95, vCrest + n2 * 0.25) * 0.38;
+        float whitecap = smoothstep(20.0, 70.0, shoreDistance) * smoothstep(0.75, 0.97, n1 + vCrest * 0.35) * 0.2;
         float foam = clamp(
           max(max(shoreFoam, secondFoam), max(breakerFoam, edgeFoam)) + crestFoam + whitecap,
           0.0,
           1.0
         );
-        color = mix(color, uFoamColor, foam * 0.48);
+        color = mix(color, uFoamColor, foam * 0.7);
 
-        float distanceToCamera = length(uCameraPos - vWorldPosition);
         float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * distanceToCamera * distanceToCamera);
         color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
 

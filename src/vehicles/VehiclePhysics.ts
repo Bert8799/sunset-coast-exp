@@ -102,6 +102,7 @@ export class VehiclePhysics {
     input: VehicleControlInput,
     collision: CollisionWorld,
     ignoreOwnerId?: string,
+    blockBeach = false,
   ): VehicleStepEvents {
     const handling = this.definition.handling;
     const step = Math.min(Math.max(dt, 1e-4), 0.05);
@@ -261,6 +262,7 @@ export class VehiclePhysics {
       this.position.z + this.velZ * step,
       collision,
       ignoreOwnerId,
+      blockBeach,
     );
     this.position.x = resolved.x;
     this.position.z = resolved.z;
@@ -452,6 +454,7 @@ export class VehiclePhysics {
     centerZ: number,
     collision: CollisionWorld,
     ignoreOwnerId?: string,
+    blockBeach = false,
   ): { x: number; z: number; collided: boolean; nx: number; nz: number } {
     const forwardX = Math.sin(this.yaw);
     const forwardZ = Math.cos(this.yaw);
@@ -467,7 +470,13 @@ export class VehiclePhysics {
     for (const sign of [1, -1] as const) {
       const axleX = x + forwardX * halfSpan * sign;
       const axleZ = z + forwardZ * halfSpan * sign;
-      const result = collision.resolveHorizontalCircle(axleX, axleZ, radius, ignoreOwnerId);
+      const result = collision.resolveHorizontalCircle(
+        axleX,
+        axleZ,
+        radius,
+        ignoreOwnerId,
+        blockBeach,
+      );
       if (!result.collided) continue;
       x += result.x - axleX;
       z += result.z - axleZ;

@@ -35,6 +35,7 @@ export interface RoadLane {
   speedLimit: number;
   length: number;
   isRoundabout: boolean;
+  isBeachRamp: boolean;
 }
 
 const RING_RADIUS = 19.5;
@@ -108,6 +109,7 @@ export class RoadGraph {
     points: Waypoint[],
     speed: number,
     roundabout = false,
+    isBeachRamp = false,
   ): void {
     const lane: RoadLane = {
       id,
@@ -117,6 +119,7 @@ export class RoadGraph {
       speedLimit: speed,
       length: polylineLength(points),
       isRoundabout: roundabout,
+      isBeachRamp,
     };
     this.lanes.set(id, lane);
     this.laneList.push(lane);
@@ -207,7 +210,7 @@ export class RoadGraph {
         );
       }
 
-      if (z !== 0) {
+      if (z === -130) {
         const odX = getOceanDriveCenterX(z);
         this.addLane(
           `ew_${z}_od_e`,
@@ -242,7 +245,7 @@ export class RoadGraph {
   }
 
   private buildOceanDrive(): void {
-    const zs = [-195, -130, 0, 130, 195];
+    const zs = [-195, -130, -110, 0, 110, 130, 195];
     for (const z of zs) {
       this.addNode(`od_${z}`, getOceanDriveCenterX(z), z, true);
     }
@@ -344,30 +347,26 @@ export class RoadGraph {
   }
 
   private buildRamps(): void {
-    const zByRamp: Record<number, number> = {
-      [-110]: -130,
-      [0]: 0,
-      [110]: 130,
-    };
     for (const rampZ of RAMP_ZS) {
-      const z = zByRamp[rampZ] ?? rampZ;
       const seawall = `ramp_seawall_${rampZ}`;
       const beach = `beach_${rampZ}`;
       this.addNode(seawall, SEAWALL_X + 1, rampZ, false);
       this.addNode(beach, 108, rampZ, false);
-      const odId = `od_${z}`;
+      const odId = `od_${rampZ}`;
       if (!this.nodes.has(odId)) continue;
-      const odX = getOceanDriveCenterX(z);
+      const odX = getOceanDriveCenterX(rampZ);
       this.addLane(
         `ramp_in_${rampZ}`,
         odId,
         seawall,
         [
-          { x: odX + 5, z },
-          { x: 50, z: rampZ },
+          { x: odX + 5, z: rampZ },
+          { x: 52, z: rampZ },
           { x: SEAWALL_X + 1, z: rampZ },
         ],
         6.0,
+        false,
+        true,
       );
       this.addLane(
         `ramp_beach_${rampZ}`,
@@ -379,23 +378,30 @@ export class RoadGraph {
           { x: 108, z: rampZ },
         ],
         5.0,
+        false,
+        true,
       );
     }
   }
 
-  public getNextLaneChoices(lane: RoadLane): RoadLane[] {
+  public getNextLaneChoices(lane: RoadLane, includeBeachRamps = false): RoadLane[] {
     const node = this.nodes.get(lane.toNodeId);
     if (!node) return [];
     const choices: RoadLane[] = [];
     for (const id of node.outgoingLanes) {
       const next = this.lanes.get(id);
-      if (next && next.toNodeId !== lane.fromNodeId) choices.push(next);
+      if (next && next.toNodeId !== lane.fromNodeId && (includeBeachRamps || !next.isBeachRamp)) {
+        choices.push(next);
+      }
     }
     return choices.length > 0
       ? choices
       : node.outgoingLanes
           .map((id) => this.lanes.get(id))
-          .filter((candidate): candidate is RoadLane => candidate !== undefined);
+          .filter(
+            (candidate): candidate is RoadLane =>
+              candidate !== undefined && (includeBeachRamps || !candidate.isBeachRamp),
+          );
   }
 
   public findNearestNavNode(x: number, z: number): RoadNode | null {

@@ -138,25 +138,25 @@ function createStorefrontTexture(): THREE.CanvasTexture {
   const context = canvas.getContext('2d');
   if (context) {
     const background = context.createLinearGradient(0, 0, 0, 192);
-    background.addColorStop(0, '#2b2228');
-    background.addColorStop(0.45, '#5d4037');
-    background.addColorStop(1, '#21191c');
+    background.addColorStop(0, '#182430');
+    background.addColorStop(0.52, '#3d2c26');
+    background.addColorStop(1, '#141118');
     context.fillStyle = background;
     context.fillRect(0, 0, 512, 192);
 
     for (const x of [54, 148, 256, 364, 458]) {
-      const glow = context.createRadialGradient(x, 58, 4, x, 64, 58);
-      glow.addColorStop(0, 'rgba(255, 236, 184, 0.95)');
-      glow.addColorStop(0.45, 'rgba(255, 185, 95, 0.42)');
-      glow.addColorStop(1, 'rgba(255, 160, 80, 0)');
+      const glow = context.createRadialGradient(x, 68, 4, x, 72, 54);
+      glow.addColorStop(0, 'rgba(255, 224, 165, 0.72)');
+      glow.addColorStop(0.45, 'rgba(255, 174, 88, 0.28)');
+      glow.addColorStop(1, 'rgba(255, 150, 70, 0)');
       context.fillStyle = glow;
-      context.fillRect(x - 62, 8, 124, 136);
+      context.fillRect(x - 58, 12, 116, 132);
     }
 
-    context.fillStyle = '#1c1518';
-    context.fillRect(0, 138, 512, 54);
-    context.fillStyle = '#90664a';
-    context.fillRect(0, 131, 512, 8);
+    context.fillStyle = '#141016';
+    context.fillRect(0, 142, 512, 50);
+    context.fillStyle = '#735340';
+    context.fillRect(0, 134, 512, 8);
     context.fillStyle = '#ece5d8';
     context.fillRect(0, 0, 512, 10);
     context.fillRect(0, 42, 512, 7);
@@ -425,13 +425,6 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
 
   const awningTextures = new Map<string, THREE.CanvasTexture>();
   const signTextureCache = new Map<string, THREE.CanvasTexture>();
-  const signBackingMaterial = assets.trackMaterial(
-    new THREE.MeshStandardMaterial({
-      color: 0x121722,
-      roughness: 0.45,
-      metalness: 0.45,
-    }),
-  );
 
   const createFaceSign = (
     texture: THREE.CanvasTexture,
@@ -441,29 +434,46 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
     faceIndex: number,
     intensity: number,
     axis: 'x' | 'z' = 'x',
+    posX = 0,
+    posY = 0,
+    posZ = 0,
   ): { mesh: THREE.Mesh; material: THREE.MeshStandardMaterial } => {
     const signMaterial = assets.trackMaterial(
       new THREE.MeshStandardMaterial({
         map: texture,
         emissiveMap: texture,
         emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: 0.75,
+        emissiveIntensity: 0.25,
         roughness: 0.3,
         metalness: 0.08,
       }),
     );
-    signMaterial.userData.sunsetBase = 0.75;
-    signMaterial.userData.sunsetDusk = intensity;
+    signMaterial.userData.sunsetBase = 0.35;
+    signMaterial.userData.sunsetDusk = Math.min(3.4, intensity * 1.15);
     neonMaterials.push(signMaterial);
-    const materials: THREE.MeshStandardMaterial[] = Array<THREE.MeshStandardMaterial>(6).fill(
-      signBackingMaterial,
-    );
-    materials[faceIndex] = signMaterial;
-    const geometry =
+
+    const backingGeo =
       axis === 'x'
         ? new THREE.BoxGeometry(thickness, height, width)
         : new THREE.BoxGeometry(width, height, thickness);
-    const mesh = new THREE.Mesh(geometry, materials);
+    backingGeo.translate(posX, posY, posZ);
+    metalGeometries.push(nonIndexed(backingGeo));
+
+    const faceGeo = new THREE.PlaneGeometry(width, height);
+    const halfT = thickness * 0.5 + 0.006;
+    if (faceIndex === 0) {
+      faceGeo.rotateY(Math.PI * 0.5);
+      faceGeo.translate(posX + halfT, posY, posZ);
+    } else if (faceIndex === 1) {
+      faceGeo.rotateY(-Math.PI * 0.5);
+      faceGeo.translate(posX - halfT, posY, posZ);
+    } else if (faceIndex === 4) {
+      faceGeo.translate(posX, posY, posZ + halfT);
+    } else {
+      faceGeo.rotateY(Math.PI);
+      faceGeo.translate(posX, posY, posZ - halfT);
+    }
+    const mesh = new THREE.Mesh(faceGeo, signMaterial);
     return { mesh, material: signMaterial };
   };
 
@@ -663,7 +673,7 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
         for (let bay = 0; bay < count; bay++) {
           const along = -facadeLength * 0.5 + ((bay + 0.5) / count) * facadeLength;
           const [wx, wy, wz] = facePosition(floorY, along);
-          const lit = (index * 7 + floor * 3 + bay * 5) % 6 === 0;
+          const lit = (index * 7 + floor * 3 + bay * 5) % 4 === 0;
           const target = lit ? warmWindowGeometries : glassGeometries;
           if (face === 'east' || face === 'west') {
             addPanel(target, 0.13, 1.76, 1.36, wx, wy, wz);
@@ -782,9 +792,11 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
         0.18,
         eastFace ? 0 : 1,
         spec.hero ? 3.1 : 2.5,
+        'x',
+        signFaceX + direction * 0.86,
+        signY,
+        spec.cz,
       );
-      signMesh.position.set(signFaceX + direction * 0.86, signY, spec.cz);
-      signMesh.castShadow = true;
       signMeshes.push(signMesh);
 
       const backing = new THREE.BoxGeometry(0.12, signHeight + 0.24, signWidth + 0.26);
@@ -818,9 +830,10 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
           4,
           spec.hero ? 2.9 : 2.3,
           'z',
+          spec.cx,
+          baseY + groundHeight + 1.0,
+          sideZ,
         );
-        sideSign.position.set(spec.cx, baseY + groundHeight + 1.0, sideZ);
-        sideSign.castShadow = true;
         signMeshes.push(sideSign);
 
         const sideBacking = new THREE.BoxGeometry(sideSignWidth + 0.26, sideSignHeight + 0.24, 0.12);
@@ -879,9 +892,10 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
         southFace ? 4 : 5,
         spec.hero ? 3.1 : 2.5,
         'z',
+        spec.cx,
+        signY,
+        signFaceZ + direction * 0.86,
       );
-      signMesh.position.set(spec.cx, signY, signFaceZ + direction * 0.86);
-      signMesh.castShadow = true;
       signMeshes.push(signMesh);
 
       const backing = new THREE.BoxGeometry(signWidth + 0.26, signHeight + 0.24, 0.12);
@@ -1006,8 +1020,11 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
         0.24,
         0,
         3.3,
+        'x',
+        maxX + 0.2,
+        baseY + massHeight + 1.1,
+        spec.cz,
       );
-      roofSign.position.set(maxX + 0.2, baseY + massHeight + 1.1, spec.cz);
       signMeshes.push(roofSign);
     }
 
@@ -1157,8 +1174,8 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
   );
   // Keep interiors dark in golden hour, then lift the warm maps at dusk.
   const applyInteriorDaylight = (factor: number): void => {
-    warmWindowMaterial.color.setScalar(THREE.MathUtils.lerp(0.32, 1.0, factor));
-    storefrontMaterial.color.setScalar(THREE.MathUtils.lerp(0.30, 1.0, factor));
+    warmWindowMaterial.color.setScalar(THREE.MathUtils.lerp(0.24, 1.0, factor));
+    storefrontMaterial.color.setScalar(THREE.MathUtils.lerp(0.20, 1.0, factor));
   };
   applyInteriorDaylight(0);
   if (warmWindowGeometries.length > 0) {
@@ -1184,13 +1201,13 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
       new THREE.MeshStandardMaterial({
         color: new THREE.Color(hex),
         emissive: new THREE.Color(hex),
-        emissiveIntensity: 0.75,
+        emissiveIntensity: 0.25,
         roughness: 0.3,
         metalness: 0.1,
       }),
     );
-    material.userData.sunsetBase = 0.75;
-    material.userData.sunsetDusk = 3.2;
+    material.userData.sunsetBase = 0.35;
+    material.userData.sunsetDusk = 3.0;
     neonMaterials.push(material);
     group.add(new THREE.Mesh(mergeAll(geometries), material));
   }
@@ -1298,12 +1315,12 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
       new THREE.MeshStandardMaterial({
         color: 0xffe0a0,
         emissive: 0xffc36a,
-        emissiveIntensity: 0.2,
+        emissiveIntensity: 0.25,
         roughness: 0.3,
       }),
     );
-    bulbMaterial.userData.sunsetBase = 0.2;
-    bulbMaterial.userData.sunsetDusk = 2.2;
+    bulbMaterial.userData.sunsetBase = 0.25;
+    bulbMaterial.userData.sunsetDusk = 2.4;
     neonMaterials.push(bulbMaterial);
     const bulbs = new THREE.InstancedMesh(bulbGeometry, bulbMaterial, bulbPositions.length);
     const dummy = new THREE.Object3D();
@@ -1317,12 +1334,12 @@ export function buildArtDecoDistrict(assets: AssetLoader): ArtDecoResult {
   }
 
   const setTwilightFactor = (factor: number): void => {
-    warmWindowMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.03, 1.7, factor);
-    storefrontMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.06, 1.8, factor);
+    warmWindowMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.03, 2.1, factor);
+    storefrontMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.04, 1.65, factor);
     applyInteriorDaylight(factor);
     for (const material of neonMaterials) {
-      const base = (material.userData.sunsetBase as number | undefined) ?? 0.75;
-      const dusk = (material.userData.sunsetDusk as number | undefined) ?? 3.2;
+      const base = (material.userData.sunsetBase as number | undefined) ?? 0.35;
+      const dusk = (material.userData.sunsetDusk as number | undefined) ?? 3.0;
       material.emissiveIntensity = THREE.MathUtils.lerp(base, dusk, factor);
     }
   };

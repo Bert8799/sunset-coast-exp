@@ -4,6 +4,7 @@ import { type VehicleEntity } from '../vehicles/InteractionController';
 import { type VehicleTypeId } from '../vehicles/VehicleCatalog';
 import { type VehicleControlInput } from '../vehicles/VehiclePhysics';
 import { type RoadGraph, type RoadLane } from './RoadGraph';
+import { getOceanDriveEdges } from '../world/WorldLayout';
 
 export interface TrafficSpawnEntry {
   typeId: VehicleTypeId;
@@ -82,7 +83,7 @@ export class TrafficManager {
     );
     const intersections = [...this.graph.nodes.values()].filter((node) => node.isIntersection);
     const entries: TrafficSpawnEntry[] = [];
-    const types: VehicleTypeId[] = ['car_sedan', 'car_sedan', 'car_suv', 'car_sport'];
+    const types: VehicleTypeId[] = ['car_sedan', 'car_sedan', 'car_suv', 'car_sedan', 'car_suv', 'car_sport'];
 
     for (let attempt = 0; attempt < candidates.length * 5 && entries.length < TRAFFIC_COUNT; attempt++) {
       const lane = candidates[(attempt * 5 + 2) % candidates.length]!;
@@ -138,6 +139,15 @@ export class TrafficManager {
     return this.drivers.length;
   }
 
+  public getVehiclesDebug(): Array<{ x: number; z: number; laneId: string; isBeachRamp: boolean }> {
+    return this.drivers.map((d) => ({
+      x: d.entity.physics.position.x,
+      z: d.entity.physics.position.z,
+      laneId: d.lane.id,
+      isBeachRamp: d.lane.isBeachRamp,
+    }));
+  }
+
   public update(
     dt: number,
     allVehicles: readonly VehicleEntity[],
@@ -158,8 +168,16 @@ export class TrafficManager {
         playerOnFoot,
         collision,
       );
-      driver.entity.physics.step(step, control, collision, driver.entity.id);
-      driver.entity.visuals.sync(driver.entity.physics, step, twilightFactor);
+      driver.entity.physics.step(step, control, collision, driver.entity.id, true);
+      const distSq =
+        (driver.entity.physics.position.x - playerPosition.x) ** 2 +
+        (driver.entity.physics.position.z - playerPosition.z) ** 2;
+      const visible = distSq < 155 * 155;
+      driver.entity.visuals.root.visible = visible;
+      driver.entity.visuals.shadow.visible = visible;
+      if (visible) {
+        driver.entity.visuals.sync(driver.entity.physics, step, twilightFactor);
+      }
     }
   }
 
@@ -258,6 +276,14 @@ export class TrafficManager {
     if (staticForward < 8.0) {
       const steerDirection = staticLeft >= staticRight ? 1 : -1;
       yawError += steerDirection * ((8 - staticForward) / 8) * 0.9;
+    }
+
+    // Keep civilian traffic off the east promenade/park/beach ramps.
+    const oceanEast = getOceanDriveEdges(physics.position.z).east;
+    if (physics.position.x > oceanEast + 0.5) {
+      const westYaw = -Math.PI * 0.5;
+      const backToRoadError = shortestAngleDifference(physics.yaw, westYaw);
+      yawError = THREE.MathUtils.lerp(yawError, backToRoadError, 0.65);
     }
 
     let shouldYield = false;

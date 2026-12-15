@@ -2,44 +2,77 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { AssetLoader } from './AssetLoader';
 import { Input } from './Input';
 
 export type FrameCallback = (dt: number, elapsed: number) => void;
 
-// ~6.5° above the horizon in golden hour, ~5° in dusk.
-const SUN_DIRECTION = new THREE.Vector3(0.94, 0.17, -1.15).normalize();
-const DUSK_SUN_DIRECTION = new THREE.Vector3(0.94, 0.13, -1.15).normalize();
-const SHADOW_EXTENT = 90;
+// ~7° above the horizon in golden hour, ~4° in dusk.
+const SUN_DIRECTION = new THREE.Vector3(0.94, 0.16, -1.05).normalize();
+const DUSK_SUN_DIRECTION = new THREE.Vector3(0.94, 0.08, -1.05).normalize();
+const SHADOW_EXTENT = 72;
 const SHADOW_MAP_SIZE = 2048;
 
 const GOLDEN_SKY = {
-  zenith: new THREE.Color('#3a4a72'),
-  mid: new THREE.Color('#c85a50'),
-  horizon: new THREE.Color('#ff8a4c'),
-  sunCore: new THREE.Color('#ffc77e'),
-  sunRim: new THREE.Color('#ffc77e'),
-  cloudLit: new THREE.Color('#f2a47e'),
-  cloudShadow: new THREE.Color('#a9666e'),
+  zenith: new THREE.Color('#2e4a7c'),
+  mid: new THREE.Color('#c87266'),
+  horizon: new THREE.Color('#ff9d5c'),
+  sunCore: new THREE.Color('#fff0be'),
+  sunRim: new THREE.Color('#ff9e52'),
+  cloudLit: new THREE.Color('#f7aa7c'),
+  cloudShadow: new THREE.Color('#9c596a'),
   sunLight: new THREE.Color('#ffc07a'),
   hemiSky: new THREE.Color('#8fa8d6'),
   hemiGround: new THREE.Color('#6b5046'),
-  fog: new THREE.Color('#e8a07f'),
+  fog: new THREE.Color('#e89c78'),
 };
 
 const DUSK_SKY = {
-  zenith: new THREE.Color('#202946'),
-  mid: new THREE.Color('#6b4a63'),
-  horizon: new THREE.Color('#d97a5f'),
-  sunCore: new THREE.Color('#ffcf8a'),
-  sunRim: new THREE.Color('#ff8a4c'),
-  cloudLit: new THREE.Color('#c47e9a'),
-  cloudShadow: new THREE.Color('#473b5c'),
-  sunLight: new THREE.Color('#ff9a62'),
-  hemiSky: new THREE.Color('#6b5b92'),
-  hemiGround: new THREE.Color('#3d3248'),
-  fog: new THREE.Color('#5b496f'),
+  zenith: new THREE.Color('#181a38'),
+  mid: new THREE.Color('#583766'),
+  horizon: new THREE.Color('#c66670'),
+  sunCore: new THREE.Color('#ffcb86'),
+  sunRim: new THREE.Color('#ff6a52'),
+  cloudLit: new THREE.Color('#ad6284'),
+  cloudShadow: new THREE.Color('#342546'),
+  sunLight: new THREE.Color('#ff8858'),
+  hemiSky: new THREE.Color('#5a4b88'),
+  hemiGround: new THREE.Color('#282038'),
+  fog: new THREE.Color('#3c2d50'),
+};
+
+const HDR_SANITIZER_SHADER = {
+  name: 'HdrSanitizerShader',
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+
+    float sanitizeChannel(float value) {
+      if (isnan(value) || isinf(value) || !(value >= 0.0)) return 0.0;
+      return min(value, 16.0);
+    }
+
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      vec3 rgb = vec3(
+        sanitizeChannel(texel.r),
+        sanitizeChannel(texel.g),
+        sanitizeChannel(texel.b)
+      );
+      float alpha = (isnan(texel.a) || isinf(texel.a)) ? 1.0 : clamp(texel.a, 0.0, 1.0);
+      gl_FragColor = vec4(rgb, alpha);
+    }
+  `,
 };
 
 interface SkyUniforms {
@@ -159,22 +192,22 @@ function createSkyDome(): { mesh: THREE.Mesh; uniforms: SkyUniforms } {
           sky = mix(sky, upperColor, clamp(upperDensity, 0.0, 0.55));
         }
 
-        // Soft, gradient sun disc: warm core with an orange-red rim at dusk.
-        float wideGlow = pow(max(sunDot, 0.0001), 16.0) * mix(0.07, 0.16, uDuskAmount);
-        float halo = pow(max(sunDot, 0.0001), mix(240.0, 90.0, uDuskAmount)) * mix(0.26, 0.5, uDuskAmount);
-        float discLow = mix(0.99994, 0.999905, uDuskAmount);
-        float discHigh = mix(0.999975, 0.999965, uDuskAmount);
+        // Soft, gradient sun disc: warm core with a golden-amber atmospheric bloom.
+        float wideGlow = pow(max(sunDot, 0.0001), 10.0) * mix(0.18, 0.12, uDuskAmount);
+        float halo = pow(max(sunDot, 0.0001), mix(140.0, 90.0, uDuskAmount)) * mix(0.45, 0.35, uDuskAmount);
+        float discLow = mix(0.99988, 0.99990, uDuskAmount);
+        float discHigh = mix(0.99996, 0.99996, uDuskAmount);
         float disc = smoothstep(discLow, discHigh, sunDot);
         float core = smoothstep(
-          mix(0.999972, 0.999942, uDuskAmount),
-          mix(0.999993, 0.999982, uDuskAmount),
+          mix(0.999945, 0.999942, uDuskAmount),
+          mix(0.999988, 0.999982, uDuskAmount),
           sunDot
         );
         vec3 sunColor = mix(uSunRim, uSunCore, core);
-        float occlusion = 1.0 - cloudCover * uDuskAmount * smoothstep(0.02, 0.16, direction.y);
+        float occlusion = 1.0 - cloudCover * mix(0.35, 0.88, uDuskAmount) * smoothstep(0.02, 0.16, direction.y);
         float glowOcclusion = mix(1.0, occlusion, uDuskAmount);
         sky += uSunCore * (wideGlow + halo) * glowOcclusion;
-        float discGain = mix(1.82, 1.78, uDuskAmount);
+        float discGain = mix(1.95, 1.45, uDuskAmount);
         sky = mix(sky, sunColor * discGain, disc * occlusion);
 
         // Thin amber haze sitting on the water line, wider at dusk.
@@ -206,17 +239,30 @@ export class Engine {
   private readonly skyDome: THREE.Mesh;
   private readonly skyUniforms: SkyUniforms;
   private readonly composer: EffectComposer;
+  private readonly sanitizerPass: ShaderPass;
   private readonly bloomPass: UnrealBloomPass;
   private readonly clock = new THREE.Clock();
   private rafId = 0;
   private elapsed = 0;
   private frameCallback: FrameCallback | null = null;
+  private lastSceneCalls = 0;
+  private lastSceneTriangles = 0;
+
+  public get sceneCalls(): number {
+    return this.lastSceneCalls;
+  }
+
+  public get sceneTriangles(): number {
+    return this.lastSceneTriangles;
+  }
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
     });
+    this.renderer.info.autoReset = false;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -228,7 +274,11 @@ export class Engine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0xe8a07f, 0.0017);
+    this.scene.fog = new THREE.FogExp2(0xe89c78, 0.0017);
+    this.scene.onAfterRender = (): void => {
+      this.lastSceneCalls = this.renderer.info.render.calls;
+      this.lastSceneTriangles = this.renderer.info.render.triangles;
+    };
 
     this.camera = new THREE.PerspectiveCamera(
       62,
@@ -254,7 +304,8 @@ export class Engine {
     this.sunLight.shadow.camera.top = SHADOW_EXTENT;
     this.sunLight.shadow.camera.bottom = -SHADOW_EXTENT;
     this.sunLight.shadow.camera.near = 1;
-    this.sunLight.shadow.camera.far = 260;
+    this.sunLight.shadow.camera.far = 340;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
     this.sunLight.shadow.bias = -0.0002;
     this.sunLight.shadow.normalBias = 0.02;
     this.scene.add(this.sunLight);
@@ -264,13 +315,20 @@ export class Engine {
     this.assets = new AssetLoader();
     this.input = new Input(this.renderer.domElement);
 
-    this.composer = new EffectComposer(this.renderer);
+    const bufferSize = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const composerTarget = new THREE.WebGLRenderTarget(bufferSize.x, bufferSize.y, {
+      type: THREE.HalfFloatType,
+      samples: 0,
+    });
+    this.composer = new EffectComposer(this.renderer, composerTarget);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.sanitizerPass = new ShaderPass(HDR_SANITIZER_SHADER);
+    this.composer.addPass(this.sanitizerPass);
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.2,
-      0.4,
-      1.05,
+      0.16,
+      0.35,
+      1.12,
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -302,21 +360,23 @@ export class Engine {
 
   public setTwilight(factor: number): void {
     const t = THREE.MathUtils.clamp(factor, 0, 1);
-    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(0.90, 0.86, t);
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(0.92, 0.84, t);
+    this.bloomPass.strength = THREE.MathUtils.lerp(0.18, 0.42, t);
+    this.bloomPass.threshold = THREE.MathUtils.lerp(1.08, 0.90, t);
     this.sunDirection.copy(SUN_DIRECTION).lerp(DUSK_SUN_DIRECTION, t).normalize();
     this.skyUniforms.uSunDir.value.copy(this.sunDirection);
     this.setShadowFocus(this.sunLight.target.position.x, this.sunLight.target.position.z);
     this.sunLight.color.copy(GOLDEN_SKY.sunLight).lerp(DUSK_SKY.sunLight, t);
-    this.sunLight.intensity = THREE.MathUtils.lerp(2.50, 1.5, t);
+    this.sunLight.intensity = THREE.MathUtils.lerp(2.45, 0.58, t);
     this.hemiLight.color.copy(GOLDEN_SKY.hemiSky).lerp(DUSK_SKY.hemiSky, t);
     this.hemiLight.groundColor.copy(GOLDEN_SKY.hemiGround).lerp(DUSK_SKY.hemiGround, t);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.55, 0.4, t);
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.72, 0.5, t);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.55, 0.30, t);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.72, 0.32, t);
 
     const fog = this.scene.fog;
     if (fog instanceof THREE.FogExp2) {
       fog.color.copy(GOLDEN_SKY.fog).lerp(DUSK_SKY.fog, t);
-      fog.density = THREE.MathUtils.lerp(0.0017, 0.0021, t);
+      fog.density = THREE.MathUtils.lerp(0.0017, 0.0022, t);
     }
 
     this.skyUniforms.uZenith.value.copy(GOLDEN_SKY.zenith).lerp(DUSK_SKY.zenith, t);
@@ -331,6 +391,12 @@ export class Engine {
       .lerp(DUSK_SKY.cloudShadow, t);
   }
 
+  public captureFrame(): string {
+    this.renderer.info.reset();
+    this.composer.render();
+    return this.renderer.domElement.toDataURL('image/png');
+  }
+
   public start(onFrame: FrameCallback): void {
     this.frameCallback = onFrame;
     this.clock.start();
@@ -341,6 +407,7 @@ export class Engine {
       this.skyUniforms.uTime.value = this.elapsed;
       this.skyDome.position.copy(this.camera.position);
       this.frameCallback?.(dt, this.elapsed);
+      this.renderer.info.reset();
       this.composer.render();
       this.input.endFrame();
     };
@@ -352,6 +419,7 @@ export class Engine {
     window.removeEventListener('resize', this.onResize);
     this.input.dispose();
     this.assets.dispose();
+    this.sanitizerPass.dispose();
     this.composer.dispose();
     this.renderer.dispose();
   }

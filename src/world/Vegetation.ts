@@ -57,12 +57,12 @@ function createPalmTrunk(): THREE.BufferGeometry {
 
 function createPalmCrown(): THREE.BufferGeometry {
   const fronds: THREE.BufferGeometry[] = [];
-  const frondCount = 12;
+  const frondCount = 13;
   for (let i = 0; i < frondCount; i++) {
-    const angle = (i / frondCount) * Math.PI * 2 + (i % 2) * 0.1;
-    const tilt = i % 2 === 0 ? 0.18 : 0.52;
-    const length = i % 2 === 0 ? 2.9 : 2.45;
-    const segments = 6;
+    const angle = (i / frondCount) * Math.PI * 2 + (i % 2) * 0.14;
+    const tilt = i % 2 === 0 ? 0.16 : 0.48;
+    const length = i % 2 === 0 ? 3.15 : 2.6;
+    const segments = 8;
     const positions: number[] = [];
     const indices: number[] = [];
 
@@ -70,8 +70,11 @@ function createPalmCrown(): THREE.BufferGeometry {
       const t = s / segments;
       const distance = t * length;
       const droop =
-        Math.sin(t * Math.PI * 0.72) * 0.95 - t * t * (1.5 + tilt * 1.2);
-      const halfWidth = Math.sin(t * Math.PI) * 0.62 + 0.05 * (1 - t);
+        Math.sin(t * Math.PI * 0.72) * 0.9 - t * t * (1.55 + tilt * 1.25);
+      // Tapered, gently serrated leaflet silhouette
+      const envelope = Math.sin(Math.pow(t, 0.72) * Math.PI);
+      const serration = s > 0 && s < segments && s % 2 === 1 ? 0.78 : 1.0;
+      const halfWidth = envelope * 0.52 * serration + 0.04 * (1 - t);
       positions.push(-halfWidth, droop, distance, halfWidth, droop, distance);
     }
     for (let s = 0; s < segments; s++) {
@@ -84,7 +87,7 @@ function createPalmCrown(): THREE.BufferGeometry {
     frond.setIndex(indices);
     frond.computeVertexNormals();
     const nonIndexedFrond = nonIndexed(frond);
-    nonIndexedFrond.rotateX(-0.22 + tilt * 0.2);
+    nonIndexedFrond.rotateX(-0.2 + tilt * 0.18);
     nonIndexedFrond.rotateY(angle);
     nonIndexedFrond.translate(0.35, 10.0, 0);
     fronds.push(nonIndexedFrond);
@@ -93,13 +96,13 @@ function createPalmCrown(): THREE.BufferGeometry {
   const crown = mergeAll(fronds);
   const positions = crown.getAttribute('position');
   const colors: number[] = [];
-  const dark = new THREE.Color('#2f5b40');
-  const light = new THREE.Color('#4f8a5c');
+  const dark = new THREE.Color('#274f38');
+  const light = new THREE.Color('#4a8357');
   const color = new THREE.Color();
   for (let i = 0; i < positions.count; i++) {
     const distance = Math.hypot(positions.getX(i) - 0.35, positions.getZ(i));
-    const t = Math.min(1, distance / 2.9);
-    color.copy(dark).lerp(light, t * 0.85);
+    const t = Math.min(1, distance / 3.1);
+    color.copy(dark).lerp(light, t * 0.88);
     colors.push(color.r, color.g, color.b);
   }
   crown.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
@@ -140,8 +143,8 @@ function createSoftShadowTexture(): THREE.CanvasTexture {
   const context = canvas.getContext('2d');
   if (context) {
     const gradient = context.createRadialGradient(64, 64, 4, 64, 64, 62);
-    gradient.addColorStop(0, 'rgba(5, 8, 12, 0.48)');
-    gradient.addColorStop(0.5, 'rgba(5, 8, 12, 0.2)');
+    gradient.addColorStop(0, 'rgba(5, 8, 12, 0.66)');
+    gradient.addColorStop(0.5, 'rgba(5, 8, 12, 0.3)');
     gradient.addColorStop(1, 'rgba(5, 8, 12, 0)');
     context.fillStyle = gradient;
     context.fillRect(0, 0, 128, 128);
@@ -237,7 +240,7 @@ export function buildVegetation(assets: AssetLoader): VegetationResult {
   const crownMaterial = assets.trackMaterial(
     new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.72,
+      roughness: 0.78,
       side: THREE.DoubleSide,
     }),
   );
@@ -281,6 +284,7 @@ export function buildVegetation(assets: AssetLoader): VegetationResult {
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
     benches.setMatrixAt(index, dummy.matrix);
+    circles.push({ x: bench.x, z: bench.z, radius: 0.75 });
   });
   benches.instanceMatrix.needsUpdate = true;
   group.add(benches);
@@ -359,7 +363,7 @@ export function buildVegetation(assets: AssetLoader): VegetationResult {
   }
   const bushGeometry = createBushGeometry();
   const bushMaterial = assets.trackMaterial(
-    new THREE.MeshStandardMaterial({ color: 0x376b45, roughness: 0.86 }),
+    new THREE.MeshStandardMaterial({ color: 0x355f3d, roughness: 0.94, metalness: 0 }),
   );
   const bushes = new THREE.InstancedMesh(bushGeometry, bushMaterial, bushPlacements.length);
   bushes.castShadow = true;
@@ -370,6 +374,7 @@ export function buildVegetation(assets: AssetLoader): VegetationResult {
     dummy.scale.setScalar(bush.scale);
     dummy.updateMatrix();
     bushes.setMatrixAt(index, dummy.matrix);
+    circles.push({ x: bush.x, z: bush.z, radius: 0.62 * bush.scale });
   });
   bushes.instanceMatrix.needsUpdate = true;
   group.add(bushes);
@@ -389,7 +394,7 @@ export function buildVegetation(assets: AssetLoader): VegetationResult {
   const softShadows = new THREE.InstancedMesh(
     softShadowGeometry,
     softShadowMaterial,
-    benchPlacements.length + bushPlacements.length,
+    benchPlacements.length + bushPlacements.length + palms.length,
   );
   softShadows.renderOrder = 2;
   softShadows.frustumCulled = false;
@@ -397,14 +402,21 @@ export function buildVegetation(assets: AssetLoader): VegetationResult {
   for (const bench of benchPlacements) {
     dummy.position.set(bench.x, bench.y + 0.025, bench.z);
     dummy.rotation.set(0, bench.yaw, 0);
-    dummy.scale.set(2.35, 1, 1.05);
+    dummy.scale.set(2.6, 1, 1.2);
     dummy.updateMatrix();
     softShadows.setMatrixAt(shadowIndex++, dummy.matrix);
   }
   for (const bush of bushPlacements) {
     dummy.position.set(bush.x, bush.y + 0.022, bush.z);
     dummy.rotation.set(0, bush.yaw, 0);
-    dummy.scale.set(1.35 * bush.scale, 1, 1.35 * bush.scale);
+    dummy.scale.set(1.5 * bush.scale, 1, 1.5 * bush.scale);
+    dummy.updateMatrix();
+    softShadows.setMatrixAt(shadowIndex++, dummy.matrix);
+  }
+  for (const palm of palms) {
+    dummy.position.set(palm.x, palm.y + 0.024, palm.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1.35 * palm.scale, 1, 1.35 * palm.scale);
     dummy.updateMatrix();
     softShadows.setMatrixAt(shadowIndex++, dummy.matrix);
   }
@@ -415,7 +427,7 @@ export function buildVegetation(assets: AssetLoader): VegetationResult {
     group,
     circles,
     setTwilightFactor: (factor: number) => {
-      globeMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.2, 2.4, factor);
+      globeMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.16, 2.8, factor);
     },
   };
 }

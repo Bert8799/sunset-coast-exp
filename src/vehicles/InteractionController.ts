@@ -101,6 +101,7 @@ export class InteractionController {
   public activeVehicle: VehicleEntity | null = null;
   public wantedLevel = 0;
   public onCarjack: ((vehicle: VehicleEntity) => void) | null = null;
+  public onImpact: ((impactSpeed: number) => void) | null = null;
 
   private readonly driverTemplate: THREE.Object3D | null;
   private readonly driverAnimations: THREE.AnimationClip[];
@@ -113,8 +114,6 @@ export class InteractionController {
   private driveCamDistance = DRIVING_BASE_DISTANCE;
   private manualOrbitIdle = 99;
   private lastTwilightFactor = 0;
-
-  private audioContext: AudioContext | null = null;
 
   private readonly lookTarget = new THREE.Vector3();
   private readonly cameraPosition = new THREE.Vector3();
@@ -139,8 +138,8 @@ export class InteractionController {
     }
     this.group.add(this.skidAndSmoke.group);
 
-    this.spotLeft = new THREE.SpotLight(0xfff1c4, 0, 28, Math.PI * 0.22, 0.58, 1.5);
-    this.spotRight = new THREE.SpotLight(0xfff1c4, 0, 28, Math.PI * 0.22, 0.58, 1.5);
+    this.spotLeft = new THREE.SpotLight(0xfff1c4, 0, 36, Math.PI * 0.23, 0.55, 1.1);
+    this.spotRight = new THREE.SpotLight(0xfff1c4, 0, 36, Math.PI * 0.23, 0.55, 1.1);
     this.group.add(this.spotLeft, this.spotLeft.target, this.spotRight, this.spotRight.target);
   }
 
@@ -357,9 +356,6 @@ export class InteractionController {
         active.visuals.lightsOn = !active.visuals.lightsOn;
         this.toastCallback?.(active.visuals.lightsOn ? '车灯已开启' : '车灯已关闭', 1.8);
       }
-      if (input.consumePressed('KeyH')) {
-        this.playHorn();
-      }
       if (input.consumePressed('KeyR')) {
         active.physics.recover(collision);
         this.toastCallback?.('车辆已复位', 1.8);
@@ -382,6 +378,9 @@ export class InteractionController {
           collision,
           vehicle.id,
         );
+        if (events.impactSpeed > 2.0) {
+          this.onImpact?.(events.impactSpeed);
+        }
         if (events.impactSpeed > 6.5) {
           this.skidAndSmoke.emitImpactDust(
             vehicle.physics.position.x,
@@ -427,6 +426,56 @@ export class InteractionController {
     }
 
     this.lastTwilightFactor = twilightFactor;
+  }
+
+  public resolveVehicleImpacts(): void {
+    const count = this.vehicles.length;
+    for (let i = 0; i < count; i++) {
+      const a = this.vehicles[i]!;
+      if (a.driverMode === 'pool') continue;
+      for (let j = i + 1; j < count; j++) {
+        const b = this.vehicles[j]!;
+        if (b.driverMode === 'pool') continue;
+        const dx = b.physics.position.x - a.physics.position.x;
+        const dz = b.physics.position.z - a.physics.position.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq > 26 || distSq < 1e-4) continue;
+        const radSum = a.physics.getAxleRadius() + b.physics.getAxleRadius() + 0.55;
+        const dist = Math.sqrt(distSq);
+        if (dist >= radSum) continue;
+
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const relVx = b.physics.velX - a.physics.velX;
+        const relVz = b.physics.velZ - a.physics.velZ;
+        const approach = relVx * nx + relVz * nz;
+        if (approach >= -0.8) continue;
+
+        const invMassA = 1 / a.physics.definition.handling.mass;
+        const invMassB = 1 / b.physics.definition.handling.mass;
+        const impulse = (-(1 + 0.32) * approach) / (invMassA + invMassB);
+        const dvA = impulse * invMassA;
+        const dvB = impulse * invMassB;
+
+        a.physics.velX -= nx * dvA;
+        a.physics.velZ -= nz * dvA;
+        b.physics.velX += nx * dvB;
+        b.physics.velZ += nz * dvB;
+
+        const impactSpeed = -approach;
+        if (impactSpeed > 4.5) {
+          this.skidAndSmoke.emitImpactDust(
+            (a.physics.position.x + b.physics.position.x) * 0.5,
+            Math.max(a.physics.position.y, b.physics.position.y) + 0.3,
+            (a.physics.position.z + b.physics.position.z) * 0.5,
+            Math.min(1.4, impactSpeed / 12),
+          );
+          if (a === this.activeVehicle || b === this.activeVehicle) {
+            this.onImpact?.(impactSpeed);
+          }
+        }
+      }
+    }
   }
 
   public getHudSnapshot(player: PlayerController): VehicleHudSnapshot {
@@ -499,7 +548,7 @@ export class InteractionController {
       this.headlightRight,
       this.headlightForward,
     );
-    const intensity = THREE.MathUtils.lerp(24, 52, twilightFactor);
+    const intensity = THREE.MathUtils.lerp(18, 55, twilightFactor);
     this.spotLeft.position.copy(this.headlightLeft);
     this.spotLeft.target.position
       .copy(this.headlightLeft)
@@ -645,36 +694,6 @@ export class InteractionController {
       driver.root.position.y = getGroundHeight(driver.root.position.x, driver.root.position.z);
       driver.root.rotation.y = Math.atan2(driver.vx, driver.vz);
       driver.mixer.update(dt);
-    }
-  }
-
-  private playHorn(): void {
-    try {
-      if (!this.audioContext) {
-        const Constructor =
-          window.AudioContext ??
-          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!Constructor) return;
-        this.audioContext = new Constructor();
-      }
-      const context = this.audioContext;
-      void context.resume();
-      const start = context.currentTime;
-      for (const frequency of [392, 494]) {
-        const oscillator = context.createOscillator();
-        const gain = context.createGain();
-        oscillator.type = 'sawtooth';
-        oscillator.frequency.setValueAtTime(frequency, start);
-        gain.gain.setValueAtTime(0.0001, start);
-        gain.gain.exponentialRampToValueAtTime(0.08, start + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.38);
-        oscillator.connect(gain);
-        gain.connect(context.destination);
-        oscillator.start(start);
-        oscillator.stop(start + 0.4);
-      }
-    } catch {
-      // Audio is best-effort and may be blocked before the first user gesture.
     }
   }
 }

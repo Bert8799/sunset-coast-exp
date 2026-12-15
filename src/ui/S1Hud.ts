@@ -2,14 +2,19 @@ import { type VehicleHudSnapshot } from '../vehicles/InteractionController';
 import { type SurfaceType } from '../vehicles/VehiclePhysics';
 import { type WantedSnapshot } from '../gameplay/WantedSystem';
 import { type DeliveryHudSnapshot } from '../gameplay/DeliveryMission';
+import { type AudioHudSnapshot } from '../audio/AudioManager';
 import {
   CITY_BLOCKS,
   OCEAN_DRIVE_HALF_WIDTH,
   RAMP_ZS,
+  RAMP_START_X,
+  RAMP_HALF_WIDTH,
   ROUNDABOUT_INNER_R,
   ROUNDABOUT_OUTER_R,
   SEAWALL_X,
+  SHORE_X,
   getOceanDriveCenterX,
+  getShoreX,
 } from '../world/WorldLayout';
 
 export interface S1HudState {
@@ -22,6 +27,7 @@ export interface S1HudState {
   nearestInteractable: { label: string; prompt: string } | null;
   wanted: WantedSnapshot;
   mission: DeliveryHudSnapshot;
+  audio: AudioHudSnapshot;
 }
 
 const SURFACE_LABELS: Record<SurfaceType, string> = {
@@ -50,6 +56,8 @@ export class S1Hud {
   private readonly bustedFillEl: HTMLElement;
   private readonly zoneEl: HTMLElement;
   private readonly modeEl: HTMLElement;
+  private readonly audioEl: HTMLElement;
+  private readonly minimapModeEl: HTMLElement;
   private readonly missionEl: HTMLElement;
   private readonly missionTitleEl: HTMLElement;
   private readonly missionMetaEl: HTMLElement;
@@ -64,11 +72,17 @@ export class S1Hud {
   private readonly driftEl: HTMLElement;
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimapCtx: CanvasRenderingContext2D | null;
+  private readonly minimapLabelEl: HTMLElement;
+  private readonly photoOverlayEl: HTMLElement;
+  private readonly photoKickerEl: HTMLElement;
+  private readonly photoStatusEl: HTMLElement;
   private toastTimer = 0;
   private controlHintTimer = 8.0;
   private bannerTimer = 0;
   private bannerText: string | null = null;
   private bannerTone: 'wanted' | 'busted' | 'escaped' | null = null;
+  private minimapRotating = false;
+  private elapsed = 0;
 
   constructor(container: HTMLElement) {
     this.root = document.createElement('div');
@@ -82,6 +96,7 @@ export class S1Hud {
         <div class="hud-zone-row">
           <span class="hud-zone" id="hud-zone">海洋大道 · 南滩</span>
           <span class="hud-mode" id="hud-mode">☀ 黄金落日</span>
+          <span class="hud-audio" id="hud-audio">♪ 点击开启音效</span>
         </div>
         <div class="hud-wanted-status hidden" id="hud-wanted-status"></div>
         <div class="hud-mission hidden" id="hud-mission">
@@ -95,6 +110,14 @@ export class S1Hud {
       <div class="hud-minimap-wrap">
         <canvas id="hud-minimap" width="152" height="152"></canvas>
         <div class="hud-minimap-label">N</div>
+        <div class="hud-minimap-mode" id="hud-minimap-mode">北向</div>
+      </div>
+
+      <div class="hud-photo-overlay hidden" id="hud-photo-overlay">
+        <div class="hud-photo-kicker" id="hud-photo-kicker">落日海岸 · 黄金时刻 18:42</div>
+        <div class="hud-photo-title">落日海岸 · 摄影模式</div>
+        <div class="hud-photo-controls">[P/Esc] 退出 · [Enter] 保存照片 · [T] 氛围 · [WASD/Q/E] 移动 · 滚轮 缩放</div>
+        <div class="hud-photo-status" id="hud-photo-status"></div>
       </div>
 
       <div class="hud-bottom-center">
@@ -104,7 +127,7 @@ export class S1Hud {
         </div>
         <div class="hud-toast hidden" id="hud-toast"></div>
         <div class="hud-prompt hidden" id="hud-prompt"></div>
-        <div class="hud-control-hint" id="hud-control-hint">[WASD] 移动 · [Shift] 奔跑 · [鼠标] 视角 · [F] 互动 · [T] 氛围切换 · [Esc] 释放鼠标</div>
+        <div class="hud-control-hint" id="hud-control-hint">[WASD] 移动 · [Shift] 奔跑 · [F] 互动 · [H] 喇叭 · [T] 氛围 · [N] 雷达 · [M] 音效 · [P] 摄影 · [Esc] 释放鼠标</div>
         <div class="hud-lock-hint hidden" id="hud-lock-hint">点击画面锁定视角</div>
       </div>
 
@@ -131,6 +154,11 @@ export class S1Hud {
     this.bustedFillEl = this.root.querySelector('#hud-busted-fill') as HTMLElement;
     this.zoneEl = this.root.querySelector('#hud-zone') as HTMLElement;
     this.modeEl = this.root.querySelector('#hud-mode') as HTMLElement;
+    this.audioEl = this.root.querySelector('#hud-audio') as HTMLElement;
+    this.minimapModeEl = this.root.querySelector('#hud-minimap-mode') as HTMLElement;
+    this.photoOverlayEl = this.root.querySelector('#hud-photo-overlay') as HTMLElement;
+    this.photoKickerEl = this.root.querySelector('#hud-photo-kicker') as HTMLElement;
+    this.photoStatusEl = this.root.querySelector('#hud-photo-status') as HTMLElement;
     this.missionEl = this.root.querySelector('#hud-mission') as HTMLElement;
     this.missionTitleEl = this.root.querySelector('#hud-mission-title') as HTMLElement;
     this.missionMetaEl = this.root.querySelector('#hud-mission-meta') as HTMLElement;
@@ -144,7 +172,46 @@ export class S1Hud {
     this.surfaceEl = this.root.querySelector('#hud-surface-tag') as HTMLElement;
     this.driftEl = this.root.querySelector('#hud-drift-badge') as HTMLElement;
     this.minimapCanvas = this.root.querySelector('#hud-minimap') as HTMLCanvasElement;
+    this.minimapLabelEl = this.root.querySelector('.hud-minimap-label') as HTMLElement;
     this.minimapCtx = this.minimapCanvas.getContext('2d');
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.minimapCanvas.width = Math.round(152 * dpr);
+    this.minimapCanvas.height = Math.round(152 * dpr);
+    this.minimapCanvas.style.width = '100%';
+    this.minimapCanvas.style.height = '100%';
+    this.minimapCanvas.style.display = 'block';
+  }
+
+  public toggleMinimapMode(): boolean {
+    this.minimapRotating = !this.minimapRotating;
+    this.minimapModeEl.textContent = this.minimapRotating ? '旋转' : '北向';
+    return this.minimapRotating;
+  }
+
+  public setPhotoMode(active: boolean, twilight = false): void {
+    this.root.classList.toggle('photo-mode', active);
+    this.photoOverlayEl.classList.toggle('hidden', !active);
+    this.setPhotoTwilight(twilight);
+    if (!active) {
+      this.photoStatusEl.textContent = '';
+    }
+  }
+
+  public setPhotoTwilight(twilight: boolean): void {
+    this.photoKickerEl.textContent = twilight
+      ? '落日海岸 · 霓虹暮色 19:18'
+      : '落日海岸 · 黄金时刻 18:42';
+  }
+
+  public showPhotoStatus(text: string): void {
+    this.photoStatusEl.textContent = text;
+  }
+
+  public setAudioAction(action: () => void): void {
+    this.audioEl.addEventListener('click', (event) => {
+      event.stopPropagation();
+      action();
+    });
   }
 
   public showToast(text: string, duration = 4.0): void {
@@ -164,6 +231,7 @@ export class S1Hud {
   }
 
   public update(dt: number, state: S1HudState): void {
+    this.elapsed += dt;
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) {
@@ -181,6 +249,16 @@ export class S1Hud {
     this.zoneEl.textContent = this.resolveZoneName(state.playerX, state.playerZ);
     this.modeEl.textContent = state.twilightMode ? '☾ 霓虹暮色' : '☀ 黄金落日';
     this.modeEl.classList.toggle('twilight', state.twilightMode);
+    if (state.audio.muted) {
+      this.audioEl.textContent = '× 静音 [M]';
+      this.audioEl.classList.add('muted');
+    } else if (state.audio.unlocked) {
+      this.audioEl.textContent = '♪ 音效 [M]';
+      this.audioEl.classList.remove('muted');
+    } else {
+      this.audioEl.textContent = '♪ 点击开启音效';
+      this.audioEl.classList.remove('muted');
+    }
 
     const d = state.driving;
     const wantedLevel = Math.max(0, Math.min(3, state.wanted.stars));
@@ -235,7 +313,19 @@ export class S1Hud {
     if (state.mission.active) {
       this.missionEl.classList.remove('hidden');
       this.missionTitleEl.textContent = `送达 · ${state.mission.targetLabel ?? ''}`;
-      this.missionMetaEl.textContent = `${Math.ceil(state.mission.timeRemaining)}s · $${state.mission.reward}`;
+      const dist =
+        state.mission.targetX !== null && state.mission.targetZ !== null
+          ? Math.round(
+              Math.hypot(
+                state.mission.targetX - state.playerX,
+                state.mission.targetZ - state.playerZ,
+              ),
+            )
+          : null;
+      this.missionMetaEl.textContent =
+        dist !== null
+          ? `${Math.ceil(state.mission.timeRemaining)}s · ${dist}m · $${state.mission.reward}`
+          : `${Math.ceil(state.mission.timeRemaining)}s · $${state.mission.reward}`;
     } else {
       this.missionEl.classList.add('hidden');
     }
@@ -257,7 +347,7 @@ export class S1Hud {
       this.driftEl.classList.toggle('hidden', !d.isDrifting);
 
       const lightHint = d.lightsOn ? '关灯' : '开灯';
-      this.promptEl.textContent = `[F] 下车 · [Space] 漂移 · [L] ${lightHint}`;
+      this.promptEl.textContent = `[F] 下车 · [Space] 漂移 · [L] ${lightHint} · [T] 氛围 · [M] ${state.audio.muted ? '开音' : '静音'} · [N] 雷达`;
       this.promptEl.classList.remove('highlight');
     } else {
       this.speedoEl.classList.add('hidden');
@@ -293,7 +383,7 @@ export class S1Hud {
 
   private resolveZoneName(x: number, z: number): string {
     if (x >= SEAWALL_X) return '白沙海滩 · 大西洋岸';
-    if (x >= 60) {
+    if (x >= 48) {
       for (const rz of RAMP_ZS) {
         if (Math.abs(z - rz) <= 8) return '海堤斜坡通道';
       }
@@ -317,6 +407,14 @@ export class S1Hud {
     ctx.beginPath();
     ctx.arc(half, half, half - 2, 0, Math.PI * 2);
     ctx.clip();
+
+    const mapRotation = this.minimapRotating ? state.playerYaw - Math.PI : 0;
+    ctx.save();
+    if (mapRotation !== 0) {
+      ctx.translate(half, half);
+      ctx.rotate(mapRotation);
+      ctx.translate(-half, -half);
+    }
 
     ctx.fillStyle = '#070e19';
     ctx.fillRect(0, 0, size, size);
@@ -351,16 +449,20 @@ export class S1Hud {
     }
     band(18, 48, '#16253b');
     band(48, SEAWALL_X, '#2f6d4b');
-    band(SEAWALL_X, 148, '#d8c39b');
-    band(148, 188, '#0e5c6d');
-    band(188, 240, '#0a4656');
+    band(SEAWALL_X, SHORE_X, '#d8c39b');
+    band(SHORE_X, 165, '#0e5c6d');
+    band(165, 260, '#0a4656');
 
-    // Foam/coast edge.
+    // Foam/coast edge following curved shoreline.
     ctx.strokeStyle = 'rgba(248, 240, 220, 0.9)';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(toX(148), 0);
-    ctx.lineTo(toX(148), size);
+    for (let z = state.playerZ - 140; z <= state.playerZ + 140; z += 12) {
+      const sx = toX(getShoreX(z));
+      const sy = toY(z);
+      if (z === state.playerZ - 140) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
     ctx.stroke();
 
     const traceCoast = (offset: number, lineWidthWorld: number, color: string): void => {
@@ -396,16 +498,17 @@ export class S1Hud {
       ctx.strokeStyle = '#7d8ca8';
     }
     for (const avenueZ of [-130, 0, 130]) {
+      const endX = avenueZ === 130 ? -18 : getOceanDriveCenterX(avenueZ) - 8;
       ctx.lineWidth = (avenueZ === 0 ? 9 : 7) * scale;
       ctx.beginPath();
       ctx.moveTo(toX(-220), toY(avenueZ));
-      ctx.lineTo(toX(getOceanDriveCenterX(avenueZ) - 8), toY(avenueZ));
+      ctx.lineTo(toX(endX), toY(avenueZ));
       ctx.stroke();
       ctx.strokeStyle = 'rgba(247, 241, 228, 0.38)';
       ctx.lineWidth = 0.9;
       ctx.beginPath();
       ctx.moveTo(toX(-220), toY(avenueZ));
-      ctx.lineTo(toX(getOceanDriveCenterX(avenueZ) - 8), toY(avenueZ));
+      ctx.lineTo(toX(endX), toY(avenueZ));
       ctx.stroke();
       ctx.strokeStyle = '#7d8ca8';
     }
@@ -430,6 +533,33 @@ export class S1Hud {
     ctx.arc(roundaboutX, roundaboutY, ROUNDABOUT_INNER_R * scale, 0, Math.PI * 2);
     ctx.stroke();
 
+    // Beach ramps and lifeguard towers.
+    for (const rampZ of RAMP_ZS) {
+      const midX = (RAMP_START_X + SEAWALL_X) * 0.5;
+      const rx = toX(midX);
+      const ry = toY(rampZ);
+      if (Math.hypot(rx - half, ry - half) > half - 8) continue;
+      ctx.strokeStyle = 'rgba(244, 201, 107, 0.85)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(toX(RAMP_START_X), toY(rampZ - RAMP_HALF_WIDTH));
+      ctx.lineTo(toX(SEAWALL_X), toY(rampZ));
+      ctx.lineTo(toX(RAMP_START_X), toY(rampZ + RAMP_HALF_WIDTH));
+      ctx.stroke();
+    }
+    for (const lifeguardZ of [-120, 0, 120]) {
+      const lx = toX(110);
+      const ly = toY(lifeguardZ);
+      if (Math.hypot(lx - half, ly - half) > half - 6) continue;
+      ctx.fillStyle = '#fff1cf';
+      ctx.strokeStyle = '#ff6b7a';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
     for (const blip of MINIMAP_LANDMARKS) {
       const bx = toX(blip.x);
       const by = toY(blip.z);
@@ -448,16 +578,20 @@ export class S1Hud {
       const vx = toX(vehicle.x);
       const vy = toY(vehicle.z);
       if (Math.hypot(vx - half, vy - half) > half - 5) continue;
+      const flashing = Math.sin(this.elapsed * 11) > 0;
       ctx.fillStyle =
         vehicle.driverMode === 'police'
-          ? '#4da9ff'
+          ? flashing
+            ? '#ff3b5c'
+            : '#4da9ff'
           : vehicle.driverMode === 'traffic'
             ? '#ff8f70'
             : '#f4c96b';
       ctx.strokeStyle = '#0b111d';
       ctx.lineWidth = 1.2;
+      const radius = vehicle.driverMode === 'police' ? 3.4 : 2.6;
       ctx.beginPath();
-      ctx.arc(vx, vy, 2.6, 0, Math.PI * 2);
+      ctx.arc(vx, vy, radius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -465,35 +599,67 @@ export class S1Hud {
     for (const pickup of state.mission.pickupBlips) {
       const px = toX(pickup.x);
       const py = toY(pickup.z);
-      if (Math.hypot(px - half, py - half) > half - 5) continue;
+      const distFromCenter = Math.hypot(px - half, py - half);
+      const maxR = half - 6;
+      const clampedX = distFromCenter > maxR ? half + ((px - half) / distFromCenter) * maxR : px;
+      const clampedY = distFromCenter > maxR ? half + ((py - half) / distFromCenter) * maxR : py;
       ctx.fillStyle = '#ffd166';
       ctx.strokeStyle = '#0b111d';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+      ctx.arc(clampedX, clampedY, distFromCenter > maxR ? 2.4 : 3.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
     if (state.mission.active && state.mission.targetX !== null && state.mission.targetZ !== null) {
       const dx = toX(state.mission.targetX);
       const dy = toY(state.mission.targetZ);
-      if (Math.hypot(dx - half, dy - half) <= half - 5) {
+      const vx = dx - half;
+      const vy = dy - half;
+      const distFromCenter = Math.hypot(vx, vy);
+      const maxR = half - 7;
+      const pulse = 1 + Math.sin(this.elapsed * 6) * 0.22;
+      if (distFromCenter <= maxR) {
+        ctx.strokeStyle = 'rgba(53, 230, 208, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(dx, dy, 6.2 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
         ctx.fillStyle = '#35e6d0';
         ctx.strokeStyle = '#0b111d';
         ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(dx, dy, 3.8, 0, Math.PI * 2);
+        ctx.arc(dx, dy, 4.0, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      } else {
+        const angle = Math.atan2(vy, vx);
+        const edgeX = half + Math.cos(angle) * maxR;
+        const edgeY = half + Math.sin(angle) * maxR;
+        ctx.save();
+        ctx.translate(edgeX, edgeY);
+        ctx.rotate(angle);
+        ctx.fillStyle = '#35e6d0';
+        ctx.strokeStyle = '#0b111d';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(5, 0);
+        ctx.lineTo(-4, -3.5);
+        ctx.lineTo(-4, 3.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
       }
     }
 
+    ctx.restore();
     ctx.restore();
 
     // North-up player arrow.
     ctx.save();
     ctx.translate(half, half);
-    ctx.rotate(-state.playerYaw);
+    ctx.rotate(this.minimapRotating ? Math.PI : -state.playerYaw);
     ctx.fillStyle = state.driving.isDriving ? '#39e6d0' : '#ff6b7a';
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.4;
@@ -520,5 +686,19 @@ export class S1Hud {
     ctx.beginPath();
     ctx.arc(half, half, half - 4, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Compass "N" follows true north when the radar rotates.
+    const cssHalf = (this.minimapCanvas.clientWidth || 152) * 0.5;
+    if (this.minimapRotating) {
+      const theta = state.playerYaw - Math.PI;
+      const radius = cssHalf - 9;
+      this.minimapLabelEl.style.left = `${cssHalf + Math.sin(theta) * radius}px`;
+      this.minimapLabelEl.style.top = `${cssHalf - Math.cos(theta) * radius}px`;
+      this.minimapLabelEl.style.transform = 'translate(-50%, -50%)';
+    } else {
+      this.minimapLabelEl.style.left = '50%';
+      this.minimapLabelEl.style.top = '5px';
+      this.minimapLabelEl.style.transform = 'translateX(-50%)';
+    }
   }
 }

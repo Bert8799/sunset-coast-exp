@@ -4,7 +4,7 @@ export const WORLD_MIN_Z = -220;
 export const WORLD_MAX_Z = 220;
 
 export const PLAY_MIN_X = -211;
-export const PLAY_MAX_X = 155.2;
+export const PLAY_MAX_X = 126.0;
 export const PLAY_MIN_Z = -211;
 export const PLAY_MAX_Z = 211;
 
@@ -12,7 +12,8 @@ export const ROAD_Y = 0;
 export const SIDEWALK_Y = 0.16;
 export const PARK_Y = 0;
 export const BEACH_Y = -1.2;
-export const OCEAN_Y = -1.45;
+export const OCEAN_Y = -1.38;
+export const SHORE_X = 120.0;
 
 export const ROUNDABOUT_INNER_R = 10;
 export const ROUNDABOUT_OUTER_R = 26;
@@ -128,15 +129,20 @@ export function isRoundaboutApron(x: number, z: number): boolean {
  * sidewalks are a 0.16 m curb, the beach sits 1.2 m below the promenade and
  * the three ramps blend between the two.
  */
+export function getShoreX(z: number): number {
+  return SHORE_X + Math.sin(z * 0.045) * 1.6 + Math.sin(z * 0.13 + 1.7) * 0.55;
+}
+
 export function getGroundHeight(x: number, z: number): number {
   if (x >= SEAWALL_X) {
     let height = BEACH_Y;
-    if (x > 143) {
-      const shoreT = Math.min(1, (x - 143) / 5.5);
-      height -= shoreT * 0.3;
-    }
-    if (x > 78 && x < 140) {
+    if (x > 78 && x < 114) {
       height += Math.sin(x * 0.13) * Math.cos(z * 0.075) * 0.045;
+    }
+    const shore = getShoreX(z);
+    if (x > shore - 6) {
+      const shoreT = Math.min(1, (x - (shore - 6)) / 24);
+      height -= shoreT * 0.72;
     }
     return height;
   }
@@ -146,18 +152,18 @@ export function getGroundHeight(x: number, z: number): number {
 
   if (x >= 48) return PARK_Y;
 
-  const center = getOceanDriveCenterX(z);
-  const onRampLane = isOnRampSpan(z) && x >= center + OCEAN_DRIVE_HALF_WIDTH && x < RAMP_START_X;
+  const edges = getOceanDriveEdges(z);
+  const onRampLane = isOnRampSpan(z) && x >= edges.east && x < RAMP_START_X;
   if (onRampLane) return ROAD_Y;
 
-  if (x >= center - 12 && x <= center + 12) {
-    if (x >= center - OCEAN_DRIVE_HALF_WIDTH && x <= center + OCEAN_DRIVE_HALF_WIDTH) {
-      return ROAD_Y;
-    }
+  if (x >= edges.west && x <= edges.east) return ROAD_Y;
+
+  if (x >= 18 && x < 48) {
+    const radius = Math.hypot(x, z);
+    if (radius <= ROUNDABOUT_OUTER_R) return ROAD_Y;
+    if (radius <= ROUNDABOUT_CLEAR_R) return ROAD_Y + 0.004;
     return SIDEWALK_Y;
   }
-
-  if (x >= 18 && x < center - 12) return SIDEWALK_Y;
 
   const radius = Math.hypot(x, z);
   if (radius <= ROUNDABOUT_INNER_R) return ISLAND_Y;

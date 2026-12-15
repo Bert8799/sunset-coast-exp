@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { type AssetLoader } from '../core/AssetLoader';
 import { type Input } from '../core/Input';
 import { type CollisionWorld } from '../world/CollisionWorld';
+import { SUN_SHADOW_DIR_X, SUN_SHADOW_DIR_Z, SUN_SHADOW_YAW } from '../world/SunShadow';
 
 type AnimationState = 'Idle' | 'Walk' | 'Run';
 
@@ -28,9 +29,9 @@ function createContactShadow(assets: AssetLoader): THREE.Mesh {
   const context = canvas.getContext('2d');
   if (context) {
     const gradient = context.createRadialGradient(128, 128, 8, 128, 128, 126);
-    gradient.addColorStop(0, 'rgba(8, 11, 16, 0.78)');
-    gradient.addColorStop(0.34, 'rgba(8, 11, 16, 0.52)');
-    gradient.addColorStop(0.7, 'rgba(8, 11, 16, 0.2)');
+    gradient.addColorStop(0, 'rgba(8, 11, 16, 0.84)');
+    gradient.addColorStop(0.35, 'rgba(8, 11, 16, 0.44)');
+    gradient.addColorStop(0.72, 'rgba(8, 11, 16, 0.14)');
     gradient.addColorStop(1, 'rgba(8, 11, 16, 0)');
     context.fillStyle = gradient;
     context.fillRect(0, 0, 256, 256);
@@ -43,7 +44,7 @@ function createContactShadow(assets: AssetLoader): THREE.Mesh {
       map: texture,
       color: 0x080b10,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.92,
       depthWrite: false,
       toneMapped: false,
       polygonOffset: true,
@@ -51,12 +52,49 @@ function createContactShadow(assets: AssetLoader): THREE.Mesh {
       polygonOffsetUnits: -8,
     }),
   );
-  const geometry = new THREE.PlaneGeometry(1.7, 2.1);
+  const geometry = new THREE.PlaneGeometry(1.9, 2.3);
   geometry.rotateX(-Math.PI / 2);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'PlayerContactShadow';
   mesh.position.y = 0.038;
   mesh.renderOrder = 6;
+  return mesh;
+}
+
+function createFootContactShadow(assets: AssetLoader): THREE.Mesh {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const context = canvas.getContext('2d');
+  if (context) {
+    const gradient = context.createRadialGradient(64, 64, 3, 64, 64, 62);
+    gradient.addColorStop(0, 'rgba(5, 7, 10, 0.92)');
+    gradient.addColorStop(0.4, 'rgba(5, 7, 10, 0.6)');
+    gradient.addColorStop(0.74, 'rgba(5, 7, 10, 0.18)');
+    gradient.addColorStop(1, 'rgba(5, 7, 10, 0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 128, 128);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = assets.trackMaterial(
+    new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -9,
+      polygonOffsetUnits: -9,
+    }),
+  );
+  const geometry = new THREE.PlaneGeometry(1.35, 1.5);
+  geometry.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'PlayerFootContactShadow';
+  mesh.position.y = 0.048;
+  mesh.renderOrder = 7;
   return mesh;
 }
 
@@ -81,6 +119,7 @@ export class PlayerController {
     root: THREE.Group,
     animations: THREE.AnimationClip[],
     shadow: THREE.Mesh,
+    contactShadow: THREE.Mesh,
     spawn: THREE.Vector3,
     yaw: number,
   ) {
@@ -90,7 +129,7 @@ export class PlayerController {
     this.position.copy(spawn);
     this.root.position.copy(spawn);
     this.root.rotation.y = yaw;
-    this.root.add(shadow);
+    this.root.add(shadow, contactShadow);
 
     this.mixer = new THREE.AnimationMixer(this.root);
     for (const name of ['Idle', 'Walk', 'Run'] as const) {
@@ -145,7 +184,8 @@ export class PlayerController {
     const ground = collision.getGroundHeight(spawnX, spawnZ);
     const spawn = new THREE.Vector3(spawnX, ground - entry.bounds.minY, spawnZ);
     const shadow = createContactShadow(assets);
-    return new PlayerController(root, gltf.animations, shadow, spawn, spawnYaw);
+    const contactShadow = createFootContactShadow(assets);
+    return new PlayerController(root, gltf.animations, shadow, contactShadow, spawn, spawnYaw);
   }
 
   public update(
@@ -233,7 +273,14 @@ export class PlayerController {
     this.position.y = Math.max(this.position.y, collision.terrainFloorAt(this.position.x, this.position.z));
     this.root.position.set(this.position.x, this.position.y, this.position.z);
     this.root.rotation.y = this.yaw;
-    this.shadow.rotation.y = -this.yaw;
+    const shadowOffset = 0.35;
+    const cosYaw = Math.cos(this.yaw);
+    const sinYaw = Math.sin(this.yaw);
+    const worldShadowX = SUN_SHADOW_DIR_X * shadowOffset;
+    const worldShadowZ = SUN_SHADOW_DIR_Z * shadowOffset;
+    this.shadow.position.x = worldShadowX * cosYaw - worldShadowZ * sinYaw;
+    this.shadow.position.z = worldShadowX * sinYaw + worldShadowZ * cosYaw;
+    this.shadow.rotation.y = SUN_SHADOW_YAW - this.yaw;
 
     const desiredAnimation: AnimationState = !this.moving ? 'Idle' : this.running ? 'Run' : 'Walk';
     if (desiredAnimation !== this.currentAnimation) {
